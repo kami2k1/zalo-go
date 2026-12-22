@@ -1,0 +1,52 @@
+Windows amd64 / Memory in bytes. Phase,private WS,total WS,private commit,peak WS,peak pagefile
+load --groups 2000 --messages 100000
+driver=software,flags=0xd,accelerated=false,os=windows,size=1352x824
+initial,14946304,30744576,65314816,30744576,65314816
+groups=2000 dispatched=100000 accepted=100000 duplicates=0 rejected=0 unread=99950 elapsed=0.133s throughput=754663/s rate=0 hot=false
+wall=0.247s cpu=0.312s cpu_one_core=126.35% frames=3 goroutines=1
+complete,20553728,36810752,68562944,36982784,68833280
+load --groups 2000 --messages 1000000
+driver=software,flags=0xd,accelerated=false,os=windows,size=1352x824
+initial,14639104,30527488,64565248,30527488,64565248
+groups=2000 dispatched=1000000 accepted=1000000 duplicates=0 rejected=0 unread=999500 elapsed=1.263s throughput=791702/s rate=0 hot=false
+wall=1.323s cpu=2.688s cpu_one_core=203.11% frames=14 goroutines=1
+complete,23080960,39497728,70946816,40931328,72454144
+load --groups 2000 --messages 100000 --gpu
+driver=direct3d11,flags=0xa,accelerated=true,os=windows,size=1352x824
+initial,25071616,51863552,86118400,51863552,86118400
+groups=2000 dispatched=100000 accepted=100000 duplicates=0 rejected=0 unread=99950 elapsed=0.135s throughput=739815/s rate=0 hot=false
+wall=0.214s cpu=0.266s cpu_one_core=123.97% frames=3 goroutines=1
+complete,30281728,57511936,93417472,58388480,93417472
+load --compact --groups 2000 --messages 20000 --rate 2000
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+initial,13254656,29130752,63688704,29130752,63688704
+groups=2000 dispatched=20000 accepted=20000 duplicates=0 rejected=0 unread=19990 elapsed=9.991s throughput=2002/s rate=2000 hot=false
+wall=10.020s cpu=1.094s cpu_one_core=10.92% frames=100 goroutines=1
+complete,20877312,37220352,69103616,37220352,69103616
+load --compact --groups 2000 --messages 20000 --rate 2000 --archive
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+initial,14086144,32083968,64016384,32083968,64016384
+groups=2000 dispatched=20000 accepted=20000 duplicates=0 rejected=0 unread=19990 elapsed=9.990s throughput=2002/s rate=2000 hot=false
+before_flush,24129536,43290624,72142848,43732992,72736768
+archive_rows=20000
+archive=flushed
+wall=10.131s cpu=1.766s cpu_one_core=17.43% frames=101 goroutines=1
+complete,21028864,40177664,68800512,43732992,72736768
+load --compact --groups 2000 --messages 100000 --hot --rate 10000 --archive
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+initial,13410304,31338496,63578112,31338496,63578112
+groups=2000 dispatched=100000 accepted=100000 duplicates=0 rejected=0 unread=9995 elapsed=9.990s throughput=10010/s rate=10000 hot=true
+before_flush,26693632,45993984,74452992,46477312,75329536
+archive_rows=100000
+archive=flushed
+wall=10.177s cpu=5.938s cpu_one_core=58.34% frames=101 goroutines=1
+complete,23597056,42885120,71110656,46477312,75329536
+load --compact --groups 2000 --messages 100000 --archive
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+initial,16498688,34492416,64983040,34492416,64983040
+groups=2000 dispatched=100000 accepted=100000 duplicates=0 rejected=0 unread=99950 elapsed=24.065s throughput=4155/s rate=0 hot=false
+before_flush,25284608,44707840,73191424,45199360,73936896
+archive_rows=100000
+archive=flushed
+wall=24.247s cpu=9.188s cpu_one_core=37.89% frames=119 goroutines=2
+complete,22204416,41615360,69849088,45199360,73936896

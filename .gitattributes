@@ -1,7 +1,7 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
+assets/** binary
+tools/app.ico binary
 *.png binary
-*.ico binary
 *.jpg binary
-*.ttf binary
-assets/fonts/*.txt -text
+*.syso binary

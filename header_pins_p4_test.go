@@ -179,7 +179,6 @@ func countVisiblePixels(im *image.RGBA) int {
 }
 
 func TestHeaderP4PCAssetsAllEmbedded57(t *testing.T) {
-	requireLocalAsset(t, "pc/light.png")
 	names := allEmbeddedPCAssetNames()
 	if len(names) < 57 {
 		t.Fatalf("expected >= 57 embedded assets/pc/* files, got %d", len(names))

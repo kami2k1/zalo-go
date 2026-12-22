@@ -16,9 +16,6 @@ import (
 func TestLoginTransferRoutesNewestHintToPhone(t *testing.T) {
 	for _, mode := range []TransferMode{ModePhoneTransferV1, ModePhoneTransferV2} {
 		t.Run(string(mode), func(t *testing.T) {
-			if mode == ModePhoneTransferV2 {
-				requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
-			}
 			testSocialState(t)
 			_, _, api, m, _ := openTestTransferSetup(t, "100")
 			n := &network{ctx: t.Context(), bgSyncActions: make(chan func(), 8)}

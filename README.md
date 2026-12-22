@@ -21,11 +21,15 @@ go build -trimpath .
 
 Trên Windows, chạy `.\build.ps1` bằng PowerShell với Python 3 để lấy SDL2 đã kiểm tra SHA-256 và tạo gói trong `dist`. Chạy `.\dist\Du-lieu-mau.cmd` để thử ngoại tuyến. Trên Linux, cài SDL2 rồi chạy `./zalo-go sample`.
 
-Bản công khai đã nhúng [Be Vietnam Pro và Material Icons](assets/fonts/FONT-NOTICES.md) từ mã nguồn. Không cần cài font, tải font khi chạy hay cài Zalo PC để build. Logo và biểu tượng có thể khác bản PC. Để thử emoji gốc và đồng bộ V2, xem [tài nguyên cục bộ](docs/LOCAL-ASSETS.md). Âm báo gốc không đi kèm. Mã tự viết dùng [MIT](LICENSE). Thư viện, tên thương hiệu và tài nguyên bên thứ ba giữ quyền và giấy phép riêng.
+Bản này dùng trực tiếp [bộ tài nguyên trong repo](docs/LOCAL-ASSETS.md), gồm logo, phông chữ, biểu tượng, ảnh mẫu, emoji, âm báo và WASM cho đồng bộ V2. Không cần cài Zalo PC hay chép thêm tài nguyên để build. Trên Windows, `.\build.ps1` tạo cả biểu tượng EXE. Nếu tự chạy `go build`, chạy `go run ./tools/icons` trước để tạo tài nguyên Windows.
+
+Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài nguyên bên thứ ba](THIRD_PARTY.md) và [nguồn ảnh mẫu](photos.md).
 
 ## Đồng bộ tin nhắn
 
-Nhấn **F5** để tải bù và theo dõi số tin đã nhận trong phiên. Để nhập lịch sử từ điện thoại, mở **Cài đặt → Đồng bộ và sao lưu** rồi chọn **Tự động**, **V1** hoặc **V2** nếu tài khoản hỗ trợ. V2 cần [WASM cục bộ](docs/LOCAL-ASSETS.md). Tùy định dạng bản sao lưu, một số dữ liệu V1 có thể chưa nhập được.
+Nhấn **F5** để tải bù và theo dõi số tin đã nhận trong phiên. Để nhập lịch sử từ điện thoại, mở **Cài đặt → Đồng bộ và sao lưu** rồi chọn **Tự động**, **V1** hoặc **V2** nếu tài khoản hỗ trợ. WASM cho V2 đã có sẵn trong repo. Tùy định dạng bản sao lưu, một số dữ liệu V1 có thể chưa nhập được.
+
+[Theo dõi lỗi V1/V2](https://github.com/kami2k1/zalo-go/issues/1) · [Theo dõi lỗi GetLastMsgs](https://github.com/kami2k1/zalo-api/issues/1)
 
 ## Chạy trên Windows
 
@@ -134,4 +138,4 @@ Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc 
 
 ## Phạm vi hiện tại
 
-Lịch sử nhóm được tải theo trang 32 tin và ghép với tin mới, chống trùng theo mã tin. Khi đọc sâu trong lịch sử đã lưu, ứng dụng giữ tối đa 128 tin trong khung cuộn và đọc lại trang từ SQLite theo nhu cầu. Tìm kiếm chạy trong nền, giải mã theo trang và dừng sau 20 giây nếu chưa có kết quả. Chat cá nhân dùng tin mới, dữ liệu gần nhất do core trả về và lịch sử đã nhận trên máy này. Bản này chưa khôi phục toàn bộ dữ liệu từ điện thoại và chưa xử lý đầy đủ E2EE. Các chức năng mới trong bản này chưa được chạy thử với tài khoản thật. Bản phát hành này chỉ được biên dịch và kiểm tra gói bằng `build.ps1 -SkipTests`, không chạy test, vet hoặc benchmark. Chưa có số đo xác nhận RAM dưới 50 MiB hay mức tiết kiệm mười lần. Bản công khai có giao diện thay thế và chưa được xác nhận trùng hoàn toàn với Zalo PC. Xem bảng phạm vi trong FEATURES.md. Tài liệu và ảnh kiểm thử các bản trước không xác nhận trạng thái của bản này. Quyền quản trị nhóm và dịch vụ dịch tin phụ thuộc tài khoản. Tìm toàn bộ đọc tối đa 50 kết quả mỗi trang theo thứ tự ghi vào máy, có nút xem thêm. Ô soạn giới hạn 4.096 byte UTF-8. Ảnh được nạp theo nhu cầu từ máy chủ ảnh được hỗ trợ với giới hạn kích thước. Không phải mọi định dạng đính kèm đều có bản xem trước.
+Lịch sử nhóm được tải theo trang 32 tin và ghép với tin mới, chống trùng theo mã tin. Khi đọc sâu trong lịch sử đã lưu, ứng dụng giữ tối đa 128 tin trong khung cuộn và đọc lại trang từ SQLite theo nhu cầu. Tìm kiếm chạy trong nền, giải mã theo trang và dừng sau 20 giây nếu chưa có kết quả. Chat cá nhân dùng tin mới, dữ liệu gần nhất do core trả về và lịch sử đã nhận trên máy này. Bản này chưa khôi phục toàn bộ dữ liệu từ điện thoại và chưa xử lý đầy đủ E2EE. Các chức năng mới trong bản này chưa được chạy thử với tài khoản thật. Bản phát hành này chỉ được biên dịch và kiểm tra gói bằng `build.ps1 -SkipTests`, không chạy test, vet hoặc benchmark. Chưa có số đo xác nhận RAM dưới 50 MiB hay mức tiết kiệm mười lần. Bản công khai dùng cùng bộ tài nguyên với bản phát triển. Mức độ tương thích với Zalo PC có thể thay đổi theo phiên bản. Xem bảng phạm vi trong FEATURES.md. Tài liệu và ảnh kiểm thử các bản trước không xác nhận trạng thái của bản này. Quyền quản trị nhóm và dịch vụ dịch tin phụ thuộc tài khoản. Tìm toàn bộ đọc tối đa 50 kết quả mỗi trang theo thứ tự ghi vào máy, có nút xem thêm. Ô soạn giới hạn 4.096 byte UTF-8. Ảnh được nạp theo nhu cầu từ máy chủ ảnh được hỗ trợ với giới hạn kích thước. Không phải mọi định dạng đính kèm đều có bản xem trước.

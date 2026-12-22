@@ -501,7 +501,6 @@ func TestShortcutsP6CAltDecodingAndAllGlobalShortcuts(t *testing.T) {
 }
 
 func TestNetworkBannerWelcomeCarouselAndEmptyStatesP6C(t *testing.T) {
-	requireLocalAsset(t, "pc/light.png")
 	resetUITestState(t)
 	oldConn := connectionDown.Swap(false)
 	oldSlide := welcomeSlideIdx

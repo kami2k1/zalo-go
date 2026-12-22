@@ -238,7 +238,6 @@ func TestSettingsP5Privacy10MappedControlsAndBlockedList(t *testing.T) {
 }
 
 func TestSettingsP5ThemeCardsOSDetectionAndAvatarBgDarkDisable(t *testing.T) {
-	requireLocalAsset(t, "pc/light.png")
 	testSampleSocial(t)
 	resetDesktopTestState(t)
 	resetSettingsProfP5TestState(t)

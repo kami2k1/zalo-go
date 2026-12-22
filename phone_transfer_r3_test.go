@@ -153,7 +153,6 @@ func TestPhoneTransferSyncMsgInfoRawUIDAuthenticatedByPublicKey(t *testing.T) {
 }
 
 func TestPhoneTransferV2MsgURLAndIdleWakeup592(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
 	mobile := newRealMobileSyncV2Peer(t)
 
@@ -227,7 +226,6 @@ func TestPhoneTransferV2MsgURLAndIdleWakeup592(t *testing.T) {
 }
 
 func TestPhoneTransferBackgroundSurvivesModalClose(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	oldOnline, oldSheet, oldModalTitle, oldModalText, oldModalAction := online, sheet, modalTitle, modalText, modalAction
 	defer func() {
 		dismissSheet()

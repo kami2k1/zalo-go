@@ -65,7 +65,6 @@ func testStickerOKResponse(req *http.Request, data string) *http.Response {
 }
 
 func TestEmojiVietnameseKeywordSearch(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	if emojiIndex == nil {
 		initIcons()
 	}
@@ -114,7 +113,6 @@ func TestEmojiVietnameseKeywordSearch(t *testing.T) {
 }
 
 func TestEmojiPerAccountRecentsAndFavoritesPersistence(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	prevGroups, prevOnline, prevLocal := groups, online, local
 	prevLive, prevRemember := live, remember
 	t.Cleanup(func() {
@@ -210,7 +208,6 @@ func TestEmojiPerAccountRecentsAndFavoritesPersistence(t *testing.T) {
 }
 
 func TestEmojiPrivateModeIsolation(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	prevGroups, prevOnline, prevLocal := groups, online, local
 	prevLive, prevRemember := live, remember
 	t.Cleanup(func() {

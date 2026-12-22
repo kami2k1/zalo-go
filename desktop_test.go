@@ -80,7 +80,6 @@ func TestLoginVisual(t *testing.T) {
 	renderLogin(0, "", true, true)
 }
 func TestStyledText(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	s := "𝐓𝐡𝐨̂𝐧𝐠 𝐛𝐚́𝐨"
 	if got := displayText(s); got != "Thông báo" {
 		t.Fatalf("normalization %s", got)

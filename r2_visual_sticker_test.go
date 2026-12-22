@@ -92,7 +92,6 @@ func TestR2VisualDirectWriteGrayscaleZeroRainbowFringes(t *testing.T) {
 }
 
 func TestR2VisualWideZaloFontIconsUnclipped(t *testing.T) {
-	requireLocalAsset(t, "zalo-font.ttf")
 	ensureIcons()
 	// Measure logical sizes of known wide glyphs in zalo-font.ttf at sz=24.
 	endRune, ok := icons["videocall_btn_end"]

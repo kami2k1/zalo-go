@@ -1,6 +1,6 @@
 # Phạm vi chức năng của Zalo Go
 
-Bảng này mô tả phần mã đã nối vào giao diện native. Bản Windows và Linux được biên dịch từ cùng nguồn Go, dùng bản zalo-api ghim trong go.mod. “Đã có luồng” có nghĩa đã có màn hình và đường gọi core tương ứng. Trạng thái đó chưa xác nhận hoạt động với máy chủ và thiết bị Zalo thật.
+Bảng này mô tả phần mã đã nối vào giao diện native. Bản Windows và Linux được biên dịch từ cùng nguồn Go, dùng phiên bản zalo-api ghi trong go.mod. “Đã có luồng” có nghĩa đã có màn hình và đường gọi core tương ứng. Trạng thái đó chưa xác nhận hoạt động với máy chủ và thiết bị Zalo thật.
 
 | Nhóm chức năng | Phần đã có luồng | Phần còn thiếu hoặc chưa xác nhận |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ Bảng này mô tả phần mã đã nối vào giao diện native. Bản Window
 | Quyền riêng tư | Tin tự xóa, chặn chia sẻ, PIN hội thoại ẩn, trạng thái soạn/nhận/xem theo lựa chọn | Chưa đối chiếu mọi sự kiện thay đổi ẩn hội thoại giữa nhiều thiết bị |
 | Khóa ứng dụng | Mã sáu số theo máy, Ctrl+L, tự khóa, đổi hoặc tắt mã | Khóa giao diện, không thay thế bảo vệ tài khoản hay quyền truy cập hệ điều hành |
 | Hệ điều hành | Windows x64, Linux x64, SDL2, CPU hoặc GPU tùy chọn | Linux mới được biên dịch chéo ở lượt này. Chưa có đầy đủ khay hệ thống, tự khởi động và thông báo hệ điều hành |
-| Giao diện | Chat native và các bảng chức năng sử dụng tài nguyên thay thế trong bản công khai, có thể nhập tài nguyên cục bộ để đối chiếu | Chưa đạt đối chiếu hình ảnh 100% ở mọi màn hình và kích thước |
+| Giao diện | Logo, biểu tượng, font và tài nguyên lấy từ bộ PC đã có trong dự án, chat native và các bảng chức năng | Chưa đạt đối chiếu hình ảnh 100% ở mọi màn hình và kích thước |
 | Tài nguyên máy | Các cấu trúc lịch sử và hàng đợi có giới hạn, đọc SQLite theo trang | Chưa đo lại RAM, CPU hoặc tải 2.000 nhóm trong bản này. Chưa xác nhận mục tiêu dưới 50 MiB |
 
 Các gói phát hành không chứa dữ liệu tài khoản thật. Mọi thao tác viết lên tài khoản chỉ diễn ra khi người dùng sử dụng và xác nhận chức năng trong ứng dụng.

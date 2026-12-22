@@ -454,7 +454,6 @@ func TestNotifTriggerSelectedChatAppLockStrangerAndZeroLeak(t *testing.T) {
 }
 
 func TestNotifCPUAvatarLRUAndAssetsAndDirtyBadgeGate(t *testing.T) {
-	requireLocalAsset(t, "sounds/noti.mp3")
 	// 1. 16-entry 52x52 CPU avatar LRU in profiles.go.
 	cache := &avatarCache{}
 	for i := 0; i < 18; i++ {

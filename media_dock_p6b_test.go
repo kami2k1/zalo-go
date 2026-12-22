@@ -212,7 +212,6 @@ func TestP6BUnifiedMediaDockInPlaceTabSwitchAndAnchor(t *testing.T) {
 }
 
 func TestP6BMediaDockSearchCaretEditingDebounceAndIME(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	resetP6BMediaDockTestState(t)
 	seedP6BTwoThreads(t)
 
@@ -684,7 +683,6 @@ func TestP6BStickerUpdatePersonalizedWireProtocolAndOrderedSync(t *testing.T) {
 }
 
 func TestP6BEmojiPackNative32All86ZaloEmoticonsKeycapsAndKeepOpen(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	resetP6BMediaDockTestState(t)
 	seedP6BTwoThreads(t)
 	ensureIcons()
@@ -849,7 +847,6 @@ func TestP6BGIFCoverCropOneClickSendThreadIDAndChipScroll(t *testing.T) {
 }
 
 func TestP6BCrossWaveContractHelpers(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	resetP6BMediaDockTestState(t)
 	seedP6BTwoThreads(t)
 

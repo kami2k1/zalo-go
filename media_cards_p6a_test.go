@@ -617,7 +617,6 @@ func TestP6AInlineVoicePlaybackRealWaveformSpeedAndVTT(t *testing.T) {
 }
 
 func TestP6AFileCard19SVGsRealProgressAndOSReveal(t *testing.T) {
-	requireLocalAsset(t, "pc/light.png")
 	resetCardEphemeralState()
 	defer resetCardEphemeralState()
 

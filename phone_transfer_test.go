@@ -553,7 +553,6 @@ func TestPhoneTransferRefusesIncompletePipeline(t *testing.T) {
 }
 
 func TestPhoneTransferV2HappyPath(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	a, _, api, mgr, root := openTestTransferSetup(t, "10001")
 
 	// Pre-populate a recall tombstone in local archive so we prove transfer
@@ -931,7 +930,6 @@ func TestPhoneTransferPCBackupRestoreHappyPathAndNoBackup(t *testing.T) {
 }
 
 func TestPhoneTransferChecksumAndAccountMismatchRejection(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	t.Run("checksum mismatch", func(t *testing.T) {
 		a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
 		mobile := newRealMobileSyncV2Peer(t)
@@ -1060,7 +1058,6 @@ func TestPhoneTransferChecksumAndAccountMismatchRejection(t *testing.T) {
 
 func TestPhoneTransferMidTransferCancelAndCleanup(t *testing.T) {
 	t.Run("V2 mid-transfer cancel sends WS 591 UserCancel and cleans staging", func(t *testing.T) {
-		requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 		_, _, api, mgr, _ := openTestTransferSetup(t, "10001")
 		mobile := newRealMobileSyncV2Peer(t)
 		chunk0Imported := make(chan struct{}, 1)
@@ -1185,7 +1182,6 @@ func TestPhoneTransferMidTransferCancelAndCleanup(t *testing.T) {
 }
 
 func TestPhoneTransferDuplicateChunkIdempotencyAndConflict(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	t.Run("identical duplicate chunk is idempotent", func(t *testing.T) {
 		a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
 		mobile := newRealMobileSyncV2Peer(t)
@@ -1268,7 +1264,6 @@ func TestPhoneTransferDuplicateChunkIdempotencyAndConflict(t *testing.T) {
 }
 
 func TestPhoneTransferImportRollbackAndErrorRecovery(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	t.Run("SQLite rollback leaves zero partial messages or checkpoint advance", func(t *testing.T) {
 		a, store, api, mgr, _ := openTestTransferSetup(t, "10001")
 		mobile := newRealMobileSyncV2Peer(t)

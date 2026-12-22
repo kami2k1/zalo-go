@@ -10,7 +10,7 @@ import tarfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARED = ["README.md", "FEATURES.md", "README-SDL.txt", "LICENSE", "OFL-BeVietnamPro.txt", "Apache-MaterialIcons.txt", "FONT-NOTICES.md"]
+SHARED = ["README.md", "FEATURES.md", "README-SDL.txt", "photos.md", "LICENSE", "THIRD_PARTY.md"]
 WIN_FILES = ["ZaloGo.exe", "ZaloGo.cmd", "SDL2.dll", "Du-lieu-mau.cmd", *SHARED]
 LINUX_FILES = ["zalo-go", *SHARED]
 SDL2_DLL_SHA256 = "b37740a72a7a9706216df9f0134894bb7a850b356fd149398c67d874cbcfacb4"

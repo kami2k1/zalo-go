@@ -553,7 +553,6 @@ func TestCallsP6CLiveGroupInviteRosterHideMemberAndAudioDeviceHelpers(t *testing
 	}
 
 	// 4. Real Zalo PC call ringtone / speaker test tone + live mic meter helpers (safe in headless/dummy mode).
-	requireLocalAsset(t, "sounds/zalo_ringtone.mp3")
 	ringtoneSnd, err := loadCallToneSound(ToneRingtone)
 	if err != nil || ringtoneSnd == nil || ringtoneSnd.rate != 44100 || len(ringtoneSnd.pcm) < 44100*4 {
 		t.Fatalf("real zalo_ringtone.mp3 decode failed: err=%v snd=%+v", err, ringtoneSnd)

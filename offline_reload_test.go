@@ -145,10 +145,6 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 		}
 	}
 	for _, mode := range []TransferMode{ModePhoneTransferV1, ModePhoneTransferV2} {
-		if mode == ModePhoneTransferV2 && len(libzprotoWasmBytes) == 0 {
-			t.Log("V2 needs optional WASM")
-			continue
-		}
 		func() {
 			_, _, api, m, _ := openTestTransferSetup(t, "100")
 			n := &network{ctx: t.Context(), bgSyncActions: make(chan func(), 8)}

@@ -46,7 +46,6 @@ func TestFontsP3OpticalSizeDisplayAllSizes(t *testing.T) {
 }
 
 func TestFontsP3FixedSFNTKerningAndLetterSpacing(t *testing.T) {
-	requireLocalAsset(t, "Zalo-Segoe-UI.ttf")
 	ft := loadFontSlot(0) // Zalo-Segoe-UI.ttf (upem=2048, GPOS PairPos kern)
 	pairs := [][2]rune{
 		{'T', 'r'}, // "Trúc"

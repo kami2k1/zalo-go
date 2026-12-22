@@ -49,7 +49,6 @@ func TestTextVietnameseDiacriticsNFDNFC(t *testing.T) {
 }
 
 func TestTextZWJAndSkinToneEmojiInlineWrap(t *testing.T) {
-	requireLocalAsset(t, "emoji.pack")
 	atomicEmojis := []string{
 		"🔥", "✅", "❤️", "🇻🇳", "/-heart", "/-li",
 		"👍", "👍🏻", "👍🏽", "👍🏿", "👋🏼",

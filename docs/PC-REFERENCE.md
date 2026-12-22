@@ -55,6 +55,6 @@ $inputs | Select-String -SimpleMatch -Pattern 'doGetOffline','getLastActionIdsFo
 1. Ghi lại phiên bản, tên hàm, thứ tự sự kiện, trường bắt buộc và trạng thái mong đợi. Kiểm tra lại với bản gốc vì tên hàm và số dòng có thể đổi.
 2. Đối chiếu logic mạng ở [client_events.go](https://github.com/kami2k1/zalo-api/blob/main/client_events.go) và xử lý giao diện ở [offline_reload.go](https://github.com/kami2k1/zalo-go/blob/main/offline_reload.go). Ví dụ, nếu mốc trên máy là `700` còn máy chủ thông báo `950`, hãy kiểm tra lần tải đầu có dùng mốc `700` hay không.
 3. Viết ca kiểm thử bằng dữ liệu giả, mô tả lỗi trước khi sửa, thực hiện thay đổi Go nhỏ nhất rồi chạy lại. Tách PR theo repo nếu sửa cả hai và gắn liên kết chéo.
-4. Chỉ gửi mô tả hành vi, mã tự viết và kết quả đã ẩn danh. Giữ trên máy các tệp ASAR, JS, mã đã định dạng, WASM, font, ảnh, nhật ký và dữ liệu phiên. Không chép mã của Zalo vào PR. Xóa bản trích xuất riêng khi không còn cần.
+4. Chỉ gửi mô tả hành vi, mã tự viết và kết quả đã ẩn danh. Giữ trên máy các tệp ASAR, JS, mã đã định dạng, nhật ký và dữ liệu phiên. Bộ tài nguyên dùng để build đã có trong repo. Không chép mã của Zalo vào PR. Xóa bản trích xuất riêng khi không còn cần.
 
 Tham khảo [Electron ASAR](https://github.com/electron/asar) và [Prettier CLI](https://prettier.io/docs/cli).

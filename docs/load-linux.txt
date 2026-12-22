@@ -1,0 +1,176 @@
+Starting Linux session
+Linux (none) 6.12.115-0-virt #1-Alpine SMP PREEMPT_DYNAMIC 2026-11-01 10:34:06 x86_64 GNU/Linux
+DISPLAY DRIVER x11
+Linux load
+driver=software,flags=0xd,accelerated=false,os=linux,size=1352x824
+initial,RSS=37470208,PSS=33770496,private=30072832,maxrss=37433344
+groups=2000 dispatched=100000 accepted=100000 duplicates=0 rejected=0 unread=99950 elapsed=3.108s throughput=32178/s rate=0 hot=false
+wall=3.204s cpu=5.202s cpu_one_core=162.39% frames=24 goroutines=1
+complete,RSS=47386624,PSS=43686912,private=39989248,maxrss=47280128
+driver=software,flags=0xd,accelerated=false,os=linux,size=1352x824
+initial,RSS=39219200,PSS=35562496,private=31907840,maxrss=39075840
+groups=2000 dispatched=100000 accepted=100000 duplicates=0 rejected=0 unread=9995 elapsed=2.563s throughput=39019/s rate=0 hot=true
+wall=2.771s cpu=4.461s cpu_one_core=161.01% frames=18 goroutines=1
+complete,RSS=45015040,PSS=41358336,private=37703680,maxrss=45051904
+driver=software,flags=0xd,accelerated=false,os=linux,size=1352x824
+initial,RSS=41136128,PSS=37463040,private=33792000,maxrss=41066496
+groups=2000 dispatched=20000 accepted=20000 duplicates=0 rejected=0 unread=19990 elapsed=9.992s throughput=2002/s rate=2000 hot=false
+wall=10.145s cpu=7.701s cpu_one_core=75.91% frames=100 goroutines=1
+complete,RSS=45162496,PSS=41489408,private=37818368,maxrss=44929024
+driver=software,flags=0xd,accelerated=false,os=linux,size=1000x720
+initial,RSS=39612416,PSS=36715520,private=33820672,maxrss=39395328
+groups=2000 dispatched=20000 accepted=20000 duplicates=0 rejected=0 unread=19990 elapsed=9.995s throughput=2001/s rate=2000 hot=false
+wall=10.141s cpu=6.964s cpu_one_core=68.67% frames=100 goroutines=1
+complete,RSS=45604864,PSS=42707968,private=39813120,maxrss=45416448
+driver=software,flags=0xd,accelerated=false,os=linux,size=1000x720
+initial,RSS=39669760,PSS=36809728,private=33951744,maxrss=39522304
+groups=2000 dispatched=6000 accepted=6000 duplicates=0 rejected=0 unread=5997 elapsed=11.993s throughput=500/s rate=500 hot=false
+before_flush,RSS=46796800,PSS=43936768,private=41078784,maxrss=46743552
+archive_rows=6000
+archive=flushed
+wall=12.176s cpu=9.400s cpu_one_core=77.20% frames=120 goroutines=2
+complete,RSS=45707264,PSS=42847232,private=39989248,maxrss=46743552
+driver=software,flags=0xd,accelerated=false,os=linux,size=1000x720
+initial,RSS=41619456,PSS=38720512,private=35823616,maxrss=41443328
+groups=2000 dispatched=20000 accepted=20000 duplicates=0 rejected=0 unread=19990 elapsed=10.000s throughput=2000/s rate=2000 hot=false
+before_flush,RSS=49725440,PSS=46826496,private=43929600,maxrss=49610752
+archive_rows=20000
+archive=flushed
+wall=10.362s cpu=14.379s cpu_one_core=138.77% frames=97 goroutines=1
+complete,RSS=48590848,PSS=45691904,private=42795008,maxrss=49610752
+Linux tests
+=== RUN   TestArchiveLegacyMessage
+--- PASS: TestArchiveLegacyMessage (0.28s)
+=== RUN   TestArchiveReopenAndIsolation
+--- PASS: TestArchiveReopenAndIsolation (0.24s)
+=== RUN   TestArchiveLivePaging
+--- PASS: TestArchiveLivePaging (0.14s)
+=== RUN   TestDraftUnicodeAndUndo
+--- PASS: TestDraftUnicodeAndUndo (0.10s)
+=== RUN   TestDraftClipboardAndMenu
+--- PASS: TestDraftClipboardAndMenu (0.01s)
+=== RUN   TestDraftMouseAndWrapping
+--- PASS: TestDraftMouseAndWrapping (0.21s)
+=== RUN   TestDraftThreadIsolationSDL
+driver=software,flags=0xd,accelerated=false,os=linux,size=1000x720
+--- PASS: TestDraftThreadIsolationSDL (0.88s)
+=== RUN   TestRichDraftSwitchAndReopen
+--- PASS: TestRichDraftSwitchAndReopen (0.38s)
+=== RUN   TestLiveRichDraftAndFailedSend
+--- PASS: TestLiveRichDraftAndFailedSend (0.04s)
+=== RUN   TestCloudCheckpointResumeIsolation
+--- PASS: TestCloudCheckpointResumeIsolation (0.09s)
+=== RUN   TestAllSearchPagingAndJump
+--- PASS: TestAllSearchPagingAndJump (0.13s)
+=== RUN   TestAllSearchSample
+--- PASS: TestAllSearchSample (0.30s)
+=== RUN   TestLoginVisual
+driver=software,flags=0xd,accelerated=false,os=linux,size=420x644
+--- PASS: TestLoginVisual (0.22s)
+=== RUN   TestStyledText
+--- PASS: TestStyledText (0.07s)
+=== RUN   TestSampleRoundTrip
+--- PASS: TestSampleRoundTrip (0.47s)
+=== RUN   TestHistoryAndBoard
+--- PASS: TestHistoryAndBoard (0.02s)
+=== RUN   TestStaleSyncResults
+--- PASS: TestStaleSyncResults (0.00s)
+=== RUN   TestDirectory
+--- PASS: TestDirectory (0.00s)
+=== RUN   TestIncomingViaCore
+--- PASS: TestIncomingViaCore (4.16s)
+=== RUN   TestLiveView
+    directory_test.go:106: status Đã tải danh sách nhóm width=143
+    directory_test.go:106: status Chưa tải được danh sách nhóm width=193
+    directory_test.go:106: status Một số tên nhóm chưa tải được width=196
+    directory_test.go:106: status Đang tải danh sách nhóm… width=169
+--- PASS: TestLiveView (0.02s)
+=== RUN   TestReadOnlyPixels
+driver=software,flags=0xd,accelerated=false,os=linux,size=1352x824
+    directory_test.go:144: loaded status width=142 ink=734
+--- PASS: TestReadOnlyPixels (0.20s)
+=== RUN   TestRichComposition
+--- PASS: TestRichComposition (0.01s)
+=== RUN   TestOrganizationRoundTrip
+--- PASS: TestOrganizationRoundTrip (0.26s)
+=== RUN   TestPollLifecycle
+--- PASS: TestPollLifecycle (0.27s)
+=== RUN   TestCallSampleAndDirectory
+--- PASS: TestCallSampleAndDirectory (0.26s)
+=== RUN   TestCloudPagingAndRecall
+--- PASS: TestCloudPagingAndRecall (0.04s)
+=== RUN   TestOrganizerEncryption
+--- PASS: TestOrganizerEncryption (0.04s)
+=== RUN   TestExtendedRoutes
+--- PASS: TestExtendedRoutes (0.03s)
+=== RUN   TestNativeUtilities
+driver=software,flags=0xd,accelerated=false,os=linux,size=1352x824
+--- PASS: TestNativeUtilities (1.30s)
+=== RUN   TestGeneratedMediaOnly
+    extended_test.go:404: no ffmpeg
+--- SKIP: TestGeneratedMediaOnly (0.00s)
+=== RUN   TestFindEncryptedHistory
+--- PASS: TestFindEncryptedHistory (0.81s)
+=== RUN   TestAttachmentDownloadIsolation
+--- PASS: TestAttachmentDownloadIsolation (0.01s)
+=== RUN   TestExtraJournalAndDelete
+--- PASS: TestExtraJournalAndDelete (0.02s)
+=== RUN   TestActivityScopeAndExpiry
+--- PASS: TestActivityScopeAndExpiry (0.01s)
+=== RUN   TestSampleRichTextAndAccount
+--- PASS: TestSampleRichTextAndAccount (0.24s)
+=== RUN   TestLabelAndSheetCancel
+--- PASS: TestLabelAndSheetCancel (0.21s)
+=== RUN   TestSyntheticVoiceMessage
+    integration_extra_test.go:154: no FFmpeg
+--- SKIP: TestSyntheticVoiceMessage (0.00s)
+=== RUN   TestVoicePlaybackDummy
+    integration_extra_test.go:171: FFmpeg unavailable
+--- SKIP: TestVoicePlaybackDummy (0.00s)
+=== RUN   TestCallOfferNeverAutoAnswers
+--- PASS: TestCallOfferNeverAutoAnswers (0.21s)
+=== RUN   TestFriendChoicesAndMemberProfiles
+--- PASS: TestFriendChoicesAndMemberProfiles (0.02s)
+=== RUN   TestVisibleMemberBatch
+--- PASS: TestVisibleMemberBatch (0.01s)
+=== RUN   TestOutgoingSDKRoutes
+--- PASS: TestOutgoingSDKRoutes (0.05s)
+=== RUN   TestLiveMenuActions
+--- PASS: TestLiveMenuActions (0.01s)
+=== RUN   TestArchiveLongScroll
+--- PASS: TestArchiveLongScroll (0.69s)
+=== RUN   TestChooserLongLists
+--- PASS: TestChooserLongLists (0.03s)
+=== RUN   TestPrepareThumbnails
+    prepare_test.go:10: only run to rebuild bundled thumbnails
+--- SKIP: TestPrepareThumbnails (0.00s)
+=== RUN   TestSessionFile
+--- PASS: TestSessionFile (0.01s)
+=== RUN   TestSocialSamplePersistence
+--- PASS: TestSocialSamplePersistence (0.43s)
+=== RUN   TestSocialSDK
+--- PASS: TestSocialSDK (0.04s)
+=== RUN   TestMuteRefreshAndExpiry
+--- PASS: TestMuteRefreshAndExpiry (0.00s)
+=== RUN   TestSocialSDL
+driver=software,flags=0xd,accelerated=false,os=linux,size=880x600
+--- PASS: TestSocialSDL (1.14s)
+=== RUN   TestSelectionAndComposer
+--- PASS: TestSelectionAndComposer (0.00s)
+=== RUN   TestResponsivePanel
+--- PASS: TestResponsivePanel (0.00s)
+=== RUN   TestTextAndThumbnails
+--- PASS: TestTextAndThumbnails (0.09s)
+=== RUN   TestGPUPixels
+driver=software,flags=0xd,accelerated=false,os=linux,size=1352x824
+--- PASS: TestGPUPixels (5.74s)
+=== RUN   TestUnreadMarkSync
+--- PASS: TestUnreadMarkSync (0.02s)
+=== RUN   TestPreloadKeyAndDirectBoard
+--- PASS: TestPreloadKeyAndDirectBoard (0.01s)
+=== RUN   TestLiveImageAndCompactPanel
+driver=software,flags=0xd,accelerated=false,os=linux,size=1000x720
+--- PASS: TestLiveImageAndCompactPanel (0.55s)
+PASS
+DONE
+[   76.554944] reboot: Power down

@@ -1,12 +1,12 @@
 """Pack native 32x32 Zalo PC emoji PNGs + canonical emoji-pos.json order + sg_emo.json keywords."""
 from pathlib import Path
 import gzip
+import sys
 import json
 import struct
 
 root = Path(__file__).resolve().parents[1]
-import sys
-source = Path(sys.argv[1]).resolve(strict=True) / "emoji"
+source = Path(sys.argv[1]).resolve(strict=True) / "emoji" if len(sys.argv) > 1 else root.parent / "app/resources/upstream-ui/pc-dist/emoji"
 
 rc_entries = json.loads((source / "emoji-rc.json").read_text(encoding="utf-8"))
 pos_entries = json.loads((source / "emoji-pos.json").read_text(encoding="utf-8"))

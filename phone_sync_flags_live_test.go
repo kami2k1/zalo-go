@@ -1,0 +1,124 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	zalo "github.com/kami2k1/zalo-api"
+)
+
+// Opt-in diagnostic: only fetch feature configuration. It never connects a
+// message listener or requests a transfer, and never prints session contents.
+func TestLivePhoneSyncFlagsReadOnly(t *testing.T) {
+	if os.Getenv("LIVE_SYNC_CONFIG_PROBE") != "1" {
+		t.Skip("opt-in read-only feature configuration probe")
+	}
+	cfg, err := clientConfig(true)
+	if err != nil {
+		t.Fatal("cannot configure saved session")
+	}
+	before, err := os.Stat(cfg.SessionFile)
+	if err != nil {
+		t.Fatal("saved session is unavailable")
+	}
+	c, err := zalo.NewClient(cfg)
+	if err != nil {
+		t.Fatal("cannot open saved session")
+	}
+	defer c.Close()
+	if c.Session().SelfID.IsEmpty() {
+		t.Fatal("saved session has no signed-in account")
+	}
+	version := c.Session()
+	t.Logf("native client metadata: zpw_version=%d zpw_type=%d login_type=%d", version.ZPWVersion, version.ZPWType, version.LoginType)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := c.Auth.GetServerInfo(ctx); err != nil {
+		t.Fatalf("read-only server configuration request failed: category=%s", classifyAuthError(err).Kind)
+	}
+	flags := c.PhoneSyncConfig()
+	t.Logf("server sync flags: legacy_known=%t legacy_enabled=%t legacy_off=%t legacy_manual=%t legacy_first_login=%t v2_known=%t v2_enabled=%t v2_setting=%t v2_auto=%t",
+		flags.LegacyEnabledSet, flags.LegacyEnabled, flags.LegacyOffFeature, flags.LegacyManualEnabled, flags.LegacyFirstLoginEnabled,
+		flags.V2EnabledSet, flags.V2Enabled, flags.V2SettingEnabled, flags.V2AutoSyncEnabled)
+	for _, source := range []phoneSyncSource{phoneSyncBanner, phoneSyncFirstLogin, phoneSyncSettings, phoneSyncManual} {
+		mode, err := configuredPhoneTransferMode(flags, source)
+		t.Logf("source=%d selected_mode=%q available=%t", source, mode, err == nil)
+	}
+	after, err := os.Stat(cfg.SessionFile)
+	if err != nil || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("saved session changed during read-only probe")
+	}
+}
+
+func TestLivePhoneSyncClientVersionComparisonReadOnly(t *testing.T) {
+	if os.Getenv("LIVE_SYNC_CONFIG_PROBE") != "1" {
+		t.Skip("opt-in read-only client feature comparison")
+	}
+	cfg, err := clientConfig(true)
+	if err != nil {
+		t.Fatal("cannot configure saved session")
+	}
+	base, err := zalo.NewClient(cfg)
+	if err != nil {
+		t.Fatal("cannot open saved session")
+	}
+	saved := base.Session()
+	_ = base.Close()
+	if saved.SelfID.IsEmpty() {
+		t.Fatal("saved session unavailable")
+	}
+	// The installed official 26.12.10 app reports client_version=699. Use an
+	// in-memory copy for the comparison; do not migrate the saved session here.
+	cfg.SessionFile = ""
+	for _, version := range []int{saved.ZPWVersion, 699} {
+		c, err := zalo.NewClient(cfg)
+		if err != nil {
+			t.Fatal("cannot create in-memory feature probe")
+		}
+		snapshot := saved
+		snapshot.ZPWVersion = version
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		if err := c.Auth.LoginSession(ctx, snapshot); err != nil {
+			cancel()
+			_ = c.Close()
+			t.Fatal("cannot restore in-memory feature probe")
+		}
+		response, requestErr := c.Auth.GetServerInfo(ctx)
+		flags := c.PhoneSyncConfig()
+		logSyncFeaturePresence(t, "server-info", version, response)
+		loginResponse, loginErr := c.Auth.GetLoginInfo(ctx)
+		logSyncFeaturePresence(t, "login-info", version, loginResponse)
+		loginFlags := c.PhoneSyncConfig()
+		cancel()
+		_ = c.Close()
+		if requestErr != nil {
+			t.Fatalf("read-only feature comparison failed: version=%d category=%s", version, classifyAuthError(requestErr).Kind)
+		}
+		t.Logf("client_version=%d legacy_enabled=%t legacy_off=%t v2_enabled=%t v2_setting=%t", version, flags.LegacyEnabled, flags.LegacyOffFeature, flags.V2Enabled, flags.V2SettingEnabled)
+		t.Logf("after_login_info version=%d success=%t legacy_enabled=%t v2_enabled=%t v2_setting=%t", version, loginErr == nil, loginFlags.LegacyEnabled, loginFlags.V2Enabled, loginFlags.V2SettingEnabled)
+	}
+}
+
+func logSyncFeaturePresence(t *testing.T, stage string, version int, raw json.RawMessage) {
+	t.Helper()
+	var data map[string]any
+	if json.Unmarshal(raw, &data) != nil {
+		return
+	}
+	if nested, ok := data["config"].(map[string]any); ok {
+		data = nested
+	}
+	for _, location := range []string{"settings", "setttings"} {
+		settings, _ := data[location].(map[string]any)
+		features, _ := settings["features"].(map[string]any)
+		v2, _ := features["sync_2_pc"].(map[string]any)
+		global, globalPresent := v2["enable"]
+		setting, settingPresent := v2["enable_on_sync_source_setting"]
+		globalBool, globalStrict := global.(bool)
+		settingBool, settingStrict := setting.(bool)
+		t.Logf("stage=%s version=%d location=%s global_present=%t global_type=%T global_strict=%t global_bool=%t setting_present=%t setting_type=%T setting_strict=%t setting_bool=%t", stage, version, location, globalPresent, global, globalStrict, globalBool, settingPresent, setting, settingStrict, settingBool)
+	}
+}

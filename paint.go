@@ -6,8 +6,6 @@ import (
 	"encoding/binary"
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gobold"
-	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
@@ -1496,10 +1494,7 @@ func (f orderedFont) ReadAt(b []byte, off int64) (int, error) {
 func parseFont(name string) (*opentype.Font, error) {
 	file, err := files.Open("assets/" + name)
 	if err != nil {
-		if name == fontFiles[1] || name == fontFiles[4] || name == fontFiles[5] {
-			return opentype.Parse(gobold.TTF)
-		}
-		return opentype.Parse(goregular.TTF)
+		return nil, err
 	}
 	raw := file.(io.ReaderAt)
 	data := make([]byte, 512)

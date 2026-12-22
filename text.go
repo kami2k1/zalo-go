@@ -51,10 +51,7 @@ var emojiKeywordsByKey map[string]string
 
 func initIcons() {
 	file, e := files.Open("assets/emoji.pack")
-	if e != nil {
-		emojiIndex = make(map[string]iconPos)
-		return
-	}
+	must(e)
 	iconData = file.(io.ReaderAt)
 	var h [4]byte
 	_, e = iconData.ReadAt(h[:], 0)

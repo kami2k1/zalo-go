@@ -48,10 +48,7 @@ func wordmark() *image.NRGBA {
 		logoPath = "assets/logo-new.svg"
 	}
 	raw, e := files.ReadFile(logoPath)
-	if e != nil {
-		// Geometric GO mark for builds without the optional local artwork.
-		raw = []byte(`<path d="M204,47 L163,47 L163,80 L204,80 L204,61 L185,61 L185,68 L196,68 L196,73 L171,73 L171,54 L204,54 Z M214,47 L256,47 L256,80 L214,80 Z M222,54 L222,73 L248,73 L248,54 Z"`)
-	}
+	must(e)
 	svg := string(raw)
 	_, pathData, ok := strings.Cut(svg, "<path d=\"")
 	if !ok {

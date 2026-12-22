@@ -89,13 +89,15 @@ try {
         Invoke-GoBuildStep test -count=1 ./internal/...
         Invoke-GoBuildStep vet ./...
         Invoke-GoBuildStep test -c -o dist/ui-check.exe .
-        $oldAudio = $env:SDL_AUDIODRIVER
+        $oldTest, $oldAudio = $env:TEST_GPU, $env:SDL_AUDIODRIVER
         try {
+            $env:TEST_GPU = "1"
             $env:SDL_AUDIODRIVER = "dummy"
-            & .\dist\ui-check.exe '-test.count=1' '-test.timeout=360s'
-            if ($LASTEXITCODE -ne 0) { throw "Desktop tests failed" }
-        } finally { $env:SDL_AUDIODRIVER = $oldAudio }
+            & .\dist\ui-check.exe '-test.count=1' '-test.v=true' '-test.timeout=360s'
+            if ($LASTEXITCODE -ne 0) { throw "SDL tests failed" }
+        } finally { $env:TEST_GPU, $env:SDL_AUDIODRIVER = $oldTest, $oldAudio }
     }
+
     Invoke-GoBuildStep build -trimpath -ldflags "$releaseFlags -H windowsgui" -o dist/windows/ZaloGo.exe .
     Invoke-GoBuildStep build -trimpath -ldflags $releaseFlags -o dist/measure.exe .
     $verRaw = & .\dist\measure.exe --version
@@ -112,8 +114,7 @@ try {
     Copy-Item -LiteralPath dist/zalo-go-linux-amd64 -Destination dist/linux/zalo-go -Force
 
     foreach ($folder in "dist/windows","dist/linux") {
-        Copy-Item -LiteralPath README.md,FEATURES.md,README-SDL.txt,LICENSE -Destination $folder -Force
-        Copy-Item -LiteralPath assets/fonts/OFL-BeVietnamPro.txt,assets/fonts/Apache-MaterialIcons.txt,assets/fonts/FONT-NOTICES.md -Destination $folder -Force
+        Copy-Item -LiteralPath README.md,FEATURES.md,README-SDL.txt,photos.md,LICENSE,THIRD_PARTY.md -Destination $folder -Force
     }
     Copy-Item -LiteralPath tools/Du-lieu-mau.cmd -Destination dist/windows -Force
     Copy-Item -LiteralPath tools/ZaloGo.cmd -Destination dist/windows -Force

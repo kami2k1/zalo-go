@@ -25,9 +25,6 @@ func (a *blockingPhoneBootstrapAPI) GetBackupMsgInfo(ctx context.Context) (json.
 func TestPhoneSyncBootstrapDoesNotWaitForBackupMetadata(t *testing.T) {
 	for _, mode := range []TransferMode{ModePhoneTransferV1, ModePhoneTransferV2} {
 		t.Run(string(mode), func(t *testing.T) {
-			if mode == ModePhoneTransferV2 {
-				requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
-			}
 			_, _, base, mgr, _ := openTestTransferSetup(t, "10001")
 			api := &blockingPhoneBootstrapAPI{mockTransferAPI: base, backupCalled: make(chan struct{})}
 			mgr.api = api

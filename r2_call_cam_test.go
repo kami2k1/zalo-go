@@ -582,7 +582,6 @@ func TestR2CallUpgradeToVideoSetsSessionIsVideoAndPLI(t *testing.T) {
 }
 
 func TestR2CallUIIconsLayoutRoundedPiPAndNoDuplicateTimer(t *testing.T) {
-	requireLocalAsset(t, "zalo-font.ttf")
 	// 1. Incoming Audio Accept MUST use icon-call (U+EBA4), NOT videocall_popup_btn_answer (U+EDF8).
 	if callIncomingAudioAcceptIcon != "icon-call" {
 		t.Fatalf("expected callIncomingAudioAcceptIcon=icon-call, got %q", callIncomingAudioAcceptIcon)

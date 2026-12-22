@@ -1,0 +1,9 @@
+logo-new.svg  7f562cba54a7148615068fa057de932bb937340b3653079007f667001f0f499b  assets\logo-new.146dfa01c78183631d33b77999a18288.svg
+app.ico  f60875f02337918f5663b490efc2ab13aaa13418a7f7c69fa36b885cc5ac4d2a  favicon.ico
+app.png  256x256 pixels RGBA identical to favicon.ico
+zalo-font.ttf  b6b9fb7653ab5317701a0cc5d08cf12dea7d2dccd325a1fe32cd4a3e8131c09d  fonts\zalo-font.8b6d4fea323dc66f0a0b4eada6fe8af4.ttf
+Zalo-Segoe-UI-Semibold.ttf  bb84cebe71072fe700e9ddaec061375e3b97c25bf9f50216e8234413708aa451  fonts\Zalo-Segoe-UI-Semibold.8de26695631b05cf79e17378f6d1f134.ttf
+Zalo-Segoe-UI-Text-Semibold.ttf  6b508d1b530c4a0f6d1e91e42d5743f8658a4966922373539e546e2610d44f09  fonts\Zalo-Segoe-UI-Text-Semibold.31b88123174d1cbf3761fc6422fd607a.ttf
+Zalo-Segoe-UI-Text.ttf  ecf98fd1eb257cf7e050005b676c7128f18413c602bfbccdfbf4380e7e4a8b52  fonts\Zalo-Segoe-UI-Text.41364bc2c9bcbffced63c4bad472bfa9.ttf
+Zalo-Segoe-UI.ttf  64dadf29976acf817f128f8aefc9a762039097c6c090d9c66a301e5e41610158  fonts\Zalo-Segoe-UI.dc1a7d868a0b3a0e2daa8b36567e9ea9.ttf
+emoji.pack  1341 codes, 1318 original PNGs verified

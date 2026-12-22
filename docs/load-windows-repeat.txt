@@ -1,0 +1,19 @@
+Windows amd64 / Memory in bytes. Phase,private WS,total WS,private commit,peak WS,peak pagefile
+load --compact --groups 2000 --messages 20000 --rate 2000 --archive
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+initial,15257600,33513472,63389696,33513472,63389696
+groups=2000 dispatched=20000 accepted=20000 duplicates=0 rejected=0 unread=19990 elapsed=9.994s throughput=2001/s rate=2000 hot=false
+before_flush,21819392,41209856,69853184,41754624,70688768
+archive_rows=20000
+archive=flushed
+wall=10.567s cpu=1.609s cpu_one_core=15.23% frames=100 goroutines=2
+complete,20213760,39591936,68018176,41754624,70688768
+load --compact --groups 2000 --messages 100000 --hot --rate 10000 --archive
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+initial,12951552,31232000,63655936,31232000,63655936
+groups=2000 dispatched=100000 accepted=100000 duplicates=0 rejected=0 unread=9995 elapsed=13.030s throughput=7675/s rate=10000 hot=true
+before_flush,22351872,42004480,70713344,42778624,71704576
+archive_rows=100000
+archive=flushed
+wall=13.158s cpu=5.828s cpu_one_core=44.29% frames=91 goroutines=1
+complete,20688896,40329216,68878336,42778624,71704576

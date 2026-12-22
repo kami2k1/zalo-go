@@ -16,7 +16,6 @@ import (
 )
 
 func TestZProtoWasmRealSync2CryptoRoundTrip(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	eng, err := NewZProtoSyncEngine(t.Context())
 	if err != nil {
 		t.Fatalf("NewZProtoSyncEngine failed: %v", err)
@@ -133,7 +132,6 @@ func TestZProtoWasmRealSync2CryptoRoundTrip(t *testing.T) {
 }
 
 func TestZProtoWasmEd25519AgreementAndRepeatedCallsNoLeak(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	eng, err := DefaultZProtoSyncEngine()
 	if err != nil {
 		t.Fatalf("DefaultZProtoSyncEngine: %v", err)
@@ -304,7 +302,6 @@ func TestSyncChunkProtoZstdFramingRoundTrip(t *testing.T) {
 }
 
 func TestSyncV2RealTwoPhaseConversationToMessageAndGIDResolution(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	a, _, api, mgr, _ := openTestTransferSetup(t, "8557700000000000123")
 	mgr.rawUIN = "407430987"
 	mobile := newRealMobileSyncV2Peer(t)
@@ -461,7 +458,6 @@ func TestSyncV2RealTwoPhaseConversationToMessageAndGIDResolution(t *testing.T) {
 }
 
 func TestSyncV2OutOfOrderMessageBeforeMetadataEmbedded(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
 	mobile := newRealMobileSyncV2Peer(t)
 
@@ -522,7 +518,6 @@ func TestSyncV2OutOfOrderMessageBeforeMetadataEmbedded(t *testing.T) {
 }
 
 func TestSyncV2ChecksumlessDuplicateAndConflictDetection(t *testing.T) {
-	requireLocalAsset(t, "wasm/libzproto_wasm_bg.wasm")
 	t.Run("checksumless identical retransmit is idempotent", func(t *testing.T) {
 		a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
 		mobile := newRealMobileSyncV2Peer(t)

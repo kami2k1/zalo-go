@@ -30,7 +30,6 @@ func makeRichCardMsg(id string, self bool, msgType model.MsgType, rawJSON string
 }
 
 func TestP6AContactCardGeometryCTAsQRAndAssets(t *testing.T) {
-	requireLocalAsset(t, "pc/light.png")
 	origGroups, origSelected := groups, selected
 	defer func() { groups, selected = origGroups, origSelected }()
 	groups = nil
@@ -63,7 +62,6 @@ func TestP6AContactCardGeometryCTAsQRAndAssets(t *testing.T) {
 }
 
 func TestP6ACallCardUnifiedWithCallUIAndAll12SVGs(t *testing.T) {
-	requireLocalAsset(t, "pc/light.png")
 	// CL-02: Verify all 12 official assets/pc/call-*.svg rasterize cleanly.
 	all12 := []string{
 		"call-incoming-audio",
@@ -243,7 +241,6 @@ func TestP6AOAArrayECardAndZinstantError(t *testing.T) {
 }
 
 func TestP6ANotePinProductTransferForwardSystemAndTombstones(t *testing.T) {
-	requireLocalAsset(t, "pc/light.png")
 	// NP-01/02: Both Pin/Unpin AND Group Note are centered.
 	noteMsg := makeRichCardMsg("np1", false, inbox.MsgTypeNotePin, `{"title":"Nội quy mới của nhóm","creatorName":"An","topicId":"551"}`)
 	vNote := cardPresentation(noteMsg, noteMsg.Details(), 420)

@@ -267,12 +267,6 @@ func notifBuiltinAvatar(kind notifAvatarKind, dim int) *image.NRGBA {
 	notifAssetOnce.Do(func() {
 		notifZaloLogoImg = loadNotifEmbeddedPNG("assets/pc/avatar_zalo.png")
 		notifStrangerImg = loadNotifEmbeddedPNG("assets/pc/avatar_stranger_notif.png")
-		if notifZaloLogoImg == nil {
-			notifZaloLogoImg = loadNotifEmbeddedPNG("assets/app.png")
-		}
-		if notifStrangerImg == nil {
-			notifStrangerImg = loadNotifEmbeddedPNG("assets/heart.png")
-		}
 	})
 	var base *image.NRGBA
 	switch kind {
@@ -303,8 +297,7 @@ func notifBuiltinAvatar(kind notifAvatarKind, dim int) *image.NRGBA {
 func parseNotifFont(name string) *opentype.Font {
 	raw, err := files.ReadFile("assets/" + name)
 	if err != nil || len(raw) < 12 {
-		ft, _ := parseFont(name)
-		return ft
+		return nil
 	}
 	n := int(binary.BigEndian.Uint16(raw[4:6]))
 	hdrLen := 12 + 16*n
@@ -341,10 +334,10 @@ func getNotifFontFace(semibold bool, px int) font.Face {
 		return f
 	}
 	if notifFontRegular == nil {
-		notifFontRegular = parseNotifFont(fontFiles[0])
+		notifFontRegular = parseNotifFont("Zalo-Segoe-UI.ttf")
 	}
 	if notifFontSemi == nil {
-		notifFontSemi = parseNotifFont(fontFiles[1])
+		notifFontSemi = parseNotifFont("Zalo-Segoe-UI-Semibold.ttf")
 		if notifFontSemi == nil {
 			notifFontSemi = notifFontRegular
 		}

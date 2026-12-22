@@ -11,7 +11,6 @@ import (
 )
 
 func TestAudioAssetsRealZaloPCSHA256DecodeAndWAV(t *testing.T) {
-	requireLocalAsset(t, "sounds/noti.mp3")
 	// Synthetic assets/noti.wav must be completely removed.
 	if _, err := files.ReadFile("assets/noti.wav"); err == nil {
 		t.Fatal("synthetic assets/noti.wav must not be embedded anymore")
@@ -184,7 +183,6 @@ func TestAudioPCMDurationChannels(t *testing.T) {
 }
 
 func TestAudioCallToneStateTransitionsAndSpeakerTest(t *testing.T) {
-	requireLocalAsset(t, "sounds/zalo_ringtone.mp3")
 	t.Setenv("SDL_AUDIODRIVER", "dummy")
 	stopCallTone()
 	t.Cleanup(func() {

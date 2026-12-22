@@ -1,0 +1,130 @@
+=== RUN   TestArchiveLegacyMessage
+--- PASS: TestArchiveLegacyMessage (0.02s)
+=== RUN   TestArchiveReopenAndIsolation
+--- PASS: TestArchiveReopenAndIsolation (0.06s)
+=== RUN   TestArchiveLivePaging
+--- PASS: TestArchiveLivePaging (0.03s)
+=== RUN   TestDraftUnicodeAndUndo
+--- PASS: TestDraftUnicodeAndUndo (0.00s)
+=== RUN   TestDraftClipboardAndMenu
+--- PASS: TestDraftClipboardAndMenu (0.00s)
+=== RUN   TestDraftMouseAndWrapping
+--- PASS: TestDraftMouseAndWrapping (0.01s)
+=== RUN   TestDraftThreadIsolationSDL
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+--- PASS: TestDraftThreadIsolationSDL (0.23s)
+=== RUN   TestRichDraftSwitchAndReopen
+--- PASS: TestRichDraftSwitchAndReopen (0.06s)
+=== RUN   TestLiveRichDraftAndFailedSend
+--- PASS: TestLiveRichDraftAndFailedSend (0.03s)
+=== RUN   TestCloudCheckpointResumeIsolation
+--- PASS: TestCloudCheckpointResumeIsolation (0.05s)
+=== RUN   TestAllSearchPagingAndJump
+--- PASS: TestAllSearchPagingAndJump (0.02s)
+=== RUN   TestAllSearchSample
+--- PASS: TestAllSearchSample (0.04s)
+=== RUN   TestLoginVisual
+driver=software,flags=0xd,accelerated=false,os=windows,size=420x644
+--- PASS: TestLoginVisual (0.02s)
+=== RUN   TestStyledText
+--- PASS: TestStyledText (0.00s)
+=== RUN   TestSampleRoundTrip
+--- PASS: TestSampleRoundTrip (0.08s)
+=== RUN   TestHistoryAndBoard
+--- PASS: TestHistoryAndBoard (0.00s)
+=== RUN   TestStaleSyncResults
+--- PASS: TestStaleSyncResults (0.00s)
+=== RUN   TestDirectory
+--- PASS: TestDirectory (0.00s)
+=== RUN   TestIncomingViaCore
+--- PASS: TestIncomingViaCore (0.25s)
+=== RUN   TestLiveView
+    directory_test.go:106: status Đã tải danh sách nhóm width=143
+    directory_test.go:106: status Chưa tải được danh sách nhóm width=193
+    directory_test.go:106: status Một số tên nhóm chưa tải được width=196
+    directory_test.go:106: status Đang tải danh sách nhóm… width=169
+--- PASS: TestLiveView (0.00s)
+=== RUN   TestReadOnlyPixels
+driver=software,flags=0xd,accelerated=false,os=windows,size=1352x824
+    directory_test.go:144: loaded status width=142 ink=734
+--- PASS: TestReadOnlyPixels (0.02s)
+=== RUN   TestRichComposition
+--- PASS: TestRichComposition (0.00s)
+=== RUN   TestOrganizationRoundTrip
+--- PASS: TestOrganizationRoundTrip (0.05s)
+=== RUN   TestPollLifecycle
+--- PASS: TestPollLifecycle (0.05s)
+=== RUN   TestCallSampleAndDirectory
+--- PASS: TestCallSampleAndDirectory (0.04s)
+=== RUN   TestCloudPagingAndRecall
+--- PASS: TestCloudPagingAndRecall (0.02s)
+=== RUN   TestOrganizerEncryption
+--- PASS: TestOrganizerEncryption (0.02s)
+=== RUN   TestExtendedRoutes
+--- PASS: TestExtendedRoutes (0.00s)
+=== RUN   TestNativeUtilities
+driver=software,flags=0xd,accelerated=false,os=windows,size=1352x824
+--- PASS: TestNativeUtilities (0.56s)
+=== RUN   TestGeneratedMediaOnly
+--- PASS: TestGeneratedMediaOnly (0.18s)
+=== RUN   TestFindEncryptedHistory
+--- PASS: TestFindEncryptedHistory (0.05s)
+=== RUN   TestAttachmentDownloadIsolation
+--- PASS: TestAttachmentDownloadIsolation (0.00s)
+=== RUN   TestExtraJournalAndDelete
+--- PASS: TestExtraJournalAndDelete (0.00s)
+=== RUN   TestActivityScopeAndExpiry
+--- PASS: TestActivityScopeAndExpiry (0.00s)
+=== RUN   TestSampleRichTextAndAccount
+--- PASS: TestSampleRichTextAndAccount (0.04s)
+=== RUN   TestLabelAndSheetCancel
+--- PASS: TestLabelAndSheetCancel (0.03s)
+=== RUN   TestSyntheticVoiceMessage
+--- PASS: TestSyntheticVoiceMessage (0.10s)
+=== RUN   TestVoicePlaybackDummy
+--- PASS: TestVoicePlaybackDummy (0.68s)
+=== RUN   TestCallOfferNeverAutoAnswers
+--- PASS: TestCallOfferNeverAutoAnswers (0.04s)
+=== RUN   TestFriendChoicesAndMemberProfiles
+--- PASS: TestFriendChoicesAndMemberProfiles (0.00s)
+=== RUN   TestVisibleMemberBatch
+--- PASS: TestVisibleMemberBatch (0.00s)
+=== RUN   TestOutgoingSDKRoutes
+--- PASS: TestOutgoingSDKRoutes (0.02s)
+=== RUN   TestLiveMenuActions
+--- PASS: TestLiveMenuActions (0.00s)
+=== RUN   TestArchiveLongScroll
+--- PASS: TestArchiveLongScroll (0.06s)
+=== RUN   TestChooserLongLists
+--- PASS: TestChooserLongLists (0.00s)
+=== RUN   TestPrepareThumbnails
+    prepare_test.go:10: only run to rebuild bundled thumbnails
+--- SKIP: TestPrepareThumbnails (0.00s)
+=== RUN   TestSessionFile
+--- PASS: TestSessionFile (0.01s)
+=== RUN   TestSocialSamplePersistence
+--- PASS: TestSocialSamplePersistence (0.08s)
+=== RUN   TestSocialSDK
+--- PASS: TestSocialSDK (0.00s)
+=== RUN   TestMuteRefreshAndExpiry
+--- PASS: TestMuteRefreshAndExpiry (0.00s)
+=== RUN   TestSocialSDL
+driver=software,flags=0xd,accelerated=false,os=windows,size=880x600
+--- PASS: TestSocialSDL (0.18s)
+=== RUN   TestSelectionAndComposer
+--- PASS: TestSelectionAndComposer (0.00s)
+=== RUN   TestResponsivePanel
+--- PASS: TestResponsivePanel (0.00s)
+=== RUN   TestTextAndThumbnails
+--- PASS: TestTextAndThumbnails (0.01s)
+=== RUN   TestGPUPixels
+driver=software,flags=0xd,accelerated=false,os=windows,size=1352x824
+--- PASS: TestGPUPixels (0.31s)
+=== RUN   TestUnreadMarkSync
+--- PASS: TestUnreadMarkSync (0.00s)
+=== RUN   TestPreloadKeyAndDirectBoard
+--- PASS: TestPreloadKeyAndDirectBoard (0.00s)
+=== RUN   TestLiveImageAndCompactPanel
+driver=software,flags=0xd,accelerated=false,os=windows,size=1000x720
+--- PASS: TestLiveImageAndCompactPanel (0.04s)
+PASS
