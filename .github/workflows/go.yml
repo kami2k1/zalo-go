@@ -1,0 +1,25 @@
+name: Desktop
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      GOWORK: "off"
+      CGO_ENABLED: "0"
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go build -trimpath ./...
+      - run: go test -timeout=360s -count=1 ./internal/...
+      - run: go test -timeout=360s -count=1 -run '^Test(CommunityBuildWithoutLocalResources|OfflineRestartRecoversUnopenedGroupsAndResumes|ReloadNoFocusCanRefreshWithoutSelecting|PhoneTransferV1PullMobileAndCrossDBHappyPath)$' .

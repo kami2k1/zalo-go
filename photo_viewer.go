@@ -1,0 +1,3249 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kami2k1/zalo-api/model"
+	"zalo-go/internal/inbox"
+)
+
+const (
+	maxViewerBytes  = 16 << 20
+	maxViewerDim    = 8192
+	maxViewerPixels = 24_000_000
+
+	// Original Zalo PC MediaViewer v2 (3/Az, e0gR, d/Mq) chrome tokens.
+	viewerHeaderH     = 28       // v2 .media-viewer__header (E.m=28)
+	viewerFooterH     = 56       // v2 .media-viewer__footer (E.i=56)
+	viewerSliderW     = 120      // v2 .media-viewer__body__right (120px)
+	viewerThumbSide   = 88       // v2 E.j=88 (88x88px)
+	viewerThumbGap    = 8        // vertical gap between non-album thumbs
+	viewerAlbumGap    = 4        // tighter gap within same album group
+	viewerDateHdrH    = 32       // sticky .sliderTime date header height
+	viewerArrowSz     = 36       // circular prev/next navigation button
+	viewerMinWinRail  = 600      // upstream min PTV width for rail visibility
+	viewerMinZoom     = 100      // upstream minZoom = 1 (100% fit)
+	viewerMaxZoomBase = 800      // baseline maxZoom (800%, >= 5x upstream)
+	viewerHeaderBg    = 0x333333 // --title-ptv
+	viewerCanvasBg    = 0x141414 // v2 --layer-background-ptv: #141414 opaque
+	viewerSliderBg    = 0x212121 // --layer-background-ptv-thumbslider
+	viewerFooterBg    = 0x333333 // v2 --layer-background-ptv-controlbar: #333
+	viewerDividerCol  = 0x262626
+	viewerGroupSepCol = 0x5c5c5c // --NG40 hairline divider between footer groups
+	viewerHoverBg     = 0x454545
+	viewerSubTextCol  = 0xd6dce0
+	viewerDisabledCol = 0x73777c
+	viewerCloseDanger = 0xc31818 // --R60 red close hover
+
+	viewerRailThumbLimit         = 24
+	viewerVideoControlsHideAfter = 3 * time.Second
+)
+
+// Testable hooks for PTV OCR, background rail thumbnails, lazy pagination, and video opening.
+var (
+	photoViewerOCRFn    func(v *photoViewer) (string, error)
+	viewerThumbFetchFn  func(ctx context.Context, link string) *image.NRGBA
+	viewerLoadMoreFn    func(oldest inbox.Message) bool
+	viewerCopyPixelsFn  func(im *image.NRGBA) error
+	viewerNowFn         = time.Now
+	viewerSavedPaths    = map[string]string{}
+	viewerVideoLauncher func(v *photoViewer, m inbox.Message, link string)
+)
+
+type viewerFetchResult struct {
+	photoResult
+	err     error
+	expired bool
+	tooBig  bool
+	hd      bool
+}
+
+type viewerThumbResult struct {
+	key string
+	im  *image.NRGBA
+}
+
+type viewerDownloadResult struct {
+	path string
+	err  error
+}
+
+type photoEntry struct {
+	message    inbox.Message
+	thumb      string
+	stdURL     string
+	hdURL      string
+	caption    string
+	albumID    string
+	albumIndex int
+	albumTotal int
+	itemIndex  int
+}
+
+func (e photoEntry) primaryKey() string {
+	if e.thumb != "" {
+		return e.thumb
+	}
+	if e.stdURL != "" {
+		return e.stdURL
+	}
+	return e.hdURL
+}
+
+func (e photoEntry) isVideo() bool {
+	return e.message.Kind() == model.MsgTypeVideo
+}
+
+func (e photoEntry) hasDistinctHD() bool {
+	if e.isVideo() {
+		return false
+	}
+	return mediaURL(e.hdURL) && e.hdURL != e.stdURL && (mediaURL(e.stdURL) || mediaURL(e.thumb))
+}
+
+func (e photoEntry) fetchURL(hd bool) string {
+	if e.isVideo() {
+		if mediaURL(e.thumb) {
+			return e.thumb
+		}
+		return ""
+	}
+	if hd && mediaURL(e.hdURL) {
+		return e.hdURL
+	}
+	if mediaURL(e.stdURL) {
+		return e.stdURL
+	}
+	if mediaURL(e.hdURL) {
+		return e.hdURL
+	}
+	if mediaURL(e.thumb) {
+		return e.thumb
+	}
+	return ""
+}
+
+func (e photoEntry) downloadURL(hd bool) string {
+	if e.isVideo() {
+		if mediaURL(e.stdURL) {
+			return e.stdURL
+		}
+		if mediaURL(e.hdURL) {
+			return e.hdURL
+		}
+		if mediaURL(e.thumb) {
+			return e.thumb
+		}
+		return ""
+	}
+	if hd && mediaURL(e.hdURL) {
+		return e.hdURL
+	}
+	if mediaURL(e.stdURL) {
+		return e.stdURL
+	}
+	if mediaURL(e.hdURL) {
+		return e.hdURL
+	}
+	if mediaURL(e.thumb) {
+		return e.thumb
+	}
+	return ""
+}
+
+type viewerAction struct {
+	id       string
+	icon     string
+	label    string
+	tooltip  string
+	group    int
+	on       bool
+	disabled bool
+	rect     image.Rectangle
+}
+
+type viewerRailItem struct {
+	isHeader  bool
+	dateLabel string
+	idx       int
+	entry     photoEntry
+	y, h      int
+	sameAlbum bool
+}
+
+type photoViewer struct {
+	link                   string
+	sample                 int
+	message                inbox.Message
+	entry                  photoEntry
+	full                   *tex
+	texRenderer            uintptr // SDL_Renderer owning full + railThumbs
+	lastPixels             *image.NRGBA
+	zoom, rotation, dx, dy int
+	anchorX, anchorY       int
+	dragging               bool
+	hdMode                 bool
+	hdLoaded               bool
+	hideSlider             bool
+	cancel                 context.CancelFunc
+	pending                <-chan viewerFetchResult
+	dlCancel               context.CancelFunc
+	dlPending              <-chan viewerDownloadResult
+	dlStatus               string
+	lastSavedPath          string
+	animation              *gifPlayer
+	failed                 bool
+	expired                bool
+	errorMsg               string
+
+	// v2 layout, hover, caption, reactions
+	lastMediaRect     image.Rectangle
+	captionExpanded   bool
+	captionScroll     int
+	captionMaxScroll  int
+	captionBoxRect    image.Rectangle
+	captionToggleRect image.Rectangle
+	reactPopupOpen    bool
+	reactBtnRect      image.Rectangle
+	reactPopupRect    image.Rectangle
+	reactEmojiHits    []timelineReactEmojiHit
+	hoverKind         string // "", "close", "hd", "footer", "right", "prev", "next", "rail", "caption", "video"
+	hoverID           string
+	hoverRailIdx      int
+	mouseX, mouseY    int
+	lastTooltipText   string
+	lastTooltipRect   image.Rectangle
+
+	// Right thumbnail rail scroll, background prefetch & lazy pagination
+	railScroll       int
+	railMaxScroll    int
+	railAutoFollow   bool
+	railLastOldestID string
+	railThumbs       map[string]*tex
+	railThumbOrder   []string
+	railThumbPending map[string]bool
+	railThumbCtx     context.Context
+	railThumbCancel  context.CancelFunc
+	railThumbCh      chan viewerThumbResult
+
+	// Integrated zvideo-player state inside PTV
+	videoPlayer         *clipPlayer
+	videoScrubbing      bool
+	videoVolHover       bool
+	videoVolDragging    bool
+	videoFullscreen     bool
+	videoCaptionsOn     bool
+	videoControlsAt     time.Time
+	videoControlsHidden bool
+	videoBarRect        image.Rectangle
+	videoScrubRect      image.Rectangle
+	videoPlayBtnRect    image.Rectangle
+	videoVolBtnRect     image.Rectangle
+	videoVolPopRect     image.Rectangle
+	videoCaptionBtnRect image.Rectangle
+	videoFullBtnRect    image.Rectangle
+}
+
+var viewer *photoViewer
+
+func photoOpen() bool { return gallery >= 0 || expandedPhoto != "" }
+
+func photoViewerDetached() bool {
+	return activePaintSub != nil && activePaintSub.kind == subWinPhoto
+}
+
+func clearPhotoViewerState() {
+	if viewer != nil {
+		if ptvSubWin != nil && !ptvSubWin.closing {
+			withRenderTarget(ptvSubWin, func() {
+				viewer.cleanupResources()
+			})
+		} else {
+			viewer.cleanupResources()
+		}
+	}
+	viewer = nil
+	gallery = -1
+	expandedPhoto = ""
+	if len(menuItems) > 0 && menuKindTag == "ptv" {
+		closeMenu()
+	}
+}
+
+func closePhoto() {
+	sub := ptvSubWin
+	var openerID uint32
+	if sub != nil && !sub.closing {
+		openerID = sub.openerWinID
+		recordPTVBoundsFromSub(sub)
+		withRenderTarget(sub, func() {
+			withPTVSubSheet(func() {
+				if sheet != nil {
+					dismissSheet()
+				}
+				if len(menuItems) > 0 {
+					closeMenu()
+				}
+				modalTitle = ""
+				modalText = ""
+				modalAction = nil
+				modalOffset = 0
+			})
+			if viewer != nil {
+				viewer.cleanupResources()
+			}
+		})
+		ptvOverlay = ptvOverlayState{}
+	} else if viewer != nil {
+		viewer.cleanupResources()
+	}
+	viewer = nil
+	gallery = -1
+	expandedPhoto = ""
+	if len(menuItems) > 0 && menuKindTag == "ptv" {
+		closeMenu()
+	}
+	if sub != nil {
+		destroySubWindow(sub)
+		if openerID != 0 {
+			raiseWindowByID(openerID)
+		}
+	}
+}
+
+func (v *photoViewer) cleanupResources() {
+	if v == nil {
+		return
+	}
+	if v.cancel != nil {
+		v.cancel()
+		v.cancel = nil
+	}
+	if v.dlCancel != nil {
+		v.dlCancel()
+		v.dlCancel = nil
+	}
+	if v.railThumbCancel != nil {
+		v.railThumbCancel()
+		v.railThumbCancel = nil
+	}
+	if v.videoPlayer != nil {
+		v.videoPlayer.close()
+		if v.videoPlayer.video != nil {
+			v.videoPlayer.video.destroy()
+		}
+		v.videoPlayer = nil
+	}
+	if v.full != nil && (renderer != 0 || v.texRenderer != 0) {
+		api.DestroyTexture(v.full.id)
+		v.full = nil
+	}
+	if len(v.railThumbs) > 0 {
+		for _, t := range v.railThumbs {
+			if t != nil && (renderer != 0 || v.texRenderer != 0) {
+				api.DestroyTexture(t.id)
+			}
+		}
+		clear(v.railThumbs)
+	}
+	v.texRenderer = 0
+	v.railThumbOrder = nil
+	v.railThumbPending = nil
+	if v.lastPixels != nil {
+		clear(v.lastPixels.Pix)
+		v.lastPixels = nil
+	}
+}
+
+func viewerCaption(m inbox.Message, c inbox.Card) string {
+	for _, s := range []string{c.Caption, c.Description, c.Title} {
+		s = strings.TrimSpace(s)
+		if s != "" && s != "[Hình ảnh]" && s != "[GIF]" && s != "[Sticker]" && s != "[Video]" {
+			return s
+		}
+	}
+	return ""
+}
+
+func extractStandardPhotoURL(m inbox.Message, hdURL string) string {
+	x := m.Details()
+	if len(x.Payload) == 0 {
+		return ""
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(decodeObject(x.Payload), &obj) != nil {
+		return ""
+	}
+	for _, key := range []string{"normalUrl", "href", "url"} {
+		v := bytes.TrimSpace(obj[key])
+		if len(v) == 0 || v[0] != '"' {
+			continue
+		}
+		var s string
+		if json.Unmarshal(v, &s) == nil && mediaURL(s) && s != hdURL {
+			return s
+		}
+	}
+	return ""
+}
+
+func buildPhotoEntry(m inbox.Message, itemIndex int) (photoEntry, bool) {
+	if m.Recalled || m.Expire(viewerNowFn().UnixMilli()) {
+		return photoEntry{}, false
+	}
+	c := m.Card()
+	if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) > 0 {
+		if itemIndex < 0 || itemIndex >= len(c.Items) {
+			itemIndex = 0
+		}
+		sub := c.Items[itemIndex]
+		e := photoEntry{
+			message:    m,
+			thumb:      sub.Thumbnail,
+			stdURL:     sub.URL,
+			hdURL:      sub.HDURL,
+			caption:    viewerCaption(m, sub),
+			albumID:    c.AlbumID,
+			albumIndex: itemIndex,
+			albumTotal: len(c.Items),
+			itemIndex:  itemIndex,
+		}
+		if e.caption == "" {
+			e.caption = viewerCaption(m, c)
+		}
+		if e.thumb == "" {
+			e.thumb = e.stdURL
+		}
+		if e.primaryKey() == "" {
+			return photoEntry{}, false
+		}
+		return e, true
+	}
+	stdURL := c.URL
+	if stdURL == "" && c.Type == model.MsgTypeVideo {
+		stdURL = m.Details().URL
+	}
+	if c.HDURL != "" && c.Type != model.MsgTypeVideo && (stdURL == "" || stdURL == c.HDURL) {
+		if alt := extractStandardPhotoURL(m, c.HDURL); alt != "" {
+			stdURL = alt
+		}
+	}
+	e := photoEntry{
+		message:    m,
+		thumb:      c.Thumbnail,
+		stdURL:     stdURL,
+		hdURL:      c.HDURL,
+		caption:    viewerCaption(m, c),
+		albumID:    c.AlbumID,
+		albumIndex: c.AlbumIndex,
+		albumTotal: c.AlbumTotal,
+		itemIndex:  -1,
+	}
+	if e.thumb == "" {
+		e.thumb = m.Thumb
+	}
+	if e.stdURL == "" && c.Type == model.MsgTypeGIF && c.AnimURL != "" {
+		e.stdURL = c.AnimURL
+	}
+	if e.primaryKey() == "" {
+		return photoEntry{}, false
+	}
+	return e, true
+}
+
+func openPhoto(m inbox.Message) {
+	openPhotoAt(m, 0)
+}
+
+func openPhotoVideo(m inbox.Message, link string) {
+	entry, ok := buildPhotoEntry(m, -1)
+	if !ok {
+		if !mediaURL(link) {
+			return
+		}
+		entry = photoEntry{
+			message:   m,
+			thumb:     m.Thumb,
+			stdURL:    link,
+			caption:   viewerCaption(m, m.Card()),
+			itemIndex: -1,
+		}
+	}
+	if link != "" && entry.stdURL == "" {
+		entry.stdURL = link
+	}
+	openPhotoEntry(entry, false, 0, true)
+}
+
+func openPhotoAt(m inbox.Message, itemIndex int) {
+	entry, ok := buildPhotoEntry(m, itemIndex)
+	if !ok {
+		return
+	}
+	openPhotoEntry(entry, false, 0, true)
+}
+
+func openPhotoEntry(entry photoEntry, keepSliderState bool, railScroll int, autoFollow bool) {
+	openerID := activeOpenerWindowID()
+	var sub *sdlSubWindow
+	if multiWindowEnabled() {
+		if s, ok := ensurePhotoSubWindow(openerID); ok {
+			sub = s
+		}
+	}
+	runOpen := func() {
+		prevHide := false
+		var prevThumbs map[string]*tex
+		var prevOrder []string
+		if keepSliderState && viewer != nil {
+			prevHide = viewer.hideSlider
+			// Reuse already-decoded rail thumbnails across slides in the same viewer session.
+			if viewer.texRenderer == 0 || viewer.texRenderer == renderer {
+				prevThumbs = viewer.railThumbs
+				prevOrder = viewer.railThumbOrder
+				viewer.railThumbs = nil
+				viewer.railThumbOrder = nil
+			}
+		}
+		clearPhotoViewerState()
+		expandedPhoto = entry.primaryKey()
+		if expandedPhoto == "" {
+			for _, t := range prevThumbs {
+				if t != nil && renderer != 0 {
+					api.DestroyTexture(t.id)
+				}
+			}
+			return
+		}
+		v := &photoViewer{
+			sample:          -1,
+			zoom:            viewerMinZoom,
+			link:            expandedPhoto,
+			message:         entry.message,
+			entry:           entry,
+			texRenderer:     renderer,
+			hdMode:          !entry.isVideo() && mediaURL(entry.hdURL),
+			hideSlider:      prevHide,
+			hoverRailIdx:    -1,
+			railScroll:      railScroll,
+			railAutoFollow:  autoFollow,
+			railThumbs:      prevThumbs,
+			railThumbOrder:  prevOrder,
+			videoControlsAt: viewerNowFn(),
+		}
+		if v.railThumbs == nil {
+			v.railThumbs = map[string]*tex{}
+		}
+		if saved := viewerDownloadedPath(entry); saved != "" {
+			v.lastSavedPath = saved
+		}
+		viewer = v
+		v.startFetch()
+		if entry.isVideo() {
+			v.startVideo()
+		}
+	}
+	if sub != nil {
+		withRenderTarget(sub, runOpen)
+		if !sub.closing {
+			sub.dirty = true
+		}
+	} else {
+		runOpen()
+	}
+}
+
+func (v *photoViewer) threadID() model.ID {
+	if v == nil {
+		return ""
+	}
+	if v.message.ThreadID != "" {
+		return model.ID(v.message.ThreadID)
+	}
+	if groups != nil && selected >= 0 && selected < len(groups.rows) {
+		return groups.rows[selected].ID
+	}
+	return ""
+}
+
+func (v *photoViewer) threadTitle() string {
+	if v == nil {
+		return "Zalo Photo"
+	}
+	if v.sample >= 0 {
+		return "Zalo Photo"
+	}
+	if groups != nil && v.message.ThreadID != "" {
+		tid := model.ID(v.message.ThreadID)
+		for _, r := range groups.rows {
+			if r.ID == tid {
+				if name := strings.TrimSpace(r.Name); name != "" {
+					return name
+				}
+				break
+			}
+		}
+	}
+	if groups != nil && selected >= 0 && selected < len(groups.rows) {
+		if name := strings.TrimSpace(groups.rows[selected].Name); name != "" {
+			return name
+		}
+	}
+	if strings.TrimSpace(v.message.Sender) != "" {
+		return v.message.Sender
+	}
+	return "Zalo Photo"
+}
+
+func (v *photoViewer) isBlockSharing() bool {
+	if v == nil || v.sample >= 0 {
+		return false
+	}
+	if tid := v.threadID(); tid != "" && blockSharingActive(tid) {
+		return true
+	}
+	return false
+}
+
+func (v *photoViewer) isVideo() bool {
+	return v != nil && v.sample < 0 && v.entry.isVideo()
+}
+
+func (v *photoViewer) startVideo() {
+	if v == nil || !v.isVideo() {
+		return
+	}
+	link := v.entry.stdURL
+	if link == "" {
+		link = v.message.Details().URL
+	}
+	if viewerVideoLauncher != nil {
+		viewerVideoLauncher(v, v.message, link)
+		return
+	}
+	if !mediaURL(link) {
+		return
+	}
+	exe, err := findFFmpeg()
+	if err != nil {
+		v.errorMsg = "Cần FFmpeg để phát video"
+		return
+	}
+	var parent context.Context = context.Background()
+	if online != nil && online.ctx != nil {
+		parent = online.ctx
+	}
+	p := newClipPlayer(parent, v.message, nil, nil)
+	v.videoPlayer = p
+	v.videoControlsAt = viewerNowFn()
+	if online != nil && online.wg != nil {
+		online.wg.Go(func() { p.start(exe, link, nil) })
+	}
+}
+
+func (v *photoViewer) startFetch() {
+	if v == nil || v.sample >= 0 {
+		return
+	}
+	if v.cancel != nil {
+		v.cancel()
+		v.cancel = nil
+	}
+	v.pending = nil
+	v.failed = false
+	v.expired = false
+	v.errorMsg = ""
+	if online == nil || online.wg == nil || online.ctx == nil {
+		return
+	}
+	link := v.entry.fetchURL(v.hdMode)
+	if !mediaURL(link) {
+		return
+	}
+	wantHD := v.hdMode && mediaURL(v.entry.hdURL) && link == v.entry.hdURL
+	ctx, stop := context.WithTimeout(online.ctx, 25*time.Second)
+	ch := make(chan viewerFetchResult, 1)
+	v.cancel, v.pending = stop, ch
+	online.wg.Go(func() {
+		defer stop()
+		res := fetchViewerPhoto(ctx, http.DefaultClient, link, wantHD)
+		if ctx.Err() == nil {
+			ch <- res
+		}
+		close(ch)
+		wakeUI()
+	})
+}
+
+func fetchViewerPhoto(ctx context.Context, client *http.Client, link string, hd bool) viewerFetchResult {
+	res := viewerFetchResult{hd: hd}
+	body, status, err := openSafeMediaStream(ctx, client, link, maxViewerBytes)
+	if err != nil {
+		res.err = err
+		res.expired = status == http.StatusForbidden || status == http.StatusNotFound || status == http.StatusGone
+		res.tooBig = errors.Is(err, errAttachmentTooLarge)
+		return res
+	}
+	defer body.Close()
+	raw, err := io.ReadAll(io.LimitReader(body, maxViewerBytes+1))
+	if err != nil || ctx.Err() != nil {
+		res.err = err
+		return res
+	}
+	if len(raw) == 0 {
+		res.err = errors.New("empty image")
+		return res
+	}
+	if len(raw) > maxViewerBytes {
+		res.err = errAttachmentTooLarge
+		res.tooBig = true
+		return res
+	}
+	pr := loadPhotoResult(raw)
+	if pr.pixels == nil {
+		res.err = errors.New("unsupported or oversized image")
+		res.tooBig = viewerImageExceedsBounds(raw)
+		return res
+	}
+	res.photoResult = pr
+	return res
+}
+
+func viewerImageExceedsBounds(data []byte) bool {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	return cfg.Width > maxViewerDim || cfg.Height > maxViewerDim || int64(cfg.Width)*int64(cfg.Height) > maxViewerPixels
+}
+
+func decodeViewerImage(data []byte) *image.NRGBA {
+	if len(data) == 0 || len(data) > maxViewerBytes {
+		return nil
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxViewerDim || cfg.Height > maxViewerDim || int64(cfg.Width)*int64(cfg.Height) > maxViewerPixels {
+		return nil
+	}
+	src, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	if im, ok := src.(*image.NRGBA); ok && im.Rect.Min == (image.Point{}) {
+		return im
+	}
+	im := image.NewNRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
+	draw.Draw(im, im.Rect, src, src.Bounds().Min, draw.Src)
+	return im
+}
+
+func (v *photoViewer) setPixels(im *image.NRGBA) {
+	if im == nil {
+		v.failed = true
+		return
+	}
+	v.lastPixels = im
+	if renderer == 0 {
+		v.failed = true
+		return
+	}
+	w, h := im.Rect.Dx(), im.Rect.Dy()
+	if w < 1 || h < 1 || w > maxViewerDim || h > maxViewerDim || int64(w)*int64(h) > maxViewerPixels {
+		v.failed = true
+		return
+	}
+	id := api.CreateTexture(renderer, rgba32, 0, int32(w), int32(h))
+	if id == 0 {
+		v.failed = true
+		return
+	}
+	if api.UpdateTexture(id, nil, &im.Pix[0], int32(im.Stride)) < 0 {
+		api.DestroyTexture(id)
+		v.failed = true
+		return
+	}
+	api.SetTextureBlendMode(id, 1)
+	if v.full != nil {
+		api.DestroyTexture(v.full.id)
+	}
+	ck := ""
+	if v.link != "" {
+		ck = "ptv-full:" + v.link
+	}
+	v.full = &tex{id: id, w: w, h: h, src: rr(0, 0, w, h), srcNRGBA: im, cacheKey: ck}
+	v.texRenderer = renderer
+	v.failed = false
+}
+
+func currentPhoto() *photoViewer {
+	if viewer != nil && viewer.sample == gallery && viewer.link == expandedPhoto {
+		return viewer
+	}
+	idx, link := gallery, expandedPhoto
+	if idx >= 0 {
+		openerID := activeOpenerWindowID()
+		var sub *sdlSubWindow
+		if multiWindowEnabled() {
+			if s, ok := ensurePhotoSubWindow(openerID); ok {
+				sub = s
+			}
+		}
+		initSample := func() {
+			clearPhotoViewerState()
+			gallery = idx
+			viewer = &photoViewer{sample: idx, zoom: viewerMinZoom, texRenderer: renderer, hoverRailIdx: -1, railAutoFollow: true}
+			raw, _ := files.ReadFile("assets/" + pic(idx))
+			viewer.setPixels(decodeViewerImage(raw))
+		}
+		if sub != nil {
+			withRenderTarget(sub, initSample)
+			if !sub.closing {
+				sub.dirty = true
+			}
+		} else {
+			initSample()
+		}
+	} else {
+		clearPhotoViewerState()
+		var m inbox.Message
+		m.Thumb = link
+		itemIdx := 0
+		if groups != nil {
+			for _, msg := range groups.page {
+				if msg.Recalled || msg.Expire(viewerNowFn().UnixMilli()) {
+					continue
+				}
+				c := msg.Card()
+				if msg.Thumb == link || c.Thumbnail == link || c.URL == link || c.HDURL == link {
+					m = msg
+					break
+				}
+				if c.Type == inbox.MsgTypePhotoGroup {
+					for k, sub := range c.Items {
+						if sub.Thumbnail == link || sub.URL == link || sub.HDURL == link {
+							m = msg
+							itemIdx = k
+							break
+						}
+					}
+					if m.ID != "" {
+						break
+					}
+				}
+			}
+		}
+		openPhotoAt(m, itemIdx)
+	}
+	return viewer
+}
+
+func (v *photoViewer) enqueueRailThumb(link string) {
+	if v == nil || link == "" || !mediaURL(link) {
+		return
+	}
+	if v.railThumbs != nil && v.railThumbs[link] != nil {
+		return
+	}
+	if v.railThumbPending != nil && v.railThumbPending[link] {
+		return
+	}
+	// Trigger shared previews cache as well when active.
+	if previews != nil {
+		previews.enqueue(link)
+	}
+	canCustomFetch := viewerThumbFetchFn != nil
+	canNetFetch := online != nil && online.wg != nil && online.ctx != nil
+	if !canCustomFetch && !canNetFetch {
+		return
+	}
+	if v.railThumbPending == nil {
+		v.railThumbPending = map[string]bool{}
+	}
+	if len(v.railThumbPending) >= 6 {
+		return
+	}
+	if v.railThumbCh == nil {
+		v.railThumbCh = make(chan viewerThumbResult, 12)
+	}
+	if v.railThumbCancel == nil {
+		parent := context.Background()
+		if online != nil && online.ctx != nil {
+			parent = online.ctx
+		}
+		v.railThumbCtx, v.railThumbCancel = context.WithCancel(parent)
+	}
+	v.railThumbPending[link] = true
+	baseCtx := v.railThumbCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ch := v.railThumbCh
+	run := func() {
+		ctx, stop := context.WithTimeout(baseCtx, 12*time.Second)
+		defer stop()
+		var im *image.NRGBA
+		if viewerThumbFetchFn != nil {
+			im = viewerThumbFetchFn(ctx, link)
+		} else {
+			im = fetchImage(ctx, http.DefaultClient, link, true)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		select {
+		case ch <- viewerThumbResult{key: link, im: im}:
+			wakeUI()
+		case <-baseCtx.Done():
+		default:
+		}
+	}
+	if online != nil && online.wg != nil {
+		online.wg.Go(run)
+	} else {
+		go run()
+	}
+}
+
+func (v *photoViewer) collectRailThumbs() bool {
+	if v == nil || v.railThumbCh == nil {
+		return false
+	}
+	changed := false
+	for {
+		select {
+		case res := <-v.railThumbCh:
+			if v.railThumbPending != nil {
+				delete(v.railThumbPending, res.key)
+			}
+			if res.im == nil || renderer == 0 {
+				continue
+			}
+			w, h := res.im.Rect.Dx(), res.im.Rect.Dy()
+			if w < 1 || h < 1 {
+				continue
+			}
+			id := api.CreateTexture(renderer, rgba32, 0, int32(w), int32(h))
+			if id == 0 {
+				continue
+			}
+			if api.UpdateTexture(id, nil, &res.im.Pix[0], int32(res.im.Stride)) < 0 {
+				api.DestroyTexture(id)
+				continue
+			}
+			api.SetTextureBlendMode(id, 1)
+			if v.railThumbs == nil {
+				v.railThumbs = map[string]*tex{}
+			}
+			if old := v.railThumbs[res.key]; old != nil {
+				api.DestroyTexture(old.id)
+			} else {
+				v.railThumbOrder = append(v.railThumbOrder, res.key)
+			}
+			v.railThumbs[res.key] = &tex{id: id, w: w, h: h, src: rr(0, 0, w, h), srcNRGBA: res.im, cacheKey: "rail:" + res.key}
+			v.texRenderer = renderer
+			for len(v.railThumbOrder) > viewerRailThumbLimit {
+				evictKey := v.railThumbOrder[0]
+				v.railThumbOrder = v.railThumbOrder[1:]
+				if evictKey == res.key || evictKey == v.link {
+					continue
+				}
+				if old := v.railThumbs[evictKey]; old != nil {
+					api.DestroyTexture(old.id)
+					delete(v.railThumbs, evictKey)
+				}
+			}
+			changed = true
+		default:
+			return changed
+		}
+	}
+}
+
+func (v *photoViewer) maybeLoadMore() bool {
+	if v == nil || v.sample >= 0 || groups == nil || len(groups.page) == 0 {
+		return false
+	}
+	oldest := groups.page[len(groups.page)-1]
+	if oldest.ID == "" || oldest.ID == v.railLastOldestID {
+		return false
+	}
+	if viewerLoadMoreFn != nil {
+		if viewerLoadMoreFn(oldest) {
+			v.railLastOldestID = oldest.ID
+			return true
+		}
+		return false
+	}
+	if online == nil || groups.noOlder || groups.syncing {
+		return false
+	}
+	v.railLastOldestID = oldest.ID
+	online.earlier(oldest)
+	return true
+}
+
+func (v *photoViewer) videoControlsVisible(now time.Time) bool {
+	if v == nil || !v.isVideo() {
+		return false
+	}
+	if v.videoPlayer == nil || v.videoPlayer.paused() || v.videoPlayer.isFinished() || v.videoPlayer.isLoading() {
+		return true
+	}
+	if v.videoScrubbing || v.videoVolHover || v.videoVolDragging || v.hoverKind == "video" {
+		return true
+	}
+	if v.videoControlsAt.IsZero() {
+		return true
+	}
+	return now.Sub(v.videoControlsAt) < viewerVideoControlsHideAfter
+}
+
+func photoViewerAnimating() bool {
+	if !photoOpen() || viewer == nil {
+		return false
+	}
+	v := viewer
+	if v.pending != nil || v.dlPending != nil {
+		return true
+	}
+	if v.animation != nil && !v.animation.paused && !v.animation.ended {
+		return true
+	}
+	if v.videoPlayer != nil {
+		if clipPlayerActive(v.videoPlayer) || v.videoPlayer.isLoading() {
+			return true
+		}
+	}
+	return false
+}
+
+func pollPhoto() bool {
+	if ptvSubWin != nil && !ptvSubWin.closing {
+		changed := false
+		withRenderTarget(ptvSubWin, func() {
+			if ptvOverlay.sheet != nil {
+				withPTVSubSheet(func() {
+					if sheet != nil && sheet.poll() {
+						changed = true
+					}
+				})
+			}
+			if pollPhotoLocked() {
+				changed = true
+			}
+		})
+		if changed {
+			if ptvSubWin != nil && !ptvSubWin.closing {
+				ptvSubWin.dirty = true
+				return false
+			}
+			return true
+		}
+		return false
+	}
+	return pollPhotoLocked()
+}
+
+func pollPhotoLocked() bool {
+	if !photoOpen() {
+		if viewer != nil {
+			closePhoto()
+		}
+		return false
+	}
+	v := currentPhoto()
+	if v == nil {
+		return true
+	}
+	now := viewerNowFn()
+	if v.message.Expire(now.UnixMilli()) {
+		closePhoto()
+		return true
+	}
+	if v.message.ID != "" && groups != nil && groups.store != nil {
+		slot := selected
+		if v.message.ThreadID != "" {
+			tid := model.ID(v.message.ThreadID)
+			for i, r := range groups.rows {
+				if r.ID == tid {
+					slot = i
+					break
+				}
+			}
+		}
+		if slot >= 0 && slot < len(groups.rows) {
+			one := []inbox.Message{v.message}
+			groups.store.ApplyChanges(slot, one)
+			if one[0].Recalled {
+				closePhoto()
+				return true
+			}
+			if one[0].Reaction != v.message.Reaction || one[0].ReactionCount != v.message.ReactionCount {
+				v.message.Reaction = one[0].Reaction
+				v.message.ReactionCount = one[0].ReactionCount
+			}
+		}
+	}
+	changed := false
+	if v.collectRailThumbs() {
+		changed = true
+	}
+	if v.videoPlayer != nil {
+		if v.videoPlayer.tickEmbedded() {
+			changed = true
+		}
+		vis := v.videoControlsVisible(now)
+		if !vis != v.videoControlsHidden {
+			v.videoControlsHidden = !vis
+			changed = true
+		}
+	}
+	if v.dlPending != nil {
+		select {
+		case dl := <-v.dlPending:
+			v.dlPending = nil
+			v.dlCancel = nil
+			if dl.err != nil {
+				v.dlStatus = "Tải xuống thất bại"
+			} else {
+				v.dlStatus = "Đã lưu: " + filepath.Base(dl.path)
+				v.lastSavedPath = dl.path
+				if k := v.entry.primaryKey(); k != "" {
+					viewerSavedPaths[k] = dl.path
+				}
+				if v.message.ID != "" {
+					viewerSavedPaths[v.message.ID] = dl.path
+				}
+				notice("Đã lưu trong Downloads/ZaloGo · " + filepath.Base(dl.path))
+			}
+			changed = true
+		default:
+		}
+	}
+	if v.pending != nil {
+		select {
+		case res := <-v.pending:
+			v.pending = nil
+			v.cancel = nil
+			if res.pixels != nil {
+				v.setPixels(res.pixels)
+				v.animation = res.animation
+				v.hdLoaded = res.hd
+				v.expired = false
+				v.errorMsg = ""
+			} else {
+				v.failed = true
+				v.expired = res.expired
+				switch {
+				case res.expired:
+					v.errorMsg = "Ảnh đã hết hạn hoặc không còn trên máy chủ"
+				case res.tooBig:
+					v.errorMsg = "Ảnh vượt giới hạn an toàn (16 MiB / 24 MP)"
+				default:
+					v.errorMsg = "Không mở được ảnh"
+				}
+			}
+			return true
+		default:
+		}
+	}
+	if v.animation.tick(v.full) {
+		changed = true
+	}
+	return changed
+}
+
+func isViewerMediaType(t model.MsgType) bool {
+	switch t {
+	case model.MsgTypePhoto, model.MsgTypeVideo, model.MsgTypeGIF, model.MsgTypeSticker, inbox.MsgTypeDoodle, inbox.MsgTypePhotoGroup:
+		return true
+	}
+	return false
+}
+
+// collectPhotoEntries orders timeline photos & videos chronologically (oldest -> newest)
+// while keeping grouped album runs strictly ordered by AlbumIndex.
+func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry, int) {
+	now := viewerNowFn().UnixMilli()
+	runs := inbox.GroupAlbums(page)
+	runByIdx := map[int]inbox.AlbumRun{}
+	inRun := map[int]bool{}
+	for _, run := range runs {
+		if len(run.Indices) > 0 {
+			runByIdx[run.Indices[len(run.Indices)-1]] = run
+			for _, idx := range run.Indices {
+				inRun[idx] = true
+			}
+		}
+	}
+
+	var list []photoEntry
+	at := -1
+	appendMessage := func(m inbox.Message, albumPos, albumTotal int) {
+		if m.Recalled || m.Expire(now) {
+			return
+		}
+		c := m.Card()
+		if !isViewerMediaType(c.Type) && !mediaURL(m.Thumb) {
+			return
+		}
+		if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) > 0 {
+			for k := range c.Items {
+				e, ok := buildPhotoEntry(m, k)
+				if !ok || (!mediaURL(e.fetchURL(true)) && !mediaURL(e.thumb) && !mediaURL(e.stdURL)) {
+					continue
+				}
+				if m.ID == current.message.ID && e.primaryKey() == current.primaryKey() && k == current.itemIndex {
+					at = len(list)
+				}
+				list = append(list, e)
+			}
+			return
+		}
+		e, ok := buildPhotoEntry(m, -1)
+		if !ok || (!mediaURL(e.thumb) && !mediaURL(e.stdURL) && !mediaURL(e.hdURL)) {
+			return
+		}
+		if albumTotal >= 2 {
+			e.albumIndex = albumPos
+			e.albumTotal = albumTotal
+		}
+		if m.ID == current.message.ID && e.primaryKey() == current.primaryKey() {
+			at = len(list)
+		}
+		list = append(list, e)
+	}
+
+	emittedRun := map[string]bool{}
+	for j := len(page) - 1; j >= 0; j-- {
+		if inRun[j] {
+			if run, ok := runByIdx[j]; ok && !emittedRun[run.AlbumID] {
+				emittedRun[run.AlbumID] = true
+				for pos, idx := range run.Indices {
+					appendMessage(page[idx], pos, run.Total)
+				}
+			}
+			continue
+		}
+		appendMessage(page[j], 0, 0)
+	}
+
+	if at < 0 && current.primaryKey() != "" {
+		if current.message.Card().Type == inbox.MsgTypePhotoGroup && len(current.message.Card().Items) > 0 {
+			c := current.message.Card()
+			for k := range c.Items {
+				if e, ok := buildPhotoEntry(current.message, k); ok {
+					if k == current.itemIndex {
+						at = len(list)
+					}
+					list = append(list, e)
+				}
+			}
+		} else {
+			list = append(list, current)
+			at = len(list) - 1
+		}
+	}
+	if len(list) == 0 {
+		return []photoEntry{current}, 0
+	}
+	if at < 0 {
+		at = 0
+	}
+	return list, at
+}
+
+func (v *photoViewer) neighborEntries() ([]photoEntry, int) {
+	var page []inbox.Message
+	if groups != nil {
+		if v != nil && v.message.ThreadID != "" && groups.store != nil {
+			tid := model.ID(v.message.ThreadID)
+			if selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == tid {
+				page = groups.page
+			} else {
+				for i, r := range groups.rows {
+					if r.ID == tid {
+						page, _, _ = groups.store.Page(i, -1, inbox.MaxPage)
+						break
+					}
+				}
+			}
+		}
+		if len(page) == 0 {
+			page = groups.page
+		}
+	}
+	return collectPhotoEntries(page, v.entry)
+}
+
+func (v *photoViewer) selectEntry(e photoEntry) {
+	v.selectEntryWithFollow(e, true)
+}
+
+func (v *photoViewer) selectEntryWithFollow(e photoEntry, autoFollow bool) {
+	openPhotoEntry(e, true, v.railScroll, autoFollow)
+}
+
+func (v *photoViewer) next(delta int) {
+	if v == nil {
+		return
+	}
+	if v.sample >= 0 {
+		gallery = (v.sample + delta + 8) % 8
+		currentPhoto()
+		return
+	}
+	list, i := v.neighborEntries()
+	if len(list) > 1 {
+		nextIdx := (i + delta + len(list)) % len(list)
+		if nextIdx <= 2 {
+			v.maybeLoadMore()
+		}
+		v.selectEntryWithFollow(list[nextIdx], true)
+	}
+}
+
+func (v *photoViewer) toggleHD() {
+	if v == nil || v.sample >= 0 || !v.entry.hasDistinctHD() {
+		return
+	}
+	v.hdMode = !v.hdMode
+	v.dlStatus = ""
+	v.startFetch()
+}
+
+func viewerDownloadedPath(e photoEntry) string {
+	if k := e.primaryKey(); k != "" {
+		if p := viewerSavedPaths[k]; p != "" {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				return p
+			}
+		}
+	}
+	if e.message.ID != "" {
+		if p := viewerSavedPaths[e.message.ID]; p != "" {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				return p
+			}
+		}
+	}
+	return downloadedFilePathForMessage(e.message)
+}
+
+func (v *photoViewer) startDownload() {
+	if v == nil || v.sample >= 0 || v.message.Recalled || v.message.Transient || v.message.Expire(viewerNowFn().UnixMilli()) {
+		return
+	}
+	// P6C-01: Enforce Block Sharing policy on PTV download (footer button, right-click, and 's' shortcut).
+	if v.isBlockSharing() {
+		v.dlStatus = "Không thể lưu (đang chặn chia sẻ)"
+		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
+		return
+	}
+	v.startDownloadEntry(v.entry)
+}
+
+func (v *photoViewer) startDownloadEntry(e photoEntry) {
+	if v == nil || v.sample >= 0 || e.message.Recalled || e.message.Transient || e.message.Expire(viewerNowFn().UnixMilli()) {
+		return
+	}
+	if v.isBlockSharing() {
+		v.dlStatus = "Không thể lưu (đang chặn chia sẻ)"
+		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
+		return
+	}
+	link := e.downloadURL(v.hdMode)
+	if !mediaURL(link) {
+		v.dlStatus = "Không có liên kết để tải"
+		return
+	}
+	if online == nil || online.wg == nil || online.ctx == nil {
+		m := e.message
+		closePhoto()
+		attachmentMenu(m)
+		if sheet != nil && sheet.download != nil {
+			sheet.download()
+		}
+		return
+	}
+	if v.dlPending != nil {
+		return
+	}
+	c := e.message.Card()
+	name := c.FileName
+	if name == "" {
+		switch c.Type {
+		case model.MsgTypeVideo:
+			name = "video.mp4"
+		case model.MsgTypeGIF:
+			name = "animation.gif"
+		case model.MsgTypeSticker:
+			name = "sticker.webp"
+		default:
+			name = "image.jpg"
+		}
+	}
+	ctx, stop := context.WithTimeout(online.ctx, 3*time.Minute)
+	ch := make(chan viewerDownloadResult, 1)
+	v.dlCancel, v.dlPending = stop, ch
+	if e.isVideo() {
+		v.dlStatus = "Đang tải video…"
+	} else {
+		v.dlStatus = "Đang tải ảnh…"
+	}
+	online.wg.Go(func() {
+		defer stop()
+		dir, err := safeDownloadDir()
+		if err != nil {
+			ch <- viewerDownloadResult{err: err}
+			close(ch)
+			wakeUI()
+			return
+		}
+		path, err := safeDownloadAttachment(ctx, http.DefaultClient, dir, name, link, maxDownloadBytes, c.Checksum, nil)
+		ch <- viewerDownloadResult{path: path, err: err}
+		close(ch)
+		wakeUI()
+	})
+}
+
+func (v *photoViewer) forwardCurrent() {
+	if v == nil || v.sample >= 0 || v.message.Recalled || v.message.Expire(viewerNowFn().UnixMilli()) {
+		return
+	}
+	if v.isBlockSharing() {
+		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
+		return
+	}
+	forwardMenu(v.message, W/2, H-viewerFooterH-8)
+}
+
+func (v *photoViewer) copyCurrentImage() bool {
+	if v == nil {
+		return false
+	}
+	if v.isBlockSharing() {
+		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
+		return false
+	}
+	if v.lastPixels != nil {
+		fn := copyNRGBAToOSClipboard
+		if viewerCopyPixelsFn != nil {
+			fn = viewerCopyPixelsFn
+		}
+		if err := fn(v.lastPixels); err == nil {
+			notice("Đã sao chép hình ảnh")
+			return true
+		}
+	}
+	copyMessageImageAction(v.message)
+	return true
+}
+
+func (v *photoViewer) runOCR() {
+	if v == nil || v.isVideo() {
+		return
+	}
+	if v.isBlockSharing() {
+		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
+		return
+	}
+	if photoViewerOCRFn != nil {
+		text, err := photoViewerOCRFn(v)
+		if err != nil {
+			notice("Không thể trích xuất văn bản")
+			return
+		}
+		text = strings.TrimSpace(text)
+		if text == "" {
+			confirm("Trích xuất văn bản (OCR)", "Không phát hiện văn bản trong hình ảnh này.", nil)
+			return
+		}
+		confirm("Trích xuất văn bản (OCR)", text, func() { copyText(text) })
+		return
+	}
+	// Best-effort local OCR via tesseract when installed; graceful fallback to caption/info modal.
+	if v.lastPixels != nil {
+		if exe, err := exec.LookPath("tesseract"); err == nil {
+			var buf bytes.Buffer
+			if png.Encode(&buf, v.lastPixels) == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+				cmd := exec.CommandContext(ctx, exe, "stdin", "stdout", "-l", "vie+eng")
+				cmd.Stdin = bytes.NewReader(buf.Bytes())
+				out, runErr := cmd.Output()
+				cancel()
+				if runErr == nil {
+					if extracted := strings.TrimSpace(string(out)); extracted != "" {
+						confirm("Trích xuất văn bản (OCR)", extracted, func() { copyText(extracted) })
+						return
+					}
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(v.entry.caption) != "" {
+		capText := v.entry.caption
+		confirm("Trích xuất văn bản (OCR)", "Chú thích hình ảnh:\n\n"+capText, func() { copyText(capText) })
+		return
+	}
+	confirm("Trích xuất văn bản (OCR)", "Không tìm thấy văn bản trong ảnh này (cài đặt Tesseract hoặc chọn ảnh chứa chữ rõ nét).", nil)
+}
+
+func (v *photoViewer) canvasWidth(total int) int {
+	if v != nil && v.videoFullscreen {
+		return W
+	}
+	if total > 1 && W >= viewerMinWinRail && !v.hideSlider {
+		return W - viewerSliderW
+	}
+	return W
+}
+
+func (v *photoViewer) maxZoom() int {
+	z := viewerMaxZoomBase
+	if v != nil && v.full != nil && v.full.w > 0 && v.full.h > 0 {
+		total := 1
+		if v.sample >= 0 {
+			total = 8
+		} else {
+			list, _ := v.neighborEntries()
+			total = len(list)
+		}
+		cw := max(1, v.canvasWidth(total)-96)
+		bodyH := max(1, H-viewerHeaderH-viewerFooterH-36)
+		fitScale := min(float64(cw)/float64(v.full.w), float64(bodyH)/float64(v.full.h))
+		if fitScale > 0 && fitScale < 1 {
+			natPct := int(math.Ceil(100.0 / fitScale))
+			if natPct > z {
+				z = min(1600, natPct)
+			}
+		}
+	}
+	return z
+}
+
+func (v *photoViewer) scale(amount, x, y int) {
+	if v == nil || v.isVideo() {
+		return
+	}
+	if v.zoom < viewerMinZoom {
+		v.zoom = viewerMinZoom
+	}
+	z := min(v.maxZoom(), max(viewerMinZoom, v.zoom+amount))
+	cw := v.canvasWidth(1)
+	if v.sample >= 0 {
+		cw = v.canvasWidth(8)
+	} else {
+		list, _ := v.neighborEntries()
+		cw = v.canvasWidth(len(list))
+	}
+	cx := cw / 2
+	cy := viewerHeaderH + (H-viewerHeaderH-viewerFooterH)/2
+	v.dx = (v.dx+cx-x)*z/v.zoom + x - cx
+	v.dy = (v.dy+cy-y)*z/v.zoom + y - cy
+	v.zoom = z
+	if v.zoom <= viewerMinZoom {
+		v.dx, v.dy = 0, 0
+	} else {
+		v.captionExpanded = false
+	}
+}
+
+func (v *photoViewer) rotateBy(steps int) {
+	if v == nil || v.isVideo() {
+		return
+	}
+	v.rotation = (v.rotation + steps%4 + 4) % 4
+	v.captionExpanded = false
+}
+
+func (v *photoViewer) reset() {
+	if v == nil {
+		return
+	}
+	v.zoom, v.dx, v.dy, v.rotation = viewerMinZoom, 0, 0, 0
+}
+
+// toolbar returns the exact 3-group upstream v2 footer center controls:
+// [Forward, Download] | [Rotate Left, OCR] | [Zoom In, Zoom Out].
+func (v *photoViewer) toolbar() []viewerAction {
+	blockShare := v.isBlockSharing()
+	isVid := v.isVideo()
+	now := viewerNowFn().UnixMilli()
+	invalidMsg := v.sample >= 0 || v.message.Recalled || v.message.Expire(now)
+	noDL := invalidMsg || v.message.Transient || blockShare || !mediaURL(v.entry.downloadURL(v.hdMode))
+	noFwd := invalidMsg || blockShare
+	noZoomIn := isVid || v.zoom >= v.maxZoom()
+	noZoomOut := isVid || v.zoom <= viewerMinZoom
+
+	return []viewerAction{
+		{id: "forward", icon: "Share_24_Line", tooltip: "Chia sẻ", group: 0, disabled: noFwd},
+		{id: "download", icon: "Download_24_Line", tooltip: "Lưu về máy (S)", group: 0, disabled: noDL},
+		{id: "rot_left", icon: "Rotation_24_Line", tooltip: "Xoay trái (Shift+R)", group: 1, disabled: isVid},
+		{id: "ocr", icon: "ScanText_24_Line", tooltip: "Trích xuất văn bản", group: 1, disabled: isVid || blockShare},
+		{id: "zoom_in", icon: "Zoomin_24_Line", tooltip: "Phóng to (+)", group: 2, disabled: noZoomIn},
+		{id: "zoom_out", icon: "ZoomOut_24_Line", tooltip: "Thu nhỏ (-)", group: 2, disabled: noZoomOut},
+	}
+}
+
+func (v *photoViewer) layoutFooterCenter(fy int) ([]viewerAction, []int) {
+	acts := v.toolbar()
+	const btnSz = 36
+	const btnGap = 6
+	const divPad = 12 // gap + 1px divider + gap
+	totalW := 0
+	for i, a := range acts {
+		if i > 0 {
+			if a.group != acts[i-1].group {
+				totalW += divPad * 2
+			} else {
+				totalW += btnGap
+			}
+		}
+		totalW += btnSz
+	}
+	curX := (W - totalW) / 2
+	by := fy + (viewerFooterH-btnSz)/2
+	var dividers []int
+	for i := range acts {
+		if i > 0 {
+			if acts[i].group != acts[i-1].group {
+				dividers = append(dividers, curX+divPad)
+				curX += divPad * 2
+			} else {
+				curX += btnGap
+			}
+		}
+		acts[i].rect = image.Rect(curX, by, curX+btnSz, by+btnSz)
+		curX += btnSz
+	}
+	return acts, dividers
+}
+
+func (v *photoViewer) layoutFooterRight(fy, total int) (reactBtn, sliderBtn, moreBtn image.Rectangle, hasReact, hasSlider bool) {
+	const btnSz = 36
+	by := fy + (viewerFooterH-btnSz)/2
+	// Rightmost: More_24_Line (...) centered at W - 26
+	moreBtn = image.Rect(W-44, by, W-8, by+btnSz)
+	nextRight := moreBtn.Min.X - 6
+
+	// Middle: Toggle Slider when total > 1 && W >= 600
+	if total > 1 && W >= viewerMinWinRail {
+		hasSlider = true
+		sliderBtn = image.Rect(nextRight-btnSz, by, nextRight, by+btnSz)
+		nextRight = sliderBtn.Min.X - 8
+	}
+
+	// Left: Inline Reaction button / summary pill
+	if v.sample < 0 && v.message.ID != "" {
+		hasReact = true
+		emojis, count := collectReactionSummary(groups, v.message)
+		rw := btnSz
+		if len(emojis) > 0 && count > 0 {
+			cntStr := strconv.Itoa(count)
+			rw = max(btnSz, 10+len(emojis)*18+width(cntStr, 12, 0)+10)
+		}
+		reactBtn = image.Rect(nextRight-rw, by, nextRight, by+btnSz)
+	}
+	return reactBtn, sliderBtn, moreBtn, hasReact, hasSlider
+}
+
+func viewerDateHeaderLabel(ms int64, now time.Time) string {
+	if ms <= 0 {
+		return ""
+	}
+	t := time.UnixMilli(ms).In(now.Location())
+	y1, m1, d1 := now.Date()
+	y2, m2, d2 := t.Date()
+	if y1 == y2 && m1 == m2 && d1 == d2 {
+		return "Hôm nay"
+	}
+	yest := now.AddDate(0, 0, -1)
+	yy, ym, yd := yest.Date()
+	if yy == y2 && ym == m2 && yd == d2 {
+		return "Hôm qua"
+	}
+	return t.Format("02/01/2006")
+}
+
+func (v *photoViewer) layoutRail(entries []photoEntry, total int) ([]viewerRailItem, int) {
+	now := viewerNowFn()
+	var items []viewerRailItem
+	y := 8
+	lastDate := ""
+	lastAlbum := ""
+	for idx := 0; idx < total; idx++ {
+		var e photoEntry
+		if v.sample < 0 && idx < len(entries) {
+			e = entries[idx]
+		}
+		if v.sample < 0 && e.message.At > 0 {
+			dl := viewerDateHeaderLabel(e.message.At, now)
+			if dl != "" && dl != lastDate {
+				items = append(items, viewerRailItem{
+					isHeader:  true,
+					dateLabel: dl,
+					idx:       -1,
+					y:         y,
+					h:         viewerDateHdrH,
+				})
+				y += viewerDateHdrH
+				lastDate = dl
+				lastAlbum = ""
+			}
+		}
+		sameAlbum := e.albumID != "" && e.albumID == lastAlbum
+		if idx > 0 && (len(items) == 0 || !items[len(items)-1].isHeader) {
+			if sameAlbum {
+				y += viewerAlbumGap
+			} else {
+				y += viewerThumbGap
+			}
+		}
+		items = append(items, viewerRailItem{
+			idx:       idx,
+			entry:     e,
+			y:         y,
+			h:         viewerThumbSide,
+			sameAlbum: sameAlbum,
+		})
+		y += viewerThumbSide
+		lastAlbum = e.albumID
+	}
+	return items, y + 12
+}
+
+func (v *photoViewer) drawSpinner(cx, cy, diam int) {
+	circleStroke(cx-diam/2, cy-diam/2, diam, 0xffffff, 70)
+	// Rotating bright dot/arc along ring perimeter
+	ang := float64(viewerNowFn().UnixMilli()%1000) / 1000.0 * 2 * math.Pi
+	rad := float64(diam)/2 - 3
+	for k := 0; k < 5; k++ {
+		a := ang - float64(k)*0.28
+		px := cx + int(math.Round(math.Cos(a)*rad))
+		py := cy + int(math.Round(math.Sin(a)*rad))
+		alpha := uint8(max(60, 255-k*45))
+		circleAlpha(px-3, py-3, 6, white, alpha)
+	}
+}
+
+func (v *photoViewer) drawVideoStage(x, y, cw, bodyH int) {
+	p := v.videoPlayer
+	// Draw video surface or poster thumbnail
+	drawnFrame := false
+	if p != nil && p.video != nil {
+		if vr, ok := p.video.drawFit(x, y, cw, bodyH); ok {
+			v.lastMediaRect = vr
+			drawnFrame = true
+		}
+	}
+	if !drawnFrame {
+		t := v.full
+		if t == nil && v.entry.thumb != "" {
+			t = previewTexture(v.entry.thumb)
+		}
+		if t != nil && t.w > 0 && t.h > 0 {
+			availW, availH := max(1, cw-48), max(1, bodyH-48)
+			sc := min(float64(availW)/float64(t.w), float64(availH)/float64(t.h))
+			dw, dh := max(1, int(float64(t.w)*sc)), max(1, int(float64(t.h)*sc))
+			rx, ry := x+(cw-dw)/2, y+(bodyH-dh)/2
+			v.lastMediaRect = image.Rect(rx, ry, rx+dw, ry+dh)
+			drawPreview(t, rx, ry, dw, dh)
+		} else {
+			v.lastMediaRect = image.Rect(x+40, y+40, max(x+41, x+cw-40), max(y+41, y+bodyH-40))
+			ico("Video_24_Line", x+cw/2, y+bodyH/2-12, 48, viewerSubTextCol)
+		}
+	}
+
+	// Loading spinner or paused center play affordance
+	if p != nil && p.isLoading() {
+		v.drawSpinner(x+cw/2, y+bodyH/2, 40)
+	} else if p == nil || p.paused() || p.isFinished() {
+		if !drawPCAsset("Play-Circle-Opacity", x+cw/2-28, y+bodyH/2-28, 56, 56) {
+			circleAlpha(x+cw/2-28, y+bodyH/2-28, 56, 0x000000, 165)
+			icon := "Play_24_Filled"
+			if p != nil && p.isFinished() {
+				icon = "ReplayBtn_24_Filled"
+			}
+			ico(icon, x+cw/2, y+bodyH/2, 26, white)
+		}
+	}
+
+	// Error / status text if playback failed
+	if p != nil {
+		if st := p.statusText(); st != "" && (p.err() != nil || p.isLoading()) {
+			center(x+cw/2, y+bodyH/2+42, 13, trim(st, cw-64, 13, 0), viewerSubTextCol, 0)
+		}
+	} else if v.errorMsg != "" {
+		center(x+cw/2, y+bodyH/2+42, 13, trim(v.errorMsg, cw-64, 13, 0), viewerSubTextCol, 0)
+	}
+
+	// Floating video captions overlay (bottom: 58px above video stage bottom)
+	if v.videoCaptionsOn {
+		capStr := v.entry.caption
+		if capStr == "" {
+			capStr = "Phụ đề đang bật"
+		}
+		capW := min(cw-48, max(160, width(capStr, 14, 0)+28))
+		capX := x + (cw-capW)/2
+		capY := y + bodyH - 58 - 30
+		boxAlpha(capX, capY, capW, 30, 6, 0x000000, 196)
+		center(x+cw/2, capY+15, 14, trim(capStr, capW-20, 14, 0), white, 0)
+	}
+
+	// Auto-hiding 580x40 dark pill control bar (rgba(0,0,0,0.65), r=8, bottom=8px)
+	v.videoBarRect = image.Rectangle{}
+	v.videoScrubRect = image.Rectangle{}
+	v.videoPlayBtnRect = image.Rectangle{}
+	v.videoVolBtnRect = image.Rectangle{}
+	v.videoVolPopRect = image.Rectangle{}
+	v.videoCaptionBtnRect = image.Rectangle{}
+	v.videoFullBtnRect = image.Rectangle{}
+
+	if !v.videoControlsVisible(viewerNowFn()) {
+		return
+	}
+	barW := min(580, max(280, cw-32))
+	const barH = 40
+	barX := x + (cw-barW)/2
+	barY := y + bodyH - barH - 8
+	v.videoBarRect = image.Rect(barX, barY, barX+barW, barY+barH)
+	boxAlpha(barX, barY, barW, barH, 8, 0x000000, 166)
+
+	midY := barY + barH/2
+	// Play / Pause / Replay button
+	playR := image.Rect(barX+8, barY+4, barX+40, barY+barH-4)
+	v.videoPlayBtnRect = playR
+	if v.hoverKind == "video" && v.hoverID == "play" {
+		boxAlpha(playR.Min.X, playR.Min.Y, playR.Dx(), playR.Dy(), 6, white, 36)
+	}
+	playIcon := "Play_24_Filled"
+	if p != nil && p.isFinished() {
+		playIcon = "ReplayBtn_24_Filled"
+	} else if p != nil && !p.paused() {
+		playIcon = "Pause_24_Filled"
+	}
+	ico(playIcon, playR.Min.X+playR.Dx()/2, midY, 18, white)
+
+	var elapsed, dur time.Duration
+	prog := 0.0
+	vol := viewerVideoVolume
+	muted := vol == 0
+	if p != nil {
+		elapsed = p.position()
+		dur = p.totalDuration()
+		prog = p.progress()
+		vol = p.volume()
+		muted = p.muted()
+	} else if c := v.message.Card(); c.DurationMS > 0 {
+		dur = time.Duration(c.DurationMS) * time.Millisecond
+	}
+	elText := clockTime(elapsed)
+	durText := clockTime(dur)
+	elW := max(40, width(elText, 12, 0)+8)
+	durW := max(40, width(durText, 12, 0)+8)
+
+	// Right buttons inside pill: [Speaker, Captions, Fullscreen]
+	fullR := image.Rect(barX+barW-38, barY+4, barX+barW-6, barY+barH-4)
+	capR := image.Rect(fullR.Min.X-34, barY+4, fullR.Min.X-2, barY+barH-4)
+	volR := image.Rect(capR.Min.X-34, barY+4, capR.Min.X-2, barY+barH-4)
+	v.videoFullBtnRect = fullR
+	v.videoCaptionBtnRect = capR
+	v.videoVolBtnRect = volR
+
+	str(playR.Max.X+4, midY, 12, elText, white, 0)
+	durX := volR.Min.X - durW - 4
+	str(durX, midY, 12, durText, viewerSubTextCol, 0)
+
+	// Scrub bar: 4px #b5b5b5 track, #fff progress, 12px thumb on hover/scrub
+	sx := playR.Max.X + elW + 8
+	sw := max(36, durX-sx-8)
+	sy := midY - 2
+	v.videoScrubRect = image.Rect(sx, barY+4, sx+sw, barY+barH-4)
+	box(sx, sy, sw, 4, 2, 0xb5b5b5)
+	filled := int(prog * float64(sw))
+	if filled > 0 {
+		box(sx, sy, min(sw, filled), 4, 2, white)
+	}
+	scrubHovered := v.videoScrubbing || (v.hoverKind == "video" && v.hoverID == "scrub")
+	if scrubHovered || filled > 0 {
+		thumbR := 4
+		if scrubHovered {
+			thumbR = 6
+		}
+		tx := sx + min(sw, max(0, filled))
+		circle(tx-thumbR, midY-thumbR, thumbR*2, white)
+	}
+
+	// Speaker icon + hover vertical volume slider (20x76px pill above speaker)
+	if v.hoverKind == "video" && v.hoverID == "vol" {
+		boxAlpha(volR.Min.X, volR.Min.Y, volR.Dx(), volR.Dy(), 6, white, 36)
+	}
+	ico(speakerIconForVolume(vol, muted), volR.Min.X+volR.Dx()/2, midY, 18, white)
+
+	if v.videoVolHover || v.videoVolDragging {
+		const popW, popH = 24, 80
+		px := volR.Min.X + (volR.Dx()-popW)/2
+		py := barY - popH - 6
+		v.videoVolPopRect = image.Rect(px, py, px+popW, py+popH)
+		boxAlpha(px, py, popW, popH, 6, 0x000000, 210)
+		trackX := px + popW/2 - 2
+		trackTop := py + 10
+		trackH := popH - 20
+		box(trackX, trackTop, 4, trackH, 2, 0x666666)
+		fillH := trackH * vol / 100
+		if fillH > 0 {
+			box(trackX, trackTop+trackH-fillH, 4, fillH, 2, white)
+		}
+		knobY := trackTop + trackH - fillH
+		circle(trackX+2-5, knobY-5, 10, white)
+	}
+
+	// Captions toggle
+	if v.hoverKind == "video" && v.hoverID == "caption" {
+		boxAlpha(capR.Min.X, capR.Min.Y, capR.Dx(), capR.Dy(), 6, white, 36)
+	}
+	capIcon := "CaptionOff_24_Line"
+	if v.videoCaptionsOn {
+		capIcon = "CaptionOn_24_Filled"
+	}
+	ico(capIcon, capR.Min.X+capR.Dx()/2, midY, 18, white)
+
+	// Fullscreen toggle
+	if v.hoverKind == "video" && v.hoverID == "fullscreen" {
+		boxAlpha(fullR.Min.X, fullR.Min.Y, fullR.Dx(), fullR.Dy(), 6, white, 36)
+	}
+	fullIcon := "Fullscreen_24_Filled"
+	if v.videoFullscreen {
+		fullIcon = "ExitFullscreen_24_Filled"
+	}
+	ico(fullIcon, fullR.Min.X+fullR.Dx()/2, midY, 18, white)
+}
+
+func (v *photoViewer) drawCaption(cw int) {
+	v.captionBoxRect = image.Rectangle{}
+	v.captionToggleRect = image.Rectangle{}
+	if v.entry.caption == "" || v.videoFullscreen {
+		return
+	}
+	maxW := min(960, max(180, cw*60/100))
+	lines := wrapText(v.entry.caption, maxW-44, 24)
+	if len(lines) == 0 {
+		return
+	}
+	const lineH = 20
+	expandable := len(lines) > 1
+	shownLines := 1
+	if v.captionExpanded {
+		shownLines = min(len(lines), 6) // up to ~136px
+	}
+	boxH := min(136, shownLines*lineH+14)
+	textW := 0
+	for i := 0; i < min(len(lines), shownLines); i++ {
+		if w := width(lines[i], 13, 0); w > textW {
+			textW = w
+		}
+	}
+	capW := min(maxW, max(120, textW+32))
+	if expandable {
+		capW = min(maxW, max(capW, textW+48))
+	}
+	capX := (cw - capW) / 2
+	bottomOff := viewerFooterH + 14
+	if v.isVideo() {
+		bottomOff += 48
+	}
+	capY := H - bottomOff - boxH
+	v.captionBoxRect = image.Rect(capX, capY, capX+capW, capY+boxH)
+	boxAlpha(capX, capY, capW, boxH, 10, 0x1f2021, 224)
+
+	maxVis := max(1, (boxH-14)/lineH)
+	v.captionMaxScroll = max(0, len(lines)-maxVis)
+	if !v.captionExpanded {
+		v.captionScroll = 0
+	} else {
+		v.captionScroll = min(v.captionMaxScroll, max(0, v.captionScroll))
+	}
+	textAreaW := capW - 24
+	if expandable {
+		textAreaW -= 22
+	}
+	for i := 0; i < maxVis && v.captionScroll+i < len(lines); i++ {
+		ly := capY + 7 + i*lineH + lineH/2
+		line := lines[v.captionScroll+i]
+		if !v.captionExpanded && len(lines) > 1 {
+			line = trim(line, textAreaW-12, 13, 0) + "…"
+		} else {
+			line = trim(line, textAreaW, 13, 0)
+		}
+		str(capX+12, ly, 13, line, white, 0)
+	}
+	if expandable {
+		tr := image.Rect(capX+capW-28, capY+4, capX+capW-4, capY+28)
+		v.captionToggleRect = tr
+		chev := "Chevron_Down_24_Filled"
+		if v.captionExpanded {
+			chev = "Chevron_Up_24_Filled"
+		}
+		ico(chev, tr.Min.X+12, tr.Min.Y+12, 14, viewerSubTextCol)
+	}
+}
+
+func (v *photoViewer) drawInlineReactionPopup(fy int) {
+	v.reactPopupRect = image.Rectangle{}
+	v.reactEmojiHits = v.reactEmojiHits[:0]
+	if !v.reactPopupOpen || v.sample >= 0 || v.message.ID == "" {
+		return
+	}
+	const popH = 38
+	const itemSz = 28
+	const gap = 4
+	hasClear := v.message.Reaction != ""
+	popW := 10 + len(pcReactions)*itemSz + (len(pcReactions)-1)*gap + 10
+	if hasClear {
+		popW += gap + 24
+	}
+	anchorX := v.reactBtnRect.Min.X + v.reactBtnRect.Dx()/2
+	px := max(8, min(W-popW-8, anchorX-popW/2))
+	py := fy - popH - 8
+	v.reactPopupRect = image.Rect(px, py, px+popW, py+popH)
+	box(px, py, popW, popH, popH/2, 0x26282b)
+	cx := px + 10
+	for _, def := range pcReactions {
+		hr := image.Rect(cx, py+(popH-itemSz)/2, cx+itemSz, py+(popH+itemSz)/2)
+		ey := py + (popH-22)/2
+		if image.Pt(v.mouseX, v.mouseY).In(hr) {
+			circle(cx, py+(popH-itemSz)/2, itemSz, viewerHoverBg)
+			ey -= 2
+		}
+		drawReactionEmojiIcon(def.emoji, cx+3, ey, 22)
+		v.reactEmojiHits = append(v.reactEmojiHits, timelineReactEmojiHit{
+			x: hr.Min.X, y: hr.Min.Y, w: hr.Dx(), h: hr.Dy(), emoji: def.emoji,
+		})
+		cx += itemSz + gap
+	}
+	if hasClear {
+		hr := image.Rect(cx, py+(popH-24)/2, cx+24, py+(popH+24)/2)
+		if image.Pt(v.mouseX, v.mouseY).In(hr) {
+			circle(cx, py+(popH-24)/2, 24, viewerHoverBg)
+		}
+		ico("Close_24_Line", cx+12, py+popH/2, 14, viewerSubTextCol)
+		v.reactEmojiHits = append(v.reactEmojiHits, timelineReactEmojiHit{
+			x: hr.Min.X, y: hr.Min.Y, w: hr.Dx(), h: hr.Dy(), emoji: "",
+		})
+	}
+}
+
+func (v *photoViewer) drawTopOverlays() {
+	if sheet != nil {
+		sheet.draw()
+	}
+	if len(menuItems) > 0 {
+		drawMenuLevel(rootMenuLevel(), true)
+		for _, sub := range menuSubStack {
+			drawMenuLevel(sub, false)
+		}
+	}
+	if modalTitle != "" {
+		p := theme
+		h := modalHeight()
+		x := (W - 430) / 2
+		y := (H - h) / 2
+		tint(0, 0, W, H, 0x0b1728, 120)
+		box(x, y, 430, h, 10, p.bg)
+		str(x+20, y+27, pcFont16, modalTitle, p.fg, 1)
+		ico("Close_24_Line", x+403, y+27, 20, p.fg)
+		fill(x, y+52, 430, 1, p.line)
+		lines := wrapText(modalText, 386, 4096)
+		show := max(1, (h-130)/21)
+		modalOffset = min(max(0, modalOffset), max(0, len(lines)-show))
+		for i := modalOffset; i < len(lines) && i < modalOffset+show; i++ {
+			str(x+22, y+79+(i-modalOffset)*21, pcFontBody, lines[i], p.fg, 0)
+		}
+		if modalAction != nil {
+			box(x+224, y+h-52, 78, 36, 5, p.tile)
+			center(x+263, y+h-34, pcFont16, "Hủy", p.fg, 1)
+		}
+		box(x+311, y+h-52, 99, 36, 5, p.accent)
+		label := "Đóng"
+		if modalAction != nil {
+			label = "Xác nhận"
+		}
+		center(x+360, y+h-34, pcFont16, label, white, 1)
+	}
+	if toast != "" && viewerNowFn().Before(toastUntil) {
+		w := min(W-30, width(toast, 14, 0)+36)
+		box((W-w)/2, H-viewerFooterH-54, w, 36, 18, 0x344050)
+		center(W/2, H-viewerFooterH-36, 14, trim(toast, w-22, 14, 0), white, 0)
+	}
+	if v.lastTooltipText != "" && !v.lastTooltipRect.Empty() && len(menuItems) == 0 && modalTitle == "" {
+		tw := width(v.lastTooltipText, 12, 0) + 16
+		th := 24
+		tx := max(6, min(W-tw-6, (v.lastTooltipRect.Min.X+v.lastTooltipRect.Max.X)/2-tw/2))
+		ty := v.lastTooltipRect.Min.Y - th - 6
+		if ty < viewerHeaderH+4 {
+			ty = v.lastTooltipRect.Max.Y + 6
+		}
+		box(tx, ty, tw, th, 4, 0x1b1d20)
+		center(tx+tw/2, ty+th/2, 12, v.lastTooltipText, white, 0)
+	}
+}
+
+func (v *photoViewer) draw() {
+	if ptvSubWin != nil && activePaintSub != ptvSubWin {
+		return
+	}
+	var entries []photoEntry
+	number, total := v.sample+1, 8
+	if v.sample < 0 {
+		var i int
+		entries, i = v.neighborEntries()
+		number, total = i+1, len(entries)
+	}
+
+	// Main lightbox backdrop: opaque v2 --layer-background-ptv (#141414)
+	fill(0, 0, W, H, viewerCanvasBg)
+
+	// Video fullscreen mode takes entire window cleanly.
+	if v.isVideo() && v.videoFullscreen {
+		v.drawVideoStage(0, 0, W, H)
+		v.drawTopOverlays()
+		return
+	}
+
+	cw := v.canvasWidth(total)
+	bodyH := max(1, H-viewerHeaderH-viewerFooterH)
+
+	// Top 28px header bar (--title-ptv: #333)
+	fill(0, 0, W, viewerHeaderH, viewerHeaderBg)
+	fill(0, viewerHeaderH-1, W, 1, viewerDividerCol)
+
+	idxLabel := fmt.Sprintf("%d / %d", number, total)
+	if v.entry.albumTotal >= 2 {
+		idxLabel = fmt.Sprintf("Album (%d / %d)  ·  %d / %d", v.entry.albumIndex+1, v.entry.albumTotal, number, total)
+	}
+	str(14, viewerHeaderH/2, 12, trim(idxLabel, max(80, W/3-20), 12, 0), viewerSubTextCol, 0)
+	center(W/2, viewerHeaderH/2, 13, trim(v.threadTitle(), max(120, W/3), 13, 1), white, 1)
+
+	status := fmt.Sprintf("%d%%", v.zoom)
+	if v.isVideo() {
+		status = "Video"
+		if v.dlStatus != "" {
+			status = v.dlStatus
+		}
+	} else if v.dlStatus != "" {
+		status = v.dlStatus
+	} else if a := v.animation; a != nil {
+		if a.ended {
+			status = "Space · Phát lại"
+		} else if a.paused {
+			status = "Space · Tiếp tục"
+		} else {
+			status = "Space · Tạm dừng"
+		}
+	} else if v.pending != nil {
+		status = "Đang tải ảnh…"
+	} else if v.hdLoaded {
+		status = fmt.Sprintf("HD · %d%%", v.zoom)
+	} else if v.failed {
+		if v.expired {
+			status = "Đã hết hạn"
+		} else {
+			status = "Ảnh xem trước"
+		}
+	}
+	detached := photoViewerDetached()
+	statusRight := W - 52
+	if detached {
+		statusRight = W - 140
+	}
+	if v.sample < 0 && v.entry.hasDistinctHD() {
+		hdBg, hdFg := uint32(0x4a4a4a), uint32(white)
+		if v.hdMode {
+			hdBg, hdFg = theme.btnPrimary, theme.btnPrimaryFG
+		}
+		hdX := W - 86
+		if detached {
+			hdX = W - 174
+		}
+		box(hdX, 4, 30, 20, 4, hdBg)
+		center(hdX+15, viewerHeaderH/2, 11, "HD", hdFg, 1)
+		statusRight = hdX - 8
+	}
+	end(statusRight, viewerHeaderH/2, 12, status, viewerSubTextCol, 0)
+
+	if detached {
+		// Detached "Zalo Photo" OS window controls: Minimize, Maximize/Restore, Close.
+		if v.hoverKind == "min" {
+			fill(W-132, 0, 44, viewerHeaderH, viewerHoverBg)
+		}
+		ico("Minus_24_Line", W-110, viewerHeaderH/2, 16, white)
+
+		if v.hoverKind == "max" {
+			fill(W-88, 0, 44, viewerHeaderH, viewerHoverBg)
+		}
+		maxIco := "Maximize_24_Line"
+		if activePaintSub != nil && activePaintSub.maximized {
+			maxIco = "Minimize_24_Line"
+		}
+		ico(maxIco, W-66, viewerHeaderH/2, 15, white)
+	}
+
+	// Close X with viewerCloseDanger (#c31818) hover highlight
+	if v.hoverKind == "close" {
+		fill(W-44, 0, 44, viewerHeaderH, viewerCloseDanger)
+	}
+	ico("Close_24_Line", W-22, viewerHeaderH/2, 16, white)
+
+	// Render video or photo inside main canvas
+	v.lastMediaRect = image.Rectangle{}
+	if v.isVideo() {
+		v.drawVideoStage(0, viewerHeaderH, cw, bodyH)
+	} else {
+		t := v.full
+		if t == nil && v.link != "" {
+			t = previewTexture(v.link)
+		}
+		padW, padH := 96, 36
+		if cw < 320 {
+			padW = 24
+		}
+		if t != nil {
+			w, h := t.w, t.h
+			if v.rotation%2 != 0 {
+				w, h = h, w
+			}
+			availW := max(1, cw-padW)
+			availH := max(1, bodyH-padH)
+			sc := min(float64(availW)/float64(w), float64(availH)/float64(h)) * float64(max(viewerMinZoom, v.zoom)) / 100
+			dw, dh := max(1, int(float64(w)*sc)), max(1, int(float64(h)*sc))
+			limitX, limitY := max(0, (dw-availW)/2), max(0, (dh-availH)/2)
+			v.dx = min(limitX, max(-limitX, v.dx))
+			v.dy = min(limitY, max(-limitY, v.dy))
+			visW, visH := dw, dh
+			if v.rotation%2 != 0 {
+				dw, dh = dh, dw
+			}
+			rx := (cw-dw)/2 + v.dx
+			ry := viewerHeaderH + (bodyH-dh)/2 + v.dy
+			dest := rr(rx, ry, dw, dh)
+			vx := (cw-visW)/2 + v.dx
+			vy := viewerHeaderH + (bodyH-visH)/2 + v.dy
+			v.lastMediaRect = image.Rect(vx, vy, vx+visW, vy+visH)
+			clip(0, viewerHeaderH, cw, bodyH)
+			api.SetTextureColorMod(t.id, 255, 255, 255)
+			api.RenderCopyEx(renderer, t.id, &t.src, &dest, float64(v.rotation*90), 0, 0)
+			unclip()
+			if v.pending != nil {
+				v.drawSpinner(cw/2, viewerHeaderH+bodyH/2, 48)
+			}
+		} else if v.pending != nil {
+			v.drawSpinner(cw/2, viewerHeaderH+bodyH/2, 48)
+		} else if v.failed {
+			msg := v.errorMsg
+			if msg == "" {
+				msg = "Không mở được ảnh"
+			}
+			ico("PhotoFailed_24_Line", cw/2, viewerHeaderH+bodyH/2-22, 34, viewerSubTextCol)
+			center(cw/2, viewerHeaderH+bodyH/2+14, 15, msg, white, 0)
+			if !v.expired && online != nil && online.wg != nil {
+				box(cw/2-54, viewerHeaderH+bodyH/2+34, 108, 32, 6, theme.btnPrimary)
+				center(cw/2, viewerHeaderH+bodyH/2+50, 13, "Thử tải lại", theme.btnPrimaryFG, 1)
+			}
+		}
+	}
+
+	// Multi-line expandable .mvr-caption
+	v.drawCaption(cw)
+
+	// Prev / Next circular nav buttons with hover opacity ramp
+	if total > 1 {
+		midY := viewerHeaderH + bodyH/2
+		half := viewerArrowSz / 2
+		prevA, nextA := uint8(155), uint8(155)
+		if v.hoverKind == "prev" {
+			prevA = 215
+		}
+		if v.hoverKind == "next" {
+			nextA = 215
+		}
+		boxAlpha(18, midY-half, viewerArrowSz, viewerArrowSz, half, 0x000000, prevA)
+		boxAlpha(cw-18-viewerArrowSz, midY-half, viewerArrowSz, viewerArrowSz, half, 0x000000, nextA)
+		ico("ArrowLeft_24_Line", 18+half, midY, 20, white)
+		ico("ArrowRight_24_Line", cw-18-half, midY, 20, white)
+	}
+
+	// Right 120px v2 thumbnail slider rail (#212121, 88x88 thumbs, sticky date headers, album grouping)
+	if cw < W {
+		fill(cw, viewerHeaderH, viewerSliderW, bodyH, viewerSliderBg)
+		fill(cw, viewerHeaderH, 1, bodyH, viewerDividerCol)
+		railItems, contentH := v.layoutRail(entries, total)
+		v.railMaxScroll = max(0, contentH-bodyH)
+		curIdx := number - 1
+		if v.railAutoFollow {
+			for _, it := range railItems {
+				if !it.isHeader && it.idx == curIdx {
+					target := it.y - (bodyH-it.h)/2
+					v.railScroll = max(0, min(v.railMaxScroll, target))
+					break
+				}
+			}
+			v.railAutoFollow = false
+		}
+		v.railScroll = max(0, min(v.railMaxScroll, v.railScroll))
+
+		clip(cw+1, viewerHeaderH, viewerSliderW-1, bodyH)
+		tx := cw + (viewerSliderW-viewerThumbSide)/2
+		activeAlbumID := ""
+		if v.sample < 0 && curIdx >= 0 && curIdx < len(entries) {
+			activeAlbumID = entries[curIdx].albumID
+		}
+		stickyDate := ""
+		for _, it := range railItems {
+			ry := viewerHeaderH + it.y - v.railScroll
+			if it.isHeader {
+				if ry <= viewerHeaderH {
+					stickyDate = it.dateLabel
+				}
+				if ry+it.h < viewerHeaderH || ry > viewerHeaderH+bodyH {
+					continue
+				}
+				fill(cw+1, ry, viewerSliderW-1, it.h, viewerSliderBg)
+				center(cw+viewerSliderW/2, ry+it.h/2, 11, it.dateLabel, viewerSubTextCol, 1)
+				continue
+			}
+			// Prefetch thumbs within 2-slot overscan so scrolling feels instant.
+			if ry+it.h >= viewerHeaderH-200 && ry <= viewerHeaderH+bodyH+200 && v.sample < 0 && it.idx < len(entries) {
+				ent := entries[it.idx]
+				key := ent.primaryKey()
+				hasPrev := previewTexture(key) != nil ||
+					(ent.thumb != "" && ent.thumb != key && previewTexture(ent.thumb) != nil) ||
+					(ent.stdURL != "" && ent.stdURL != key && previewTexture(ent.stdURL) != nil) ||
+					(ent.hdURL != "" && ent.hdURL != key && previewTexture(ent.hdURL) != nil)
+				hasRail := v.railThumbs != nil && (v.texRenderer == 0 || v.texRenderer == renderer) && v.railThumbs[key] != nil
+				if !hasPrev && !hasRail {
+					v.enqueueRailThumb(key)
+				}
+			}
+			if ry+it.h < viewerHeaderH || ry > viewerHeaderH+bodyH {
+				continue
+			}
+			isActive := it.idx == curIdx
+			inActiveAlbum := activeAlbumID != "" && it.entry.albumID == activeAlbumID
+			if it.entry.albumID != "" {
+				accentBar := uint32(0x4a5568)
+				if inActiveAlbum {
+					accentBar = theme.accent
+				}
+				fill(cw+4, ry, 3, viewerThumbSide, accentBar)
+			}
+			if isActive {
+				box(tx-2, ry-2, viewerThumbSide+4, viewerThumbSide+4, 6, white)
+			} else if v.hoverKind == "rail" && v.hoverRailIdx == it.idx {
+				box(tx-1, ry-1, viewerThumbSide+2, viewerThumbSide+2, 5, 0x8a8f96)
+			}
+			box(tx, ry, viewerThumbSide, viewerThumbSide, 4, 0x333333)
+			if v.sample >= 0 {
+				photo(pic(it.idx), tx, ry, viewerThumbSide, viewerThumbSide, 4)
+			} else if it.idx < len(entries) {
+				ent := entries[it.idx]
+				key := ent.primaryKey()
+				th := previewTexture(key)
+				if th == nil && ent.thumb != "" && ent.thumb != key {
+					th = previewTexture(ent.thumb)
+				}
+				if th == nil && ent.stdURL != "" && ent.stdURL != key {
+					th = previewTexture(ent.stdURL)
+				}
+				if th == nil && ent.hdURL != "" && ent.hdURL != key {
+					th = previewTexture(ent.hdURL)
+				}
+				if th == nil && v.railThumbs != nil && (v.texRenderer == 0 || v.texRenderer == renderer) {
+					th = v.railThumbs[key]
+					if th == nil && ent.thumb != "" {
+						th = v.railThumbs[ent.thumb]
+					}
+					if th == nil && ent.stdURL != "" {
+						th = v.railThumbs[ent.stdURL]
+					}
+					if th == nil && ent.hdURL != "" {
+						th = v.railThumbs[ent.hdURL]
+					}
+				}
+				if th == nil && isActive && v.full != nil && (v.texRenderer == 0 || v.texRenderer == renderer) {
+					th = v.full
+				}
+				if th != nil {
+					drawPreviewCoverRounded(th, tx, ry, viewerThumbSide, viewerThumbSide, 4, 4, 4, 4)
+				} else if entries[it.idx].isVideo() {
+					ico("Video_24_Line", tx+viewerThumbSide/2, ry+viewerThumbSide/2, 22, viewerSubTextCol)
+				} else {
+					ico("Photo_24_Line", tx+viewerThumbSide/2, ry+viewerThumbSide/2, 22, viewerSubTextCol)
+				}
+			}
+			// Brightness state: active=1.0, same-album=0.8 (alpha 51), other=0.4 (alpha 140; hover=90)
+			if !isActive {
+				dimA := uint8(140)
+				if inActiveAlbum {
+					dimA = 51
+				} else if v.hoverKind == "rail" && v.hoverRailIdx == it.idx {
+					dimA = 90
+				}
+				tint(tx, ry, viewerThumbSide, viewerThumbSide, 0x000000, dimA)
+			}
+			// Video badge on rail thumbnail
+			if v.sample < 0 && it.idx < len(entries) && entries[it.idx].isVideo() {
+				circleAlpha(tx+viewerThumbSide/2-12, ry+viewerThumbSide/2-12, 24, 0x000000, 165)
+				ico("Play_24_Filled", tx+viewerThumbSide/2, ry+viewerThumbSide/2, 12, white)
+				if c := entries[it.idx].message.Card(); c.DurationMS > 0 {
+					durStr := clockTime(time.Duration(c.DurationMS) * time.Millisecond)
+					dw := width(durStr, 10, 0) + 8
+					boxAlpha(tx+viewerThumbSide-dw-3, ry+viewerThumbSide-17, dw, 14, 3, 0x000000, 180)
+					center(tx+viewerThumbSide-dw/2-3, ry+viewerThumbSide-10, 10, durStr, white, 0)
+				}
+			}
+		}
+		// Sticky date header pinned at top of rail when scrolled past
+		if stickyDate != "" && v.railScroll > 8 {
+			fill(cw+1, viewerHeaderH, viewerSliderW-1, viewerDateHdrH, viewerSliderBg)
+			fill(cw+1, viewerHeaderH+viewerDateHdrH-1, viewerSliderW-1, 1, viewerDividerCol)
+			center(cw+viewerSliderW/2, viewerHeaderH+viewerDateHdrH/2, 11, stickyDate, white, 1)
+		}
+		// Subtle rail scrollbar
+		if v.railMaxScroll > 0 && contentH > 0 {
+			thumbH := max(24, bodyH*bodyH/contentH)
+			thumbY := viewerHeaderH + (bodyH-thumbH)*v.railScroll/v.railMaxScroll
+			boxAlpha(W-5, thumbY, 3, thumbH, 2, 0xffffff, 90)
+		}
+		unclip()
+	}
+
+	// Bottom 56px bar (v2 .media-viewer__footer: #333)
+	fy := H - viewerFooterH
+	fill(0, fy, W, viewerFooterH, viewerFooterBg)
+	fill(0, fy, W, 1, viewerDividerCol)
+
+	// Left: 40x40 sender avatar + 14px/600 name + 12px/400 timestamp
+	if v.sample < 0 && (v.message.Sender != "" || v.message.At > 0) {
+		sx := 16
+		senderMaxW := max(60, W*28/100-72)
+		if v.message.Sender != "" {
+			if photos == nil || groups == nil || !photos.show(groups.senderPhotos[v.message.UID], sx, fy+8, 40) {
+				drawFallbackAvatar(v.message.UID, v.message.Sender, sx, fy+8, 40)
+			}
+			sx += 52
+			str(sx, fy+20, 14, trim(v.message.Sender, senderMaxW, 14, 1), white, 1)
+		}
+		if v.message.At > 0 {
+			str(sx, fy+38, 12, time.UnixMilli(v.message.At).Format("15:04  02/01/2006"), viewerSubTextCol, 0)
+		}
+	}
+
+	// Center: 3-group toolbar with 16px dividers
+	acts, dividers := v.layoutFooterCenter(fy)
+	for _, dx := range dividers {
+		fill(dx, fy+(viewerFooterH-16)/2, 1, 16, viewerGroupSepCol)
+	}
+	for _, act := range acts {
+		if !act.disabled && v.hoverKind == "footer" && v.hoverID == act.id {
+			box(act.rect.Min.X, act.rect.Min.Y, act.rect.Dx(), act.rect.Dy(), 6, viewerHoverBg)
+		}
+		col := uint32(white)
+		if act.disabled {
+			col = viewerDisabledCol
+		}
+		ico(act.icon, (act.rect.Min.X+act.rect.Max.X)/2, (act.rect.Min.Y+act.rect.Max.Y)/2, 20, col)
+	}
+
+	// Right: [Inline Reaction, Toggle Slider, More_24_Line (...)]
+	reactR, sliderR, moreR, hasReact, hasSlider := v.layoutFooterRight(fy, total)
+	v.reactBtnRect = reactR
+	if hasReact {
+		if v.reactPopupOpen || (v.hoverKind == "right" && v.hoverID == "react") {
+			box(reactR.Min.X, reactR.Min.Y, reactR.Dx(), reactR.Dy(), 18, viewerHoverBg)
+		}
+		emojis, count := collectReactionSummary(groups, v.message)
+		if len(emojis) > 0 && count > 0 {
+			ex := reactR.Min.X + 8
+			for _, em := range emojis {
+				drawReactionEmojiIcon(em, ex, reactR.Min.Y+(reactR.Dy()-16)/2, 16)
+				ex += 18
+			}
+			str(ex+2, reactR.Min.Y+reactR.Dy()/2, 12, strconv.Itoa(count), white, 1)
+		} else {
+			drawReactionEmojiIcon("👍", reactR.Min.X+(reactR.Dx()-18)/2, reactR.Min.Y+(reactR.Dy()-18)/2, 18)
+		}
+	}
+	if hasSlider {
+		if v.hoverKind == "right" && v.hoverID == "slider" {
+			box(sliderR.Min.X, sliderR.Min.Y, sliderR.Dx(), sliderR.Dy(), 6, viewerHoverBg)
+		}
+		icon := "Sidebar_24_Filled"
+		if v.hideSlider {
+			icon = "Sidebar_24_Line"
+		}
+		ico(icon, (sliderR.Min.X+sliderR.Max.X)/2, (sliderR.Min.Y+sliderR.Max.Y)/2, 20, white)
+	}
+	if v.hoverKind == "right" && v.hoverID == "more" {
+		box(moreR.Min.X, moreR.Min.Y, moreR.Dx(), moreR.Dy(), 6, viewerHoverBg)
+	}
+	ico("More_24_Line", (moreR.Min.X+moreR.Max.X)/2, (moreR.Min.Y+moreR.Max.Y)/2, 20, white)
+
+	// Inline 6-emoji reaction bar above footer
+	v.drawInlineReactionPopup(fy)
+
+	// Render any active menu, sheet, modal, toast, or tooltip ON TOP of PTV
+	v.drawTopOverlays()
+}
+
+func (v *photoViewer) hitRailEntry(x, y int) (int, photoEntry, bool) {
+	if v == nil || v.videoFullscreen {
+		return -1, photoEntry{}, false
+	}
+	var entries []photoEntry
+	total := 8
+	if v.sample < 0 {
+		entries, _ = v.neighborEntries()
+		total = len(entries)
+	}
+	cw := v.canvasWidth(total)
+	if cw >= W || x < cw || y < viewerHeaderH || y >= H-viewerFooterH {
+		return -1, photoEntry{}, false
+	}
+	railItems, _ := v.layoutRail(entries, total)
+	for _, it := range railItems {
+		if it.isHeader {
+			continue
+		}
+		ry := viewerHeaderH + it.y - v.railScroll
+		if y >= ry && y < ry+it.h {
+			if v.sample >= 0 {
+				return it.idx, photoEntry{}, true
+			}
+			if it.idx >= 0 && it.idx < len(entries) {
+				return it.idx, entries[it.idx], true
+			}
+		}
+	}
+	return -1, photoEntry{}, false
+}
+
+func (v *photoViewer) handleVideoScrubAt(x int) {
+	if v == nil || v.videoPlayer == nil || v.videoScrubRect.Empty() {
+		return
+	}
+	ratio := float64(x-v.videoScrubRect.Min.X) / float64(max(1, v.videoScrubRect.Dx()))
+	v.videoPlayer.scrubToRatio(ratio)
+	v.videoControlsAt = viewerNowFn()
+}
+
+func (v *photoViewer) handleVideoVolumeAt(y int) {
+	if v == nil || v.videoVolPopRect.Empty() {
+		return
+	}
+	trackTop := v.videoVolPopRect.Min.Y + 10
+	trackH := max(1, v.videoVolPopRect.Dy()-20)
+	pct := 100 - (y-trackTop)*100/trackH
+	pct = max(0, min(100, pct))
+	if v.videoPlayer != nil {
+		v.videoPlayer.setVolume(pct)
+	} else {
+		viewerVideoVolume = pct
+	}
+	v.videoControlsAt = viewerNowFn()
+}
+
+func (v *photoViewer) click(x, y int, double bool) {
+	if v == nil {
+		return
+	}
+	v.mouseX, v.mouseY = x, y
+	v.videoControlsAt = viewerNowFn()
+
+	// Forward clicks to any open overlay (confirm modal, OCR dialog, right-click/More menu, Forward chooser, sheet).
+	if modalTitle != "" || len(menuItems) > 0 || sheet != nil {
+		if overlayClick(x, y) {
+			return
+		}
+	}
+
+	// Inline reaction popup click
+	if v.reactPopupOpen {
+		pt := image.Pt(x, y)
+		for _, eh := range v.reactEmojiHits {
+			if x >= eh.x && x < eh.x+eh.w && y >= eh.y && y < eh.y+eh.h {
+				sendTimelineReaction(v.message, eh.emoji)
+				if groups != nil && groups.store != nil && selected >= 0 && selected < len(groups.rows) && (v.message.ID != "" || v.message.GlobalID != "") {
+					tmp := []inbox.Message{v.message}
+					groups.store.ApplyChanges(selected, tmp)
+					v.message = tmp[0]
+				} else {
+					v.message.Reaction = eh.emoji
+					if eh.emoji == "" {
+						v.message.ReactionCount = 0
+					} else {
+						v.message.ReactionCount++
+					}
+				}
+				v.reactPopupOpen = false
+				return
+			}
+		}
+		if !pt.In(v.reactPopupRect) && !pt.In(v.reactBtnRect) {
+			v.reactPopupOpen = false
+		}
+	}
+
+	// Video control bar & volume slider clicks (both normal and fullscreen)
+	if v.isVideo() {
+		pt := image.Pt(x, y)
+		if !v.videoVolPopRect.Empty() && pt.In(v.videoVolPopRect) {
+			v.videoVolDragging = true
+			v.handleVideoVolumeAt(y)
+			return
+		}
+		if !v.videoBarRect.Empty() && pt.In(v.videoBarRect) {
+			switch {
+			case pt.In(v.videoPlayBtnRect):
+				if v.videoPlayer != nil {
+					v.videoPlayer.toggle()
+				}
+			case pt.In(v.videoScrubRect):
+				v.videoScrubbing = true
+				v.handleVideoScrubAt(x)
+			case pt.In(v.videoVolBtnRect):
+				if v.videoPlayer != nil {
+					v.videoPlayer.toggleMute()
+				} else {
+					if viewerVideoVolume > 0 {
+						viewerVideoVolume = 0
+					} else {
+						viewerVideoVolume = 100
+					}
+				}
+			case pt.In(v.videoCaptionBtnRect):
+				v.videoCaptionsOn = !v.videoCaptionsOn
+			case pt.In(v.videoFullBtnRect):
+				v.videoFullscreen = !v.videoFullscreen
+			}
+			return
+		}
+		if v.videoFullscreen {
+			if double {
+				v.videoFullscreen = false
+			} else if v.videoPlayer != nil {
+				v.videoPlayer.toggle()
+			}
+			return
+		}
+	}
+
+	// Top header bar clicks
+	if y < viewerHeaderH {
+		if x >= W-44 {
+			closePhoto()
+			return
+		}
+		if photoViewerDetached() {
+			if x >= W-88 && x < W-44 {
+				activePaintSub.toggleMaximize()
+				return
+			}
+			if x >= W-132 && x < W-88 {
+				activePaintSub.minimize()
+				return
+			}
+			if v.sample < 0 && v.entry.hasDistinctHD() && x >= W-174 && x < W-144 {
+				v.toggleHD()
+				return
+			}
+			return
+		}
+		if v.sample < 0 && v.entry.hasDistinctHD() && x >= W-86 && x < W-56 {
+			v.toggleHD()
+			return
+		}
+		return
+	}
+
+	var entries []photoEntry
+	number, total := v.sample+1, 8
+	if v.sample < 0 {
+		var i int
+		entries, i = v.neighborEntries()
+		number, total = i+1, len(entries)
+	}
+	cw := v.canvasWidth(total)
+	bodyH := max(1, H-viewerHeaderH-viewerFooterH)
+
+	// Footer clicks
+	fy := H - viewerFooterH
+	if y >= fy {
+		pt := image.Pt(x, y)
+		reactR, sliderR, moreR, hasReact, hasSlider := v.layoutFooterRight(fy, total)
+		if pt.In(moreR) {
+			showActionForPhotoViewItem(v.entry, moreR.Min.X, fy-4)
+			return
+		}
+		if hasSlider && pt.In(sliderR) {
+			v.hideSlider = !v.hideSlider
+			return
+		}
+		if hasReact && pt.In(reactR) {
+			v.reactPopupOpen = !v.reactPopupOpen
+			return
+		}
+		acts, _ := v.layoutFooterCenter(fy)
+		for _, act := range acts {
+			if !pt.In(act.rect) {
+				continue
+			}
+			if act.disabled {
+				if (act.id == "forward" || act.id == "download" || act.id == "ocr") && v.isBlockSharing() {
+					notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
+				}
+				return
+			}
+			switch act.id {
+			case "forward":
+				v.forwardCurrent()
+			case "download":
+				v.startDownload()
+			case "rot_left":
+				v.rotateBy(-1)
+			case "ocr":
+				v.runOCR()
+			case "zoom_in":
+				v.scale(25, cw/2, viewerHeaderH+bodyH/2)
+			case "zoom_out":
+				v.scale(-25, cw/2, viewerHeaderH+bodyH/2)
+			}
+			return
+		}
+		return
+	}
+
+	// Thumbnail slider click
+	if cw < W && x >= cw && y >= viewerHeaderH {
+		curIdx := number - 1
+		if target, entry, ok := v.hitRailEntry(x, y); ok && target != curIdx {
+			if v.sample >= 0 {
+				gallery = target
+				currentPhoto()
+			} else {
+				v.selectEntryWithFollow(entry, false)
+			}
+		}
+		return
+	}
+
+	// Caption expand/collapse toggle click
+	if !v.captionToggleRect.Empty() && image.Pt(x, y).In(v.captionToggleRect) {
+		v.captionExpanded = !v.captionExpanded
+		v.captionScroll = 0
+		return
+	}
+	if !v.captionBoxRect.Empty() && image.Pt(x, y).In(v.captionBoxRect) {
+		if !v.captionToggleRect.Empty() {
+			v.captionExpanded = !v.captionExpanded
+			v.captionScroll = 0
+		}
+		return
+	}
+
+	// Retry button on failure
+	if !v.isVideo() && v.full == nil && previewTexture(v.link) == nil && v.failed && !v.expired && online != nil && online.wg != nil {
+		ry := viewerHeaderH + bodyH/2 + 34
+		if x >= cw/2-54 && x <= cw/2+54 && y >= ry && y <= ry+32 {
+			v.startFetch()
+			return
+		}
+	}
+
+	// Prev / Next circular arrow clicks (exact circle rect match)
+	midY := viewerHeaderH + bodyH/2
+	half := viewerArrowSz / 2
+	if total > 1 && y >= midY-half && y <= midY+half {
+		if x >= 18 && x <= 18+viewerArrowSz {
+			v.next(-1)
+			return
+		}
+		if x >= cw-18-viewerArrowSz && x <= cw-18 {
+			v.next(1)
+			return
+		}
+	}
+
+	// Video canvas click: toggle play/pause (double-click toggles fullscreen)
+	if v.isVideo() {
+		if !photoViewerDetached() && !v.lastMediaRect.Empty() && !image.Pt(x, y).In(v.lastMediaRect) {
+			closePhoto()
+			return
+		}
+		if double {
+			v.videoFullscreen = !v.videoFullscreen
+		} else if v.videoPlayer != nil {
+			v.videoPlayer.toggle()
+		}
+		return
+	}
+
+	// Double-click zooms photo
+	if double {
+		if v.zoom > viewerMinZoom {
+			v.reset()
+		} else {
+			v.scale(100, x, y)
+		}
+		return
+	}
+
+	// Outer backdrop click closes inline PTV when at 100% zoom and clicking empty canvas outside the media rect.
+	if !photoViewerDetached() && v.zoom <= viewerMinZoom && !v.lastMediaRect.Empty() && !image.Pt(x, y).In(v.lastMediaRect) {
+		closePhoto()
+		return
+	}
+
+	v.dragging = true
+	v.anchorX = x - v.dx
+	v.anchorY = y - v.dy
+}
+
+func (v *photoViewer) key(code int) {
+	v.keyWithMods(code, false, code == 'R')
+}
+
+func (v *photoViewer) keyWithMods(code int, ctrl, shift bool) bool {
+	if v == nil {
+		return false
+	}
+	v.videoControlsAt = viewerNowFn()
+
+	// Forward keyboard events to open overlays on top of PTV first.
+	if modalTitle != "" {
+		switch code {
+		case 27:
+			modalTitle = ""
+			modalAction = nil
+		case 13:
+			if modalAction != nil {
+				act := modalAction
+				modalTitle = ""
+				modalAction = nil
+				act()
+			} else {
+				modalTitle = ""
+			}
+		case keyUpArrow:
+			modalOffset--
+		case keyDownArrow:
+			modalOffset++
+		}
+		return true
+	}
+	if len(menuItems) > 0 {
+		if chooser != nil && chooser.key(code, ctrl) {
+			return true
+		}
+		menuKeyHandle(code, ctrl, shift, false)
+		return true
+	}
+	if sheet != nil {
+		sheet.key(code, ctrl)
+		return true
+	}
+
+	if ctrl {
+		switch code {
+		case 'c', 'C':
+			v.copyCurrentImage()
+			return true
+		case 'w', 'W':
+			closePhoto()
+			return true
+		case keyLeft:
+			if v.isVideo() && v.videoPlayer != nil {
+				_ = v.videoPlayer.seekBy(-clipSeekStep)
+				return true
+			}
+		case keyRight:
+			if v.isVideo() && v.videoPlayer != nil {
+				_ = v.videoPlayer.seekBy(clipSeekStep)
+				return true
+			}
+		}
+	}
+
+	var total int
+	if v.sample >= 0 {
+		total = 8
+	} else {
+		list, _ := v.neighborEntries()
+		total = len(list)
+	}
+	cw := v.canvasWidth(total)
+	bodyH := max(1, H-viewerHeaderH-viewerFooterH)
+
+	switch code {
+	case 27:
+		if v.reactPopupOpen {
+			v.reactPopupOpen = false
+			return true
+		}
+		if v.videoFullscreen {
+			v.videoFullscreen = false
+			return true
+		}
+		closePhoto()
+	case 32:
+		if v.isVideo() && v.videoPlayer != nil {
+			v.videoPlayer.toggle()
+		} else if v.animation != nil {
+			v.animation.toggle()
+		}
+	case keyLeft, keyUpArrow:
+		v.next(-1)
+	case keyRight, keyDownArrow:
+		v.next(1)
+	case '+', '=', 1073741911: // + / = / KP_PLUS (centered on canvas cw/2!)
+		v.scale(25, cw/2, viewerHeaderH+bodyH/2)
+	case '-', 1073741910: // - / KP_MINUS (centered on canvas cw/2!)
+		v.scale(-25, cw/2, viewerHeaderH+bodyH/2)
+	case '0', 1073741922: // 0 / KP_0
+		v.reset()
+	case 'r', 'R':
+		if shift || code == 'R' {
+			v.rotateBy(-1) // Shift+R -> CCW
+		} else {
+			v.rotateBy(1) // R -> CW
+		}
+	case 'h', 'H':
+		v.toggleHD()
+	case 's', 'S':
+		v.startDownload()
+	case 't', 'T':
+		v.hideSlider = !v.hideSlider
+	case 'm', 'M':
+		if v.isVideo() && v.videoPlayer != nil {
+			v.videoPlayer.toggleMute()
+		}
+	case 'f', 'F':
+		if v.isVideo() {
+			v.videoFullscreen = !v.videoFullscreen
+		}
+	case 'c', 'C':
+		if v.isVideo() {
+			v.videoCaptionsOn = !v.videoCaptionsOn
+		}
+	case 13:
+		if v.isVideo() && v.videoPlayer != nil {
+			v.videoPlayer.toggle()
+		} else if v.failed && !v.expired {
+			v.startFetch()
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// --- Cross-Wave 6C-1 <-> 6C-3 Contract Helpers ---
+
+// photoViewerKeyWithMods handles all PTV keyboard shortcuts with ctrl/shift modifiers.
+func photoViewerKeyWithMods(code int, ctrl, shift bool) bool {
+	if !photoOpen() {
+		return false
+	}
+	v := currentPhoto()
+	if v == nil {
+		return false
+	}
+	return v.keyWithMods(code, ctrl, shift)
+}
+
+// photoViewerWheel scrolls the thumbnail rail when over mx >= cw and zooms the photo when over canvas.
+func photoViewerWheel(x, y, dy int) bool {
+	if !photoOpen() || dy == 0 {
+		return false
+	}
+	if modalTitle != "" {
+		modalOffset -= 3 * dy
+		return true
+	}
+	if len(menuItems) > 0 {
+		if chooser != nil {
+			chooser.start -= dy * 3
+			chooser.show()
+			return true
+		}
+		return menuWheelScroll(x, y, dy)
+	}
+	v := currentPhoto()
+	if v == nil {
+		return false
+	}
+	var entries []photoEntry
+	total := 8
+	if v.sample < 0 {
+		entries, _ = v.neighborEntries()
+		total = len(entries)
+	}
+	cw := v.canvasWidth(total)
+	bodyH := max(1, H-viewerHeaderH-viewerFooterH)
+
+	// Mouse over right thumbnail rail -> scroll thumbnails (NEVER zoom photo!).
+	if !v.videoFullscreen && cw < W && x >= cw && y >= viewerHeaderH && y < H-viewerFooterH {
+		_, contentH := v.layoutRail(entries, total)
+		v.railMaxScroll = max(0, contentH-bodyH)
+		v.railAutoFollow = false
+		v.railScroll = max(0, min(v.railMaxScroll, v.railScroll-dy*48))
+		if v.railScroll <= 100 {
+			v.maybeLoadMore()
+		}
+		return true
+	}
+
+	// Mouse over expanded caption -> scroll caption lines.
+	if v.captionExpanded && v.captionMaxScroll > 0 && image.Pt(x, y).In(v.captionBoxRect) {
+		v.captionScroll = max(0, min(v.captionMaxScroll, v.captionScroll-dy))
+		return true
+	}
+
+	// Over main canvas -> zoom photo (no-op for video).
+	if !v.isVideo() && y >= viewerHeaderH && y < H-viewerFooterH {
+		v.scale(dy*25, x, y)
+		return true
+	}
+	return false
+}
+
+// photoViewerRightClick opens showActionForPhotoViewItem on the main canvas or a rail thumbnail.
+func photoViewerRightClick(x, y int) bool {
+	if !photoOpen() {
+		return false
+	}
+	if modalTitle != "" {
+		return false
+	}
+	if len(menuItems) > 0 && menuPointInAnyLevel(x, y) {
+		closeMenu()
+		return true
+	}
+	v := currentPhoto()
+	if v == nil {
+		return false
+	}
+	v.reactPopupOpen = false
+	// Rail thumbnail right-click targets that specific entry.
+	if idx, entry, ok := v.hitRailEntry(x, y); ok {
+		if v.sample >= 0 {
+			showActionForPhotoViewItem(photoEntry{message: inbox.Message{Image: idx + 1}}, x, y)
+		} else {
+			showActionForPhotoViewItem(entry, x, y)
+		}
+		return true
+	}
+	// Main canvas right-click targets current item.
+	if y >= viewerHeaderH && y < H-viewerFooterH {
+		showActionForPhotoViewItem(v.entry, x, y)
+		return true
+	}
+	return false
+}
+
+// photoViewerHover updates close/footer/rail/video hover states, tooltips, and video control auto-hide timer.
+func photoViewerHover(x, y int) bool {
+	if !photoOpen() {
+		return false
+	}
+	if len(menuItems) > 0 {
+		return menuHoverMotion(x, y)
+	}
+	v := currentPhoto()
+	if v == nil {
+		return false
+	}
+	changed := false
+	v.mouseX, v.mouseY = x, y
+
+	if v.isVideo() {
+		wasHidden := v.videoControlsHidden
+		v.videoControlsAt = viewerNowFn()
+		v.videoControlsHidden = false
+		if wasHidden {
+			changed = true
+		}
+		if v.videoScrubbing {
+			v.handleVideoScrubAt(x)
+			return true
+		}
+		if v.videoVolDragging {
+			v.handleVideoVolumeAt(y)
+			return true
+		}
+	}
+
+	prevKind, prevID, prevRail := v.hoverKind, v.hoverID, v.hoverRailIdx
+	prevVolHover := v.videoVolHover
+	v.hoverKind, v.hoverID, v.hoverRailIdx = "", "", -1
+	v.lastTooltipText = ""
+	v.lastTooltipRect = image.Rectangle{}
+
+	var total int
+	if v.sample >= 0 {
+		total = 8
+	} else {
+		list, _ := v.neighborEntries()
+		total = len(list)
+	}
+	cw := v.canvasWidth(total)
+	bodyH := max(1, H-viewerHeaderH-viewerFooterH)
+	fy := H - viewerFooterH
+	pt := image.Pt(x, y)
+
+	if v.isVideo() {
+		volZone := !v.videoVolBtnRect.Empty() && pt.In(v.videoVolBtnRect)
+		if !volZone && v.videoVolHover && !v.videoVolPopRect.Empty() {
+			bridge := v.videoVolPopRect.Union(v.videoVolBtnRect)
+			volZone = pt.In(bridge)
+		}
+		v.videoVolHover = volZone
+		switch {
+		case !v.videoPlayBtnRect.Empty() && pt.In(v.videoPlayBtnRect):
+			v.hoverKind, v.hoverID = "video", "play"
+		case !v.videoScrubRect.Empty() && pt.In(v.videoScrubRect):
+			v.hoverKind, v.hoverID = "video", "scrub"
+		case volZone:
+			v.hoverKind, v.hoverID = "video", "vol"
+		case !v.videoCaptionBtnRect.Empty() && pt.In(v.videoCaptionBtnRect):
+			v.hoverKind, v.hoverID = "video", "caption"
+			v.lastTooltipText, v.lastTooltipRect = "Phụ đề (C)", v.videoCaptionBtnRect
+		case !v.videoFullBtnRect.Empty() && pt.In(v.videoFullBtnRect):
+			v.hoverKind, v.hoverID = "video", "fullscreen"
+			v.lastTooltipText, v.lastTooltipRect = "Toàn màn hình (F)", v.videoFullBtnRect
+		}
+	}
+
+	if v.hoverKind == "" && !v.videoFullscreen {
+		switch {
+		case y < viewerHeaderH && x >= W-44:
+			v.hoverKind = "close"
+			v.lastTooltipText = "Đóng (Esc)"
+			v.lastTooltipRect = image.Rect(W-44, 0, W, viewerHeaderH)
+		case photoViewerDetached() && y < viewerHeaderH && x >= W-88 && x < W-44:
+			v.hoverKind = "max"
+			if activePaintSub != nil && activePaintSub.maximized {
+				v.lastTooltipText = "Khôi phục"
+			} else {
+				v.lastTooltipText = "Phóng to"
+			}
+			v.lastTooltipRect = image.Rect(W-88, 0, W-44, viewerHeaderH)
+		case photoViewerDetached() && y < viewerHeaderH && x >= W-132 && x < W-88:
+			v.hoverKind = "min"
+			v.lastTooltipText = "Thu nhỏ"
+			v.lastTooltipRect = image.Rect(W-132, 0, W-88, viewerHeaderH)
+		case y >= fy:
+			reactR, sliderR, moreR, hasReact, hasSlider := v.layoutFooterRight(fy, total)
+			switch {
+			case pt.In(moreR):
+				v.hoverKind, v.hoverID = "right", "more"
+				v.lastTooltipText, v.lastTooltipRect = "Tùy chọn thêm", moreR
+			case hasSlider && pt.In(sliderR):
+				v.hoverKind, v.hoverID = "right", "slider"
+				v.lastTooltipText, v.lastTooltipRect = "Ẩn/Hiện danh sách (T)", sliderR
+			case hasReact && pt.In(reactR):
+				v.hoverKind, v.hoverID = "right", "react"
+				v.lastTooltipText, v.lastTooltipRect = "Thả cảm xúc", reactR
+			default:
+				acts, _ := v.layoutFooterCenter(fy)
+				for _, act := range acts {
+					if pt.In(act.rect) {
+						v.hoverKind, v.hoverID = "footer", act.id
+						v.lastTooltipText, v.lastTooltipRect = act.tooltip, act.rect
+						break
+					}
+				}
+			}
+		case cw < W && x >= cw && y >= viewerHeaderH:
+			if idx, _, ok := v.hitRailEntry(x, y); ok {
+				v.hoverKind, v.hoverRailIdx = "rail", idx
+			}
+		case total > 1:
+			midY := viewerHeaderH + bodyH/2
+			half := viewerArrowSz / 2
+			if y >= midY-half && y <= midY+half {
+				if x >= 18 && x <= 18+viewerArrowSz {
+					v.hoverKind = "prev"
+				} else if x >= cw-18-viewerArrowSz && x <= cw-18 {
+					v.hoverKind = "next"
+				}
+			}
+		}
+	}
+
+	if v.reactPopupOpen && pt.In(v.reactPopupRect) {
+		changed = true
+	}
+	if v.hoverKind != prevKind || v.hoverID != prevID || v.hoverRailIdx != prevRail || v.videoVolHover != prevVolHover {
+		changed = true
+	}
+	return changed
+}
+
+// photoViewerMotion handles pointer motion with left-button drag (photo pan, video scrub, volume drag) plus hover.
+func photoViewerMotion(x, y int, leftDown bool) bool {
+	if !photoOpen() {
+		return false
+	}
+	v := currentPhoto()
+	if v == nil {
+		return false
+	}
+	if !leftDown {
+		v.dragging = false
+		v.videoScrubbing = false
+		v.videoVolDragging = false
+	} else {
+		if v.videoScrubbing {
+			v.handleVideoScrubAt(x)
+			return true
+		}
+		if v.videoVolDragging {
+			v.handleVideoVolumeAt(y)
+			return true
+		}
+		if v.dragging {
+			v.dx, v.dy = x-v.anchorX, y-v.anchorY
+			return true
+		}
+	}
+	return photoViewerHover(x, y)
+}
+
+// photoViewerMouseUp clears active drag/scrub/volume-drag state in PTV.
+func photoViewerMouseUp() bool {
+	if viewer == nil {
+		return false
+	}
+	was := viewer.dragging || viewer.videoScrubbing || viewer.videoVolDragging
+	viewer.dragging = false
+	viewer.videoScrubbing = false
+	viewer.videoVolDragging = false
+	return was
+}

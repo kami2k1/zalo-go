@@ -1,0 +1,12 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"errors"
+)
+
+func runSystemAudio(context.Context, *shareAudioStream, func()) error {
+	return errors.New("system audio sharing unavailable")
+}

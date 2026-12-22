@@ -1,0 +1,61 @@
+package main
+
+import "context"
+
+type transferStartGenerationKey struct{}
+
+// reserveTransferStart makes preparation visible before an asynchronous worker
+// has reached its first state transition, and prevents duplicate button clicks.
+func (m *PhoneTransferManager) reserveTransferStart(parent context.Context, mode TransferMode) (context.Context, uint64, bool) {
+	if m == nil {
+		return nil, 0, false
+	}
+	if parent == nil {
+		parent = context.Background()
+	}
+	if parent.Err() != nil {
+		return nil, 0, false
+	}
+	ctx, cancel := context.WithCancel(parent)
+	m.mu.Lock()
+	if m.uiStartPending || m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) {
+		m.mu.Unlock()
+		cancel()
+		return nil, 0, false
+	}
+	m.uiStartGeneration++
+	gen := m.uiStartGeneration
+	m.uiStartPending = true
+	m.uiStartCancelled = false
+	m.uiStartCancel = cancel
+	m.mode = mode
+	m.receivedBytes = 0
+	m.mobileIdle = false
+	m.bannerDismissed = false
+	m.mu.Unlock()
+	m.emitSnapshot()
+	return context.WithValue(ctx, transferStartGenerationKey{}, gen), gen, true
+}
+
+func (m *PhoneTransferManager) finishTransferStart(gen uint64) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.uiStartGeneration != gen {
+		m.mu.Unlock()
+		return
+	}
+	cancel := m.uiStartCancel
+	m.uiStartCancel = nil
+	m.uiStartPending = false
+	if m.uiStartCancelled {
+		m.setStateLocked(TransferCancelled, TransferErrCancelled, "")
+	}
+	m.uiStartCancelled = false
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	m.emitSnapshot()
+}

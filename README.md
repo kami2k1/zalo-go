@@ -1,0 +1,137 @@
+# Zalo Go
+
+Ứng dụng nhắn tin desktop cho Windows và Linux x86-64, viết bằng Go và SDL2. Phần kết nối máy chủ dùng [zalo-api](https://github.com/kami2k1/zalo-api).
+
+> [!WARNING]
+> **Đây là dự án cộng đồng không chính thức, độc lập với Zalo và VNG.** Zalo và VNG không phát hành, tài trợ hay bảo chứng cho dự án này. Giao thức có thể thay đổi, dẫn đến lỗi đăng nhập, thiếu tin hoặc gián đoạn dịch vụ. Hãy bắt đầu bằng dữ liệu mẫu và chỉ thử trực tuyến với tài khoản được phép sử dụng. Không gửi mã QR đăng nhập, cookie, khóa phiên hay nội dung trò chuyện cho người khác.
+
+[Đóng góp](CONTRIBUTING.md) · [Đối chiếu JavaScript của Zalo PC](docs/PC-REFERENCE.md) · [Báo lỗi bảo mật](SECURITY.md) · [MIT](LICENSE)
+
+## Bắt đầu từ mã nguồn
+
+Cần Go 1.27.1 trở lên và SDL2. Thử ngoại tuyến trước bằng chế độ `sample`.
+
+```sh
+git clone https://github.com/kami2k1/zalo-go.git
+cd zalo-go
+go mod download
+go test ./internal/...
+go build -trimpath .
+```
+
+Trên Windows, chạy `.\build.ps1` bằng PowerShell với Python 3 để lấy SDL2 đã kiểm tra SHA-256 và tạo gói trong `dist`. Chạy `.\dist\Du-lieu-mau.cmd` để thử ngoại tuyến. Trên Linux, cài SDL2 rồi chạy `./zalo-go sample`.
+
+Bản nguồn công khai dùng tài nguyên thay thế. Một số biểu tượng, âm thanh, emoji và đồng bộ điện thoại V2 cần [tài nguyên cục bộ](docs/LOCAL-ASSETS.md). Mã tự viết dùng [MIT](LICENSE). Thư viện, tên thương hiệu và tài nguyên bên thứ ba giữ quyền và giấy phép riêng.
+
+## Đồng bộ tin nhắn
+
+Nhấn **F5** để tải bù và theo dõi số tin đã nhận trong phiên. Để nhập lịch sử từ điện thoại, mở **Cài đặt → Đồng bộ và sao lưu** rồi chọn **Tự động**, **V1** hoặc **V2** nếu tài khoản hỗ trợ. V2 cần [WASM cục bộ](docs/LOCAL-ASSETS.md). Tùy định dạng bản sao lưu, một số dữ liệu V1 có thể chưa nhập được.
+
+## Chạy trên Windows
+
+Giải nén cả gói vào một thư mục. Giữ SDL2.dll cạnh ZaloGo.exe.
+
+- Mở **Du-lieu-mau.cmd** để xem giao diện và thử các thao tác hoàn toàn ngoại tuyến. Thay đổi sẽ được giữ lại trong sample.db.
+- Mở **ZaloGo.exe** để dùng tài khoản của bạn. Đóng phiên Zalo Go cũ trước khi mở bản mới để tránh hai tiến trình cùng dùng một tài khoản. Nếu có phiên hợp lệ, ứng dụng sẽ thử khôi phục. Khi cần, dùng Zalo trên điện thoại quét mã QR đang hiện trong cửa sổ và xác nhận.
+- Chạy `ZaloGo.exe login --private` khi muốn bỏ qua phiên trên máy và không lưu lịch sử hoặc phiên mới.
+- Thêm `--gpu` để dùng Direct3D 11. Chế độ mặc định vẽ bằng CPU để tiết kiệm bộ nhớ.
+
+## Chạy trên Linux
+
+Cần phiên desktop có SDL2 với thư viện libSDL2-2.0.so.0. Ví dụ trên Debian và Ubuntu có thể cài bằng `sudo apt install libsdl2-2.0-0`. Zenity hoặc KDialog cung cấp hộp chọn tệp. Có thể kéo thả trực tiếp nếu không có hai công cụ này.
+
+```sh
+tar -xzf zalo-go-linux-amd64.tar.gz
+./zalo-go sample
+./zalo-go login
+./zalo-go login --private
+```
+
+Mỗi dòng chạy ứng dụng là một chế độ riêng. Thêm `--gpu` để thử OpenGL. Khi gặp trình kết xuất OpenGL bằng phần mềm, ứng dụng quay lại SDL software.
+
+## Thao tác
+
+| Thao tác | Tác dụng |
+| --- | --- |
+| Ctrl+F | Tìm hội thoại theo tên hoặc tin gần nhất |
+| Ctrl+K | Tìm tin đã lưu trong mọi hội thoại đã tải, hỗ trợ tiếng Việt không dấu. Chọn một kết quả để đọc đoạn chat xung quanh |
+| Ctrl+Shift+F | Tìm tin trong cuộc trò chuyện. Có thể gõ không dấu, nhấn Enter để tìm tiếp hoặc Shift+Enter để tìm ngược. Khi bật lưu dữ liệu, ứng dụng tìm cả trong lịch sử đã mã hóa của hội thoại trên máy |
+| Ctrl+G | Mở lịch của hội thoại. Ngày có chấm là ngày có tin đã lưu. Dùng mũi tên, Page Up, Page Down và Enter hoặc bấm vào ngày để mở tin cuối ngày |
+| Page Up, Page Down | Cuộn qua các tin nhắn. Ctrl+End khi không soạn tin để về cuối cuộc trò chuyện |
+| Bấm nội dung trích dẫn | Đi tới tin gốc khi còn mã tin và lịch sử trên máy |
+| Chuột phải → Chọn nhiều tin nhắn | Bấm để chọn hoặc bỏ từng tin. Ctrl+A chọn các tin đang hiện, Ctrl+C sao chép, Delete xóa phía mình sau khi xác nhận, Esc hủy chọn. Có thể lưu hoặc chuyển tiếp nhiều tin văn bản theo thứ tự thời gian |
+| F5 | Tải bù tin khi máy tắt, xem số tin đã nhận và thử lại nếu còn thiếu dữ liệu |
+| Ctrl+D | Chuyển sáng hoặc tối |
+| Enter, Shift+Enter | Gửi tin hoặc xuống dòng |
+| Bấm, kéo hoặc nhấp đúp trong ô soạn | Đặt con trỏ, bôi đen một đoạn hoặc chọn một từ |
+| Shift + phím mũi tên, Home, End | Chọn chữ hoặc di chuyển trong dòng. Giữ Ctrl để chuyển theo từ hoặc về đầu và cuối bản nháp |
+| Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V | Chọn tất cả, sao chép, cắt hoặc dán. Cũng có thể dùng menu chuột phải trong ô soạn |
+| Ctrl+Z, Ctrl+Y | Hoàn tác hoặc làm lại tối đa 32 thao tác trong bản nháp hiện tại. Lịch sử hoàn tác được xóa khi gửi thành công vào hàng đợi hoặc chuyển hội thoại |
+| Chuột phải vào hội thoại | Ghim, đánh dấu đã đọc hoặc chưa đọc, tìm tin, tắt hoặc bật thông báo |
+| Hai biểu tượng cạnh ô tìm kiếm | Thêm bạn hoặc tạo nhóm. Khi tạo nhóm, chọn ít nhất hai người. Có thể bỏ trống tên nhóm |
+| Bấm vào số thành viên dưới tên nhóm | Xem và tìm thành viên, chọn một người để mở trò chuyện |
+| Bảng thông tin bên phải | Bấm tên nhóm để đổi tên, chọn thêm thành viên, ghim hoặc tắt thông báo |
+| Biểu tượng danh thiếp trong thanh soạn tin | Chọn một người trong danh bạ rồi xác nhận người nhận trước khi gửi |
+| Chuột phải vào tin | Trả lời, sao chép, mở nội dung, ghim, thả cảm xúc, chuyển tiếp văn bản hoặc thu hồi tin của mình |
+| Cuộn lên hoặc xuống | Đọc các trang lịch sử theo cả hai chiều. Nút mũi tên dưới cửa sổ đưa về tin mới nhất |
+| Chuyển tiếp hoặc xem danh sách ghim | Khi có hơn 12 mục, gõ để lọc danh sách rồi dùng phím mũi tên và Enter để chọn. Bấm tin ghim để tới vị trí của tin trong lịch sử nếu còn trên máy |
+| Kéo thả ảnh hoặc tệp | Kiểm tra tên tệp và người nhận, xác nhận trước khi gửi |
+
+Trong chế độ mẫu, thao tác thêm bạn tạo liên hệ trong cơ sở dữ liệu mẫu. Với tài khoản trực tuyến, nhập số điện thoại hoặc @tên tài khoản để tra cứu. Có thể chọn Nhắn tin để mở hội thoại mà không gửi lời mời. Danh sách mời vào nhóm và gửi danh thiếp dùng bạn bè đã tải từ tài khoản. Với nhóm lớn, ứng dụng tải thêm tên của những thành viên gần vị trí đang xem. Tìm theo tên chỉ áp dụng cho các tên đã tải được.
+
+Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc cho đến khi bật lại. Trạng thái này được đồng bộ với tài khoản khi trực tuyến. Thao tác kết bạn, tạo hoặc sửa nhóm, mời thành viên, gửi tin, thu hồi, thả cảm xúc và ghim có thể thay đổi dữ liệu tài khoản. Dấu chưa đọc thủ công đồng bộ qua thư viện zalo-api. Xóa dấu này bằng menu chuột phải. Thao tác đó không gửi xác nhận đã xem cho người khác. Tệp gửi tối đa 8 MiB do thư viện đang giữ nội dung multipart trong RAM. Chuyển tiếp văn bản gửi lại nội dung cho người nhận đã chọn.
+
+## Các công cụ trong cửa sổ trò chuyện
+
+- Bấm **…** ở thanh soạn để mở bình chọn, danh sách ảnh và tệp, ghi âm, tiện ích nhóm, công việc và đồng bộ. Dùng **Ctrl+M** để nhắc thành viên. Bôi đen rồi nhấn **Ctrl+B**, **Ctrl+I**, **Ctrl+U** hoặc **Ctrl+Shift+S** để đổi kiểu chữ. Khi không bôi đen, định dạng áp dụng cho nội dung hiện có. Trả lời trích dẫn hiện chỉ nhận chữ thường và nhắc tên.
+- Chuột phải vào hội thoại để đặt thẻ, quản lý lời mời, quyền thành viên hoặc cài đặt tin tự xóa. Bấm **…** cạnh nút Phân loại để mở danh bạ và quản lý lời mời. Bấm ảnh tài khoản để sửa trạng thái và chọn ảnh đại diện. Các thao tác thay đổi tài khoản có hộp xác nhận.
+- Bấm biểu tượng chụp màn hình rồi kéo để chọn vùng. Trên Windows có thể chọn vùng ở màn hình phụ. Nhấn Esc để hủy. Ảnh lưu trong Pictures/ZaloGo kể cả khi chọn gửi ảnh. Tệp nhận được lưu trong Downloads/ZaloGo. Giới hạn tải xuống 256 MiB. Mở tệp từ trình quản lý tệp của hệ điều hành sau khi kiểm tra nguồn.
+- Nhắc việc chỉ xuất hiện khi ứng dụng đang mở. Ghi chú, công việc, tin đã lưu và thẻ cục bộ nằm trong dữ liệu từng tài khoản. Phiên riêng tư chỉ giữ các mục này trong RAM. Thẻ và tin nhắn nhanh trên tài khoản có mục quản lý riêng.
+- Để nhập thêm tin nhóm, mở **Đồng bộ tin nhắn → Tải lịch sử nhóm**. Mỗi lượt đọc tối đa 20 trang, mỗi trang yêu cầu 50 tin. Vị trí tải được mã hóa riêng cho từng nhóm và lưu cùng giao dịch với trang tin. **Đồng bộ nhiều nhóm** cho phép chọn tất cả kết quả đang lọc, tải một lượt ở bảng hiện tại hoặc tải nền. Chế độ **Tải nền đến hết lịch sử nhóm** luân phiên các nhóm cho đến khi máy chủ hết trang. Đóng bảng vẫn tiếp tục tải. Có thể tạm dừng, mở lại app rồi chọn tiếp tục từ hàng đợi đã lưu. Nhóm gặp lỗi được đưa vào phần cần thử lại. Hàng đợi có mục xem và bỏ từng nhóm. Tìm lịch sử đã tải bằng Ctrl+Shift+F hoặc Ctrl+K.
+- Trong **Cài đặt → Thông báo**, có thể ẩn tên, tạm ngưng báo tin trong 1 giờ, 4 giờ hoặc đến 8 giờ sáng mai. Bấm thông báo trong ứng dụng để mở hội thoại. Khi cửa sổ ở nền, biểu tượng có thể nháy nếu hệ điều hành và SDL hỗ trợ. Không hiển thị nội dung tin trong thông báo.
+- **Thông tin tin nhắn** trong menu chuột phải hiển thị giờ gửi, thời hạn tự xóa và trạng thái đã nhận hoặc đã xem nếu core có dữ liệu. Bấm vào số cảm xúc để xem người thả. Số người và cảm xúc chỉ gồm sự kiện ứng dụng ghi nhận trong phiên. Một số thành viên có thể chưa có tên.
+- Trong **… → Gửi liên kết**, nhập địa chỉ HTTP hoặc HTTPS và tiêu đề tùy chọn. Bấm tin chứa liên kết để xem địa chỉ, sao chép hoặc lưu. Mở bằng trình duyệt cần xác nhận riêng. Liên kết mời nhóm Zalo có thêm mục xem nhóm.
+- **… → Ảnh, video và tệp** có bộ lọc theo loại, người gửi, tên và ngày trên từng trang. Chọn một mục để xem, tải hoặc quay về tin gốc. Chế độ lưu lịch sử tìm trong cả kho mã hóa đã tải. Liên kết tải từ máy chủ có thể hết hạn.
+
+## Những phần mới trong bản native
+
+- Hai mục **Ưu tiên / Khác** dùng trạng thái trên tài khoản. Menu chuột phải có thể chuyển hội thoại giữa hai mục.
+- **Quản lý nhóm → Thành viên** có chọn nhiều người để xóa hoặc chặn tham gia nhóm. Danh sách chờ duyệt có chọn nhiều để đồng ý hoặc từ chối. Danh sách chặn có phân trang và chọn nhiều để bỏ chặn. Quyền được đọc lại trước thao tác hàng loạt. Trưởng nhóm có thêm mục giải tán sau khi nhập chính xác tên nhóm. Menu nhóm có rời nhóm trong im lặng.
+- **Tùy chọn liên hệ → Mời vào nhiều nhóm** cho chọn nhiều nhóm và xem kết quả từng nhóm. Khi máy chủ chưa trả xác nhận cho một nhóm, ứng dụng giữ trạng thái chưa xác nhận.
+- **… → Bảng tin** có danh sách ghi chú, nhắc hẹn và bình chọn, xem phản hồi, tham gia hoặc từ chối nhắc hẹn. Có thể sửa ghi chú và nhắc hẹn đơn giản của mình. **Quản lý ghim** hỗ trợ đổi thứ tự và chọn nhiều để bỏ ghim. Với tin nhóm chưa có trên máy, mở tin ghim hoặc trích dẫn sẽ thử tải đoạn tin tương ứng.
+- Bảng emoji có nhóm, tìm bằng từ khóa tiếng Việt, mục gần đây và yêu thích. Chuột phải để thêm hoặc bỏ yêu thích. Mục gần đây và yêu thích lưu riêng từng tài khoản.
+- **Sticker / GIF** có danh sách bộ sticker, GIF thịnh hành, danh mục, tìm kiếm, xem trước và gửi. Ảnh GIF có phát lại, tạm dừng và tiếp tục.
+- **Công việc trên tài khoản** có các mục tôi giao, giao cho tôi, tôi theo dõi và hoàn thành. Có thể tạo, chọn người nhận hoặc theo dõi, đặt hạn, nhận việc, hoàn thành, mở lại và nhắc việc. Công việc cục bộ vẫn có mục riêng.
+- Bấm ảnh tài khoản để sửa tên, ngày sinh, giới tính, trạng thái, xem ảnh đại diện cũ và dùng lại hoặc xóa ảnh cũ. Danh bạ có bạn đang hoạt động và bạn thân.
+- **Thông tin tài khoản → Tin nhắn trả lời tự động** có tạo, sửa, xóa, bật tắt, chọn đối tượng và khung giờ hàng ngày, kể cả qua đêm. Quy tắc mới mặc định tắt. Lịch phức tạp đã có được giữ nguyên khi chỉ sửa nội dung hoặc trạng thái.
+- **Thông tin tài khoản → Danh mục sản phẩm** có phân trang, tạo và đổi tên danh mục, xem sản phẩm, tạo, sửa, xóa sản phẩm, chọn ảnh và sắp xếp ảnh. Tính năng phụ thuộc quyền dịch vụ của tài khoản.
+- **Cài đặt → Trạng thái nhắn tin** cho bật riêng đang soạn, đã nhận và đã xem. Mặc định cả ba tắt. Chỉ xác nhận đã xem khi tin mới thực sự nằm trong vùng chat đang xem, cửa sổ có tiêu điểm và không có bảng che. Lịch sử tải về và tin E2EE không phát xác nhận qua luồng này.
+- **Cài đặt → Mã khóa ứng dụng** dùng mã sáu số riêng cho máy này, có Ctrl+L, đổi mã, tắt mã và hẹn tự khóa. Khi đã đặt mã, mở lại phiên lưu sẽ yêu cầu mã. Ghi nhớ mã trước khi bật. Tự khóa tạm ngưng trong cuộc gọi và ghi âm. Tin mới và đồng bộ nền tiếp tục khi giao diện khóa.
+- **Danh bạ → Hội thoại ẩn** dùng PIN bốn số trên tài khoản để mở hoặc bỏ ẩn. Có thể đổi PIN tại đó. **Chuột phải hội thoại → Quyền riêng tư → Ẩn cuộc trò chuyện** dùng danh sách ẩn của tài khoản. PIN này độc lập với mã khóa sáu số của ứng dụng. Danh sách chat, kết quả tìm tin, mục chuyển tiếp và thông báo lọc hội thoại ẩn. Quyền xem được đóng lại sau ba phút hoặc khi khóa ứng dụng. Nếu chưa tải được trạng thái ẩn và không có bản lưu, vùng chat chờ tải lại danh sách.
+- **Chọn nhiều tin nhắn** có thêm thu hồi các tin do bạn gửi. Ứng dụng xử lý lần lượt và giữ lại lựa chọn của những tin chưa xử lý. Máy chủ quyết định tin nào còn có thể thu hồi.
+- Menu chuột phải dài có cuộn và hỗ trợ Home, End, Page Up, Page Down. Các ô nhập ở bảng chức năng có con trỏ, kéo chọn, Ctrl+A/C/X/V, hoàn tác và làm lại. Ô PIN che nội dung và không sao chép mã.
+
+## Ảnh, video, ghi âm và cuộc gọi
+
+- Bấm ảnh để mở trên nền tối. Dùng con lăn hoặc phím cộng và trừ để thu phóng, kéo ảnh để di chuyển, phím R để xoay, phím 0 để đặt lại. Hai phím mũi tên trái và phải chuyển ảnh trên trang. Esc đóng ảnh. Giới hạn nạp ảnh đầy đủ là 16 MiB và 24 triệu điểm ảnh.
+- Chọn tối đa 20 tệp, mỗi tệp tối đa 8 MiB. Bấm từng mục để đổi thứ tự, loại bỏ, xem ảnh hoặc MP4, thêm chú thích hoặc chuyển sang gửi dưới dạng tệp. Các mục được gửi lần lượt sau khi xác nhận. Bấm Dừng để kết thúc sau tệp hiện tại. Nếu bị gián đoạn, kiểm tra tin đã gửi trước khi thử lại các mục còn lại.
+- Ctrl+V trong ô soạn ưu tiên văn bản. Có thể dán ảnh để xem trước, thêm chú thích rồi xác nhận gửi. Windows còn hỗ trợ dán tệp từ Explorer. Trên Linux, dán ảnh PNG cần wl-paste trên Wayland hoặc xclip trên X11.
+- Bấm micrô trên thanh soạn để ghi âm tối đa 60 giây. Nghe lại hoặc hủy trước khi gửi. Tệp thoại và video tối đa 64 MiB có thể phát trong ứng dụng, tùy định dạng. Phím cách để tạm dừng hoặc tiếp tục, M để tắt hoặc bật âm, Esc để quay lại. MP4 phân mảnh hoặc dùng codec đặc biệt có thể không phát được.
+- SDL2 phụ trách giao diện, thu micrô và phát loa. Ghi âm, phát video, phát tin thoại và gọi trực tuyến cần **FFmpeg** trong PATH để xử lý codec và camera. Gói ứng dụng không kèm FFmpeg. Không cần FFplay. Windows dùng DirectShow, Linux dùng V4L2. Chọn micrô, loa và camera tại **Cài đặt → Âm thanh và cuộc gọi**. Lựa chọn áp dụng từ lần dùng tiếp theo.
+- Trong cuộc gọi, M bật hoặc tắt micrô, S bật hoặc tắt loa, V bật hoặc tắt camera và Ctrl+Enter kết thúc cuộc gọi. Tắt camera dừng tiến trình thu hình. Esc thu nhỏ, bấm biểu tượng gọi ở thanh trái để mở lại. Chế độ mẫu chỉ mô phỏng cuộc gọi, không mở thiết bị.
+- **Cuộc gọi → Lịch sử cuộc gọi** hiển thị tối đa 250 mục trên máy. Có thể lọc cuộc gọi nhỡ, mở chat, gọi lại hoặc xóa từng dòng. Cuộc gọi đi nhóm mời tối đa 10 người. Ứng dụng chỉ nhận cuộc gọi đến một đối một. Chưa xác nhận khả năng gọi hai chiều với ứng dụng Zalo thật.
+
+## Dữ liệu trên máy
+
+- Windows lưu trong `%LOCALAPPDATA%\ZaloGo`. Tệp cookies.json chứa phiên do Windows DPAPI bảo vệ theo người dùng. Khóa mã hóa lịch sử cũng dùng DPAPI.
+- Linux lưu trong `$XDG_CONFIG_HOME/ZaloGo` hoặc `~/.config/ZaloGo`. Tệp phiên và khóa có quyền 0600. Phiên Linux là JSON chưa mã hóa. Người có quyền đọc thư mục này có thể sử dụng phiên hoặc khóa.
+- Lịch sử mỗi tài khoản có thư mục riêng. Nội dung bản ghi và bản nháp dùng AES-GCM. Thời điểm và thông tin chỉ mục vẫn có thể đọc được trong cơ sở dữ liệu. Không gửi thư mục dữ liệu cho người khác.
+- Bộ nhớ tạm RAM giữ khoảng 2 MiB tin gần nhất. SQLite mặc định giữ khoảng 100.000 bản ghi gần nhất trên mỗi tài khoản, dọn theo lô. Trong **Cài đặt → Dữ liệu trên máy → Giới hạn lưu lịch sử**, có thể chọn giữ toàn bộ lịch sử đã tải. Việc đổi giới hạn không khôi phục các tin đã dọn trước đó. Bản nháp và tùy chọn được tự lưu định kỳ và lưu lại khi đóng bình thường. Nội dung bản nháp giữ định dạng, người được nhắc và mức ưu tiên. Với tin trả lời thông thường, ứng dụng chỉ lưu mã tin gốc rồi tra lại nội dung khi mở bản nháp. Tin đã thu hồi hoặc không còn trong lịch sử sẽ không khôi phục được phần trích dẫn. Lịch sử hoàn tác chỉ ở trong bộ nhớ. Tin tự hết hạn và tin E2EE không được đưa vào lịch sử này. Sau khi gửi, bản xem trước từ biên nhận chỉ nằm trong RAM đến khi nhận sự kiện đầy đủ hoặc đồng bộ được tin. Tin chưa xác nhận có thể thiếu trong lịch sử khi mở lại.
+- **Cài đặt → Quên phiên trên máy** xóa phiên và dữ liệu cục bộ của tài khoản đang mở rồi đóng ứng dụng. Thao tác này không xóa tin trên máy chủ.
+- Ứng dụng lưu tên và phần xem trước hội thoại trong kho mã hóa để khôi phục danh sách sau khi mở lại. Việc khôi phục này không tạo thông báo hoặc xác nhận đã xem.
+- **Cài đặt → Dữ liệu trên máy** hiển thị dung lượng tệp và số tin đã lưu theo hội thoại. Chuột phải hội thoại có **Dữ liệu trò chuyện** để xem khoảng thời gian và xuất lịch sử đã tải thành JSONL. Tệp xuất nằm trong Downloads/ZaloGo/Exports, chứa nội dung đọc được. Ảnh và tệp gốc không được tải thêm. Xuất theo từng trang, có thể dừng và tệp dở được bỏ đi. Tệp đã xuất là bản chụp tại thời điểm xuất, không tự cập nhật khi có tin bị thu hồi sau đó.
+- Chế độ mẫu có cơ sở dữ liệu độc lập. Gói phát hành chỉ chứa chương trình, SDL2 và tài liệu.
+
+## Phạm vi hiện tại
+
+Lịch sử nhóm được tải theo trang 32 tin và ghép với tin mới, chống trùng theo mã tin. Khi đọc sâu trong lịch sử đã lưu, ứng dụng giữ tối đa 128 tin trong khung cuộn và đọc lại trang từ SQLite theo nhu cầu. Tìm kiếm chạy trong nền, giải mã theo trang và dừng sau 20 giây nếu chưa có kết quả. Chat cá nhân dùng tin mới, dữ liệu gần nhất do core trả về và lịch sử đã nhận trên máy này. Bản này chưa khôi phục toàn bộ dữ liệu từ điện thoại và chưa xử lý đầy đủ E2EE. Các chức năng mới trong bản này chưa được chạy thử với tài khoản thật. Bản phát hành này chỉ được biên dịch và kiểm tra gói bằng `build.ps1 -SkipTests`, không chạy test, vet hoặc benchmark. Chưa có số đo xác nhận RAM dưới 50 MiB hay mức tiết kiệm mười lần. Bản công khai có giao diện thay thế và chưa được xác nhận trùng hoàn toàn với Zalo PC. Xem bảng phạm vi trong FEATURES.md. Tài liệu và ảnh kiểm thử các bản trước không xác nhận trạng thái của bản này. Quyền quản trị nhóm và dịch vụ dịch tin phụ thuộc tài khoản. Tìm toàn bộ đọc tối đa 50 kết quả mỗi trang theo thứ tự ghi vào máy, có nút xem thêm. Ô soạn giới hạn 4.096 byte UTF-8. Ảnh được nạp theo nhu cầu từ máy chủ ảnh được hỗ trợ với giới hạn kích thước. Không phải mọi định dạng đính kèm đều có bản xem trước.
