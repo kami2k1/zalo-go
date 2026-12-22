@@ -113,6 +113,7 @@ try {
 
     foreach ($folder in "dist/windows","dist/linux") {
         Copy-Item -LiteralPath README.md,FEATURES.md,README-SDL.txt,LICENSE -Destination $folder -Force
+        Copy-Item -LiteralPath assets/fonts/OFL-BeVietnamPro.txt,assets/fonts/Apache-MaterialIcons.txt,assets/fonts/FONT-NOTICES.md -Destination $folder -Force
     }
     Copy-Item -LiteralPath tools/Du-lieu-mau.cmd -Destination dist/windows -Force
     Copy-Item -LiteralPath tools/ZaloGo.cmd -Destination dist/windows -Force

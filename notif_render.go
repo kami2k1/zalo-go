@@ -341,10 +341,10 @@ func getNotifFontFace(semibold bool, px int) font.Face {
 		return f
 	}
 	if notifFontRegular == nil {
-		notifFontRegular = parseNotifFont("Zalo-Segoe-UI.ttf")
+		notifFontRegular = parseNotifFont(fontFiles[0])
 	}
 	if notifFontSemi == nil {
-		notifFontSemi = parseNotifFont("Zalo-Segoe-UI-Semibold.ttf")
+		notifFontSemi = parseNotifFont(fontFiles[1])
 		if notifFontSemi == nil {
 			notifFontSemi = notifFontRegular
 		}

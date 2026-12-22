@@ -21,7 +21,6 @@ import (
 )
 
 func TestR2VisualDirectWriteGrayscaleZeroRainbowFringes(t *testing.T) {
-	requireLocalAsset(t, "Zalo-Segoe-UI.ttf")
 	// 1. Calibrated pure-Go fallback LUTs match Chrome Real Zalo PC CSS curves.
 	if alphaLUTDarkOnLight[0] != 0 || alphaLUTDarkOnLight[255] != 255 {
 		t.Fatalf("dark-on-light endpoints broken: %d %d", alphaLUTDarkOnLight[0], alphaLUTDarkOnLight[255])

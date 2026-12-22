@@ -211,7 +211,6 @@ func TestFontsP3SurfaceTextBGTracking(t *testing.T) {
 }
 
 func TestFontsP3DirectWriteVietnameseClearTypeAndTeardown(t *testing.T) {
-	requireLocalAsset(t, "Zalo-Segoe-UI.ttf")
 	if runtime.GOOS != "windows" {
 		if nativeTextAvailable() {
 			t.Fatal("non-Windows build must not report nativeTextAvailable() == true")

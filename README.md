@@ -21,7 +21,7 @@ go build -trimpath .
 
 Trên Windows, chạy `.\build.ps1` bằng PowerShell với Python 3 để lấy SDL2 đã kiểm tra SHA-256 và tạo gói trong `dist`. Chạy `.\dist\Du-lieu-mau.cmd` để thử ngoại tuyến. Trên Linux, cài SDL2 rồi chạy `./zalo-go sample`.
 
-Bản nguồn công khai dùng tài nguyên thay thế. Một số biểu tượng, âm thanh, emoji và đồng bộ điện thoại V2 cần [tài nguyên cục bộ](docs/LOCAL-ASSETS.md). Mã tự viết dùng [MIT](LICENSE). Thư viện, tên thương hiệu và tài nguyên bên thứ ba giữ quyền và giấy phép riêng.
+Bản công khai đã nhúng [Be Vietnam Pro và Material Icons](assets/fonts/FONT-NOTICES.md) từ mã nguồn. Không cần cài font, tải font khi chạy hay cài Zalo PC để build. Logo và biểu tượng có thể khác bản PC. Để thử emoji gốc và đồng bộ V2, xem [tài nguyên cục bộ](docs/LOCAL-ASSETS.md). Âm báo gốc không đi kèm. Mã tự viết dùng [MIT](LICENSE). Thư viện, tên thương hiệu và tài nguyên bên thứ ba giữ quyền và giấy phép riêng.
 
 ## Đồng bộ tin nhắn
 

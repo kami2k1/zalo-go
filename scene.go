@@ -1014,6 +1014,16 @@ func unreadBadgeGlyph(n uint64) string {
 	}
 }
 
+// The local Zalo icon font has special 1..5+ glyphs. Material Icons does
+// not, so use the text face for counters in a stock community build.
+func drawUnreadNumber(n uint64, icon string, cx, cy, size int, ink uint32) {
+	if fontFiles[2] == "fonts/MaterialIcons-Regular.ttf" {
+		center(cx, cy, 11, navUnreadLabel(n), ink, 1)
+		return
+	}
+	ico(icon, cx, cy, size, ink)
+}
+
 // drawNavUnreadBadge anchors the Messages unread badge inside the 48x48 .mmi-icon-wr pill
 // ([8..56]): (34, 102, 16, 16) for 1..5 and (30, 102, 23, 16) for 5+ with 2px state-matched outline.
 func drawNavUnreadBadge(n uint64, outlineColor uint32) {
@@ -1030,7 +1040,7 @@ func drawNavUnreadBadge(n uint64, outlineColor uint32) {
 	cy := y + badgeH/2
 	box(x-pcNavUnreadOutline, y-pcNavUnreadOutline, w+2*pcNavUnreadOutline, badgeH+2*pcNavUnreadOutline, (badgeH+2*pcNavUnreadOutline)/2, outlineColor)
 	box(x, y, w, badgeH, badgeH/2, p.badgeRed)
-	ico(ic, x+w/2, cy, 16, p.onColor)
+	drawUnreadNumber(n, ic, x+w/2, cy, 16, p.onColor)
 }
 
 // drawNavDotBadge renders the 10x10 Contacts red dot anchored at (38, 161) with 2px state-matched outline.
@@ -1071,7 +1081,7 @@ func drawConvUnreadBadge(info unreadBadgeInfo, rightX, cy int) int {
 	}
 	box(rightX-w, cy-badgeH/2, w, badgeH, badgeH/2, bg)
 	if ic := unreadBadgeGlyph(info.Count); ic != "" {
-		ico(ic, rightX-w/2, cy, 14, p.onColor)
+		drawUnreadNumber(info.Count, ic, rightX-w/2, cy, 14, p.onColor)
 	}
 	return w
 }

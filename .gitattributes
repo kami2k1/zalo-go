@@ -3,3 +3,5 @@
 *.png binary
 *.ico binary
 *.jpg binary
+*.ttf binary
+assets/fonts/*.txt -text
