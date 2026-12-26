@@ -70,11 +70,11 @@ try {
     $releaseBuild = 'native-' + $nowUtc.ToString('yyyyMMddTHHmmssZ')
     $releaseCommit = ''
     try {
-        $rev = (& git rev-parse HEAD 2>$null | Select-Object -First 1)
-        if ($LASTEXITCODE -eq 0 -and $rev) {
-            $releaseCommit = $rev.Trim()
+        $rev = (& git rev-parse HEAD 2>$null)
+        if (-not [string]::IsNullOrWhiteSpace([string]$rev)) {
+            $releaseCommit = ([string]$rev).Trim()
             $dirty = & git status --porcelain -- . 2>$null
-            if ($LASTEXITCODE -eq 0 -and $dirty) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$dirty)) {
                 $releaseCommit += '-dirty'
             }
         }
