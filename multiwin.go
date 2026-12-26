@@ -2196,7 +2196,9 @@ func handleCallSubWindowEvent(sub *sdlSubWindow, ev [64]byte) bool {
 			changed = floatingCallMouseUp()
 		case 0x403: // SDL_MOUSEWHEEL
 			dy := val(20)
-			if sheet != nil && dy != 0 {
+			if sheet == nil && activeCall.scrollDevices(dy) {
+				changed = true
+			} else if sheet != nil && dy != 0 {
 				sheet.scrollBy(-3 * dy)
 				changed = true
 			}

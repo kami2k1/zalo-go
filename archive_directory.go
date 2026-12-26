@@ -15,11 +15,12 @@ import (
 const directoryKey = "chat-names/v1"
 
 type storedThread struct {
-	ID     model.ID
-	Name   string
-	Left   bool
-	Last   string `json:",omitempty"`
-	Unread uint64 `json:",omitempty"`
+	ID       model.ID
+	Name     string
+	Left     bool
+	Last     string                `json:",omitempty"`
+	Unread   uint64                `json:",omitempty"`
+	Receipts []inbox.UnreadReceipt `json:",omitempty"`
 }
 type directoryWriter struct {
 	startedEmpty bool
@@ -37,11 +38,19 @@ func storedNames(rows []inbox.Row) []storedThread {
 			continue
 		}
 		v := storedThread{ID: r.ID, Name: r.Name, Left: r.Left, Last: r.LastID}
+		if r.LastTransient || r.LastE2EE || r.IsE2EE {
+			v.Last = ""
+			saved = append(saved, v)
+			continue
+		}
 		if r.LastGlobalID != "" {
 			v.Last = r.LastGlobalID
 		}
-		if !r.Left && !r.MarkOnly && !r.LastRecalled && !r.LastE2EE {
+		if !r.Left && !r.MarkOnly && !r.LastRecalled {
 			v.Unread = r.Unread
+			if r.Unread > 0 {
+				v.Receipts = r.UnreadReceipts
+			}
 		}
 		saved = append(saved, v)
 	}
@@ -123,6 +132,11 @@ func (a *archive) loadDirectoryCursors(s *inbox.Store) ([]storedThread, error) {
 	if len(names) > inbox.MaxGroups {
 		return nil, errors.New("invalid directory length")
 	}
+	// The periodic name cache may be older than the last committed message
+	// transaction, including when the application did not shut down cleanly.
+	if err := a.mergeUnreadCheckpoints(s, &names); err != nil {
+		return nil, err
+	}
 	cursors := make(map[model.ID]string, len(names))
 	for _, v := range names {
 		if v.Last != "" && len(v.Last) <= 128 {
@@ -131,6 +145,56 @@ func (a *archive) loadDirectoryCursors(s *inbox.Store) ([]storedThread, error) {
 	}
 	s.SetReplayCursors(cursors)
 	return names, nil
+}
+
+func unreadAAD(tag []byte) []byte {
+	return append([]byte("unread/v1/"), tag...)
+}
+
+func (a *archive) mergeUnreadCheckpoints(s *inbox.Store, names *[]storedThread) error {
+	rows, err := a.reader().Query(`SELECT u.thread,u.body FROM thread_unread u
+		WHERE EXISTS (SELECT 1 FROM history h WHERE h.thread=u.thread AND h.hidden=0)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	slots := make(map[model.ID]int, len(*names))
+	for i, v := range *names {
+		slots[v.ID] = i
+	}
+	for rows.Next() {
+		var tag, enc []byte
+		if err := rows.Scan(&tag, &enc); err != nil {
+			return err
+		}
+		raw, err := a.aead.Open(nil, nil, enc, unreadAAD(tag))
+		if err != nil {
+			return err
+		}
+		var state inbox.UnreadCheckpoint
+		err = json.Unmarshal(raw, &state)
+		clear(raw)
+		if err != nil {
+			return err
+		}
+		if !validID(model.ID(strings.TrimPrefix(state.ID.String(), "u"))) || !hmac.Equal(a.tag(state.ID.String())[:12], tag) ||
+			state.Last == "" || state.Head == "" || len(state.Last) > 128 || len(state.Head) > 128 || len(state.Receipts) > inbox.MaxSeenBatch {
+			continue
+		}
+		i, found := slots[state.ID]
+		if !found {
+			if len(*names) >= inbox.MaxGroups {
+				continue
+			}
+			i = len(*names)
+			*names = append(*names, storedThread{ID: state.ID})
+			slots[state.ID] = i
+		}
+		v := &(*names)[i]
+		v.Left, v.Last, v.Unread, v.Receipts = state.Left, state.Last, state.Count, state.Receipts
+		s.SeedUnread(state)
+	}
+	return rows.Err()
 }
 
 func (a *archive) restoreDirectoryRows(ctx context.Context, s *inbox.Store, names []storedThread) error {
@@ -182,7 +246,20 @@ func (a *archive) restoreDirectoryRows(ctx context.Context, s *inbox.Store, name
 			v := known[id]
 			s.RestorePreview(id, v.Name, v.Left, m)
 			if !v.Left && !m.Recalled && !m.Transient && m.Expires == 0 && compareMID(m.GlobalMsgID(), v.Last) >= 0 {
-				s.RestoreUnread(id, v.Last, v.Unread)
+				// Old directories stored only a count. Recover the verified
+				// last incoming message without guessing which older history was read.
+				if len(v.Receipts) == 0 && v.Unread > 0 && !m.Self && !m.SkipUnread && m.GlobalMsgID() == v.Last && (m.ThreadID == "" || m.ThreadID == id.String()) {
+					typ := m.Details().Type
+					if typ == "" {
+						typ = model.MsgTypeText
+					}
+					dest := id
+					if strings.HasPrefix(id.String(), "u") {
+						dest = "0"
+					}
+					v.Receipts = []inbox.UnreadReceipt{{ReceiptInfo: inbox.ReceiptInfo{Client: m.ClientID, Global: model.ID(m.ID), Sender: model.ID(m.UID), Dest: dest, Type: typ, St: -1, At: -1, Cmd: -1, Timestamp: m.At}, Cursor: m.GlobalID}}
+				}
+				s.RestoreUnread(id, v.Last, v.Unread, v.Receipts...)
 			}
 		}
 		if e == nil {

@@ -645,8 +645,9 @@ func runLive(c *zalo.Client) {
 					theme = night
 				}
 			}
-			loadSettingsModalPrefs()
 		}
+		// A private login must also reset the previous account's call filters.
+		loadSettingsModalPrefs()
 		// Do not mark slot zero read while the saved thread is still loading.
 		selected = -1
 		s.Select(-1)

@@ -653,6 +653,10 @@ func TestCallHoldUpgradeToVideoAndScreenShare(t *testing.T) {
 	if tr.count("HoldReq") != 1 {
 		t.Fatalf("expected HoldReq RPC, got %d", tr.count("HoldReq"))
 	}
+	waitCallCond(t, "share OFF sent on hold", func() bool {
+		last, ok := tr.last("RequestShareScreen")
+		return ok && last["status"] == 0
+	})
 	if err := activeCall.setHold(false); err != nil {
 		t.Fatalf("setHold(false) failed: %v", err)
 	}

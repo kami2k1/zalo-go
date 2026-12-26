@@ -209,7 +209,10 @@ func TestSocialSamplePersistence(t *testing.T) {
 		t.Fatal("business card")
 	}
 	social.selectAt(0)
-	acceptSocial(t)
+	if modalTitle != "" || len(social.picked) != 1 {
+		t.Fatal("contact click must toggle a selection, not send")
+	}
+	social.commit()
 	if draft != "Chưa gửi" || !strings.HasPrefix(groups.page[0].Text, "[Danh thiếp]") {
 		t.Fatal("draft lost while sharing")
 	}

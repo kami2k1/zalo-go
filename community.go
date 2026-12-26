@@ -366,7 +366,8 @@ func groupOptions(i int) {
 }
 
 func inviteLink(i int) {
-	id, name := groups.rows[i].ID, people[i].name
+	row := groups.rows[i]
+	id, name := row.ID, people[i].name
 	d := newSheet("Liên kết tham gia nhóm", func() { groupOptions(i) })
 	again := func() { inviteLink(i) }
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
@@ -404,6 +405,13 @@ func inviteLink(i int) {
 				d.status = "Chỉ trưởng/phó nhóm có thể bật, tắt hoặc đổi liên kết nhóm."
 			}
 			if active && l != nil && l.Link != "" {
+				d.add("icon-outline-share", "Chia sẻ liên kết", l.Link, func() {
+					openGroupLinkShare(row, l.Link, func() {
+						if slot := callSlot(id); slot >= 0 {
+							inviteLink(slot)
+						}
+					})
+				})
 				d.add("outline-copy", "Sao chép liên kết", l.Link, func() {
 					copyText(l.Link)
 					notice("Đã sao chép liên kết nhóm")

@@ -5,10 +5,26 @@ import (
 	"strings"
 )
 
+func transferBarPercent(s TransferSnapshot) int {
+	if s.State == TransferReceiving && s.ChunkBytes > 0 {
+		if s.ChunkSize < s.ChunkBytes {
+			return 0
+		}
+		return int(s.ChunkBytes * 100 / s.ChunkSize)
+	}
+	return s.ProgressPercent
+}
+
 // transferActivityText displays only the phase/counters that the worker has
 // actually emitted. Unknown totals never become a manufactured percentage.
 func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, tone string) {
 	tone = "syncing"
+	if s.State == TransferReceiving && s.ChunkBytes > 0 {
+		if s.ChunkSize > 0 && s.ChunkBytes <= s.ChunkSize {
+			return fmt.Sprintf("Đang tải gói dữ liệu · %d%%", transferBarPercent(s)), fmt.Sprintf("%s / %s trong gói hiện tại", dataSize(s.ChunkBytes), dataSize(s.ChunkSize)), tone
+		}
+		return "Đang tải gói dữ liệu", fmt.Sprintf("Đã nhận %s trong gói hiện tại", dataSize(s.ChunkBytes)), tone
+	}
 	if mobileIdle {
 		return "Đồng bộ đã tạm dừng", "Mở Zalo trên điện thoại để tiếp tục", "paused"
 	}
@@ -128,10 +144,14 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 	}
 	if s.State == TransferCompleted {
 		line = "100% · " + line
+	} else if s.State == TransferReceiving && s.ChunkBytes > 0 {
+		count = fmt.Sprintf("Đang nhận gói %d · Đã lưu %d tin", s.ReceivedChunks+1, s.ImportedMessages)
 	} else if s.ReceivedBytes == 0 && s.ReceivedChunks == 0 && s.ImportedMessages == 0 {
 		count = "Chưa nhận được gói dữ liệu nào"
-		if s.MobileStatus == MobileStatusConfirmed || s.MobileStatus == MobileStatusBypassConfirmed {
+		if isActiveTransferState(s.State) && (s.MobileStatus == MobileStatusConfirmed || s.MobileStatus == MobileStatusBypassConfirmed) {
 			count = "Điện thoại đã xác nhận · Đang chờ dữ liệu"
+		} else if s.ErrorCode == TransferErrReceiveTimeout && (s.MobileStatus == MobileStatusConfirmed || s.MobileStatus == MobileStatusBypassConfirmed) {
+			count = "Điện thoại đã xác nhận nhưng chưa gửi gói nào"
 		}
 	}
 	d.add("Backup_24_Line", line, count, nil)

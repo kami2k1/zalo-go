@@ -96,23 +96,34 @@ func (n *network) presentLoginTransfer(now time.Time) bool {
 		openPhoneTransferStatusSheet(m)
 		return true
 	}
-	start := func() {
+	start := func(mode TransferMode) {
 		if online != n || n.closed.Load() {
 			return
 		}
+		m.mu.Lock()
+		if recent := m.loginHint; recent.ts > h.ts && recent.valid(time.Now()) {
+			h = recent
+			m.loginHint = loginTransferHint{ts: recent.ts}
+		}
+		m.mu.Unlock()
 		if !h.valid(time.Now()) {
 			openPhoneProtocolSheet(m, phoneSyncManual)
 			notice("Yêu cầu đã hết hạn. Hãy đồng bộ lại.")
 			return
 		}
-		startPhoneTransferWithHint(m, ModePhoneTransferAutomatic, phoneSyncAuto, h)
+		source := phoneSyncAuto
+		if mode != ModePhoneTransferAutomatic {
+			source = phoneSyncFirstLogin
+		}
+		startPhoneTransferWithHint(m, mode, source, h)
 	}
 	if settingsUI.prefs.AutoSync && n.directory.startedEmpty && !n.directory.broken {
-		start()
+		start(ModePhoneTransferAutomatic)
 		return true
 	}
 	d := newSheet("Đồng bộ từ điện thoại", nil)
-	d.add("Backup_24_Line", "Đồng bộ ngay", "Điện thoại đã yêu cầu chuyển lịch sử tin nhắn sang máy này", start)
+	d.add("Backup_24_Line", "Đồng bộ ngay", "Điện thoại đã yêu cầu chuyển lịch sử. Tự chọn phiên bản phù hợp.", func() { start(ModePhoneTransferAutomatic) })
+	addPhoneProtocolButtons(d, start)
 	d.add("Close_24_Line", "Để sau", "Bạn có thể đồng bộ lại trong Cài đặt", dismissSheet)
 	return true
 }
@@ -132,6 +143,10 @@ func openPhoneProtocolSheet(m *PhoneTransferManager, source phoneSyncSource) {
 }
 
 func addVersionChoices(d *deskSheet, m *PhoneTransferManager, source phoneSyncSource) {
+	addPhoneProtocolButtons(d, func(mode TransferMode) { startBackgroundPhoneTransferFrom(m, mode, source) })
+}
+
+func addPhoneProtocolButtons(d *deskSheet, start func(TransferMode)) {
 	for _, opt := range []struct {
 		mode        TransferMode
 		label, desc string
@@ -139,6 +154,6 @@ func addVersionChoices(d *deskSheet, m *PhoneTransferManager, source phoneSyncSo
 		{ModePhoneTransferV2, "Đồng bộ V2", "Nhận lịch sử theo từng cuộc trò chuyện"},
 		{ModePhoneTransferV1, "Đồng bộ V1", "Nhận gói tin nhắn từ điện thoại"},
 	} {
-		d.add("icon-outline-sync", opt.label, opt.desc, func() { startBackgroundPhoneTransferFrom(m, opt.mode, source) })
+		d.add("icon-outline-sync", opt.label, opt.desc, func() { start(opt.mode) })
 	}
 }

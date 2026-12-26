@@ -97,6 +97,7 @@ func newBizTestClient(t *testing.T, selfID model.ID, fn func(*http.Request) (*ht
 			"auto_reply": "https://mock.invalid",
 			"catalog":    "https://mock.invalid",
 			"file":       "https://mock.invalid",
+			"friend":     "https://mock.invalid",
 			"chat":       "https://mock.invalid",
 			"group":      "https://mock.invalid",
 			"profile":    "https://mock.invalid",
@@ -993,6 +994,10 @@ func TestCatalogSendProductCardHookToChat(t *testing.T) {
 	)
 
 	c := newBizTestClient(t, "777", func(r *http.Request) (*http.Response, error) {
+		// The common outbox also publishes presence on a confirmed send.
+		if r.URL.Path == "/api/social/profile/ping" {
+			return bizJSONResponse(r, `{"error_code":0,"data":{}}`), nil
+		}
 		p := bizRequestParams(t, r)
 		mu.Lock()
 		defer mu.Unlock()
@@ -1048,9 +1053,26 @@ func TestCatalogSendProductCardHookToChat(t *testing.T) {
 	viewProduct(catalogItem{id: "cat1", name: "Đồ uống"}, "p500", nil, nil)
 	drainBizSheet(t, wg)
 	sheetPick(t, "Gửi đến bạn bè")
-	sheetPick(t, "Khách hàng Lan")
-	confirmBizModal(t)
-	drainBizSheet(t, wg)
+	online.requests = make(chan operation, 1)
+	picker := requireForwardDialog(t)
+	picker.toggle("u42")
+	if sentDirect != nil || len(online.requests) != 0 {
+		t.Fatal("product sent before confirmation")
+	}
+	picker.confirm()
+	if len(online.requests) != 1 {
+		t.Fatalf("missing product operation: %s", sheet.status)
+	}
+	op := <-online.requests
+	id, sendErr := perform(t.Context(), c, &op)
+	if sendErr != nil {
+		t.Fatal(sendErr)
+	}
+	online.handleFinished(result{op: op, id: id}, false, inbox.Row{})
+	sheet.poll()
+	if sheet != nil {
+		t.Fatalf("product share still open: %s", sheet.status)
+	}
 
 	if sentDirect == nil {
 		t.Fatal("expected /api/message/link call for direct product card")

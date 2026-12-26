@@ -44,26 +44,18 @@ type threadReceiptWatermark struct {
 	deliveredPeers map[model.ID]bool
 }
 
-type receiptMessage struct {
-	Client    string        `json:"cmi"`
-	Global    model.ID      `json:"gmi"`
-	Sender    model.ID      `json:"si"`
-	Dest      model.ID      `json:"di"`
-	Type      model.MsgType `json:"mt"`
-	St        int64         `json:"st"`
-	At        int64         `json:"at"`
-	Cmd       int64         `json:"cmd"`
-	Timestamp int64         `json:"ts"`
-}
+type receiptMessage = inbox.ReceiptInfo
 type incomingReceipt struct {
-	generation uint64
-	thread     model.ID
-	msg        receiptMessage
-	expires    int64
+	generation    uint64
+	thread        model.ID
+	msg           receiptMessage
+	expires       int64
+	opened, retry bool
 }
 type receiptBatch struct {
 	thread model.ID
 	seen   bool
+	retry  bool
 	items  []receiptMessage
 }
 type outgoingActivity struct {
@@ -73,7 +65,7 @@ type outgoingActivity struct {
 	pending            map[receiptKey]incomingReceipt
 	delivered          []incomingReceipt
 	next, typingDue    time.Time
-	sending            <-chan bool
+	sending            <-chan error
 	inFlightSeen       map[receiptKey]incomingReceipt
 	retries            int
 	keepAliveNext      time.Time
@@ -399,23 +391,7 @@ func (n *network) queueReceipt(id model.ID, m model.Message) {
 	if isCloudOfMeThread(n.c, id) {
 		return
 	}
-	dest := m.IDTo
-	if !strings.HasPrefix(id.String(), "u") {
-		dest = id
-	} else if dest == "" || dest == m.UIDFrom {
-		dest = "0"
-	}
-	var meta struct{ St, At, Cmd *int64 }
-	if len(m.Raw) < 65536 {
-		_ = json.Unmarshal(m.Raw, &meta)
-	}
-	val := func(v *int64) int64 {
-		if v == nil {
-			return -1
-		}
-		return *v
-	}
-	v := incomingReceipt{generation, id, receiptMessage{m.CliMsgID, m.MsgID, m.UIDFrom, dest, m.MsgType, val(meta.St), val(meta.At), val(meta.Cmd), m.TimestampMS}, inbox.Expiry(m.TimestampMS, m.TTL)}
+	v := incomingReceipt{generation: generation, thread: id, msg: inbox.ReceiptFromModel(id, m), expires: inbox.Expiry(m.TimestampMS, m.TTL)}
 	select {
 	case a.incoming <- v:
 		wakeUI()
@@ -423,47 +399,73 @@ func (n *network) queueReceipt(id model.ID, m model.Message) {
 	}
 }
 
-// An unread restored from disk or received during preload has no live
-// notification. Stage just its newest incoming receipt. drainActivity still
-// requires a matching, visible message in the focused thread before sending.
-func (n *network) queueUnreadSeen(r inbox.Row) {
-	if n == nil || !n.sharing.enabled.Load() || !personal().Sharing.Seen || r.Unread == 0 || r.MarkOnly || r.Left || r.LastSelf || r.LastRecalled || r.LastE2EE || r.IsE2EE || r.Blocked || r.At <= 0 || !validID(model.ID(r.LastID)) || !validID(r.LastSenderID) || r.LastClientID == "" || len(r.LastClientID) > 128 || n.isE2EE(r.ID) || isCloudOfMeThread(n.c, r.ID) {
-		return
-	}
-	mid := model.ID(r.LastID)
-	global := mid
-	if r.LastGlobalID != "" {
-		global = model.ID(r.LastGlobalID)
-	}
-	if !validID(global) {
-		return
-	}
-	typ := model.MsgType(r.LastMsgType)
-	if typ == "" {
-		typ = model.MsgTypeText
-	}
-	if typ == model.MsgTypeUndo {
-		return
-	}
-	a := &n.sharing
-	k := receiptKey{r.ID, mid}
-	if _, ok := a.pending[k]; ok {
-		return
-	}
+// One pending entry owns both its visibility requirement and its retry state.
+// A live event can race the user opening a previously unread conversation.
+func (a *outgoingActivity) stageSeen(v incomingReceipt) {
 	if a.pending == nil {
 		a.pending = make(map[receiptKey]incomingReceipt)
 	}
-	if len(a.pending) >= 4096 {
+	key := receiptKey{v.thread, v.msg.Global}
+	if prev, ok := a.pending[key]; ok {
+		if prev.generation == v.generation && prev.msg.Client == v.msg.Client {
+			if v.opened {
+				prev.opened = true
+				a.pending[key] = prev
+				return
+			}
+			v.opened, v.retry = prev.opened, prev.retry
+		}
+	} else if len(a.pending) >= 4096 {
 		for old := range a.pending {
 			delete(a.pending, old)
 			break
 		}
 	}
-	dest := r.ID
-	if r.Direct {
-		dest = "0"
+	a.pending[key] = v
+}
+
+// Capture only actual unread arrivals. The history page may also contain
+// arbitrary older backfill or a more recent outgoing message.
+func (n *network) queueUnreadSeen(r inbox.Row) {
+	if n == nil || !n.sharing.enabled.Load() || !personal().Sharing.Seen || r.Unread == 0 || r.MarkOnly || r.Left || r.IsE2EE || r.LastE2EE || r.Blocked || n.isE2EE(r.ID) || isCloudOfMeThread(n.c, r.ID) {
+		return
 	}
-	a.pending[k] = incomingReceipt{generation: a.generation.Load(), thread: r.ID, msg: receiptMessage{r.LastClientID, global, r.LastSenderID, dest, typ, -1, -1, -1, r.At}}
+	refs := r.UnreadReceipts
+	if len(refs) == 0 && !r.LastSelf && !r.LastRecalled && !r.LastTransient && !r.LastSkipUnread && r.At > 0 {
+		// An old archive can have a verified preview but no saved batch.
+		typ := model.MsgType(r.LastMsgType)
+		if typ == "" {
+			typ = model.MsgTypeText
+		}
+		dest := r.ID
+		if r.Direct {
+			dest = "0"
+		}
+		refs = []inbox.UnreadReceipt{{ReceiptInfo: receiptMessage{Client: r.LastClientID, Global: model.ID(r.LastID), Sender: r.LastSenderID, Dest: dest, Type: typ, St: -1, At: -1, Cmd: -1, Timestamp: r.At}, Cursor: r.LastGlobalID}}
+	}
+	limit := int(min(r.Unread, inbox.MaxSeenBatch))
+	for _, ref := range refs[max(0, len(refs)-limit):] {
+		m := ref.ReceiptInfo
+		if !validID(m.Global) || !validID(m.Sender) || m.Client == "" || len(m.Client) > 128 || m.Timestamp <= 0 || m.Type == model.MsgTypeUndo || m.Type == "" {
+			continue
+		}
+		if (!r.Direct && m.Dest != r.ID) || (r.Direct && m.Sender.String() != strings.TrimPrefix(r.ID.String(), "u")) || (n.c != nil && m.Sender == n.c.SelfID()) {
+			continue
+		}
+		n.sharing.stageSeen(incomingReceipt{generation: n.sharing.generation.Load(), thread: r.ID, msg: m, opened: true})
+	}
+}
+
+func (a *outgoingActivity) updateSharing(opt shareActivity) {
+	a.generation.Add(1)
+	a.enabled.Store(opt.Seen || opt.Delivered)
+	if !opt.Seen {
+		clear(a.pending)
+		a.retries = 0
+	}
+	if !opt.Delivered {
+		a.delivered = nil
+	}
 }
 
 func sharingSettings() {
@@ -490,18 +492,8 @@ func sharingSettings() {
 					*x.value = !*x.value
 					return
 				}
-				if online != nil {
-					a := &online.sharing
-					if x.value != &o.Sharing.Typing {
-						a.generation.Add(1)
-					}
-					a.enabled.Store(o.Sharing.Seen || o.Sharing.Delivered)
-					if !o.Sharing.Seen {
-						clear(a.pending)
-					}
-					if !o.Sharing.Delivered {
-						a.delivered = nil
-					}
+				if online != nil && x.value != &o.Sharing.Typing {
+					online.sharing.updateSharing(o.Sharing)
 				}
 				sharingSettings()
 			}
@@ -550,21 +542,29 @@ func (n *network) drainActivity(now time.Time) {
 	}
 	if a.sending != nil {
 		select {
-		case ok := <-a.sending:
+		case err := <-a.sending:
 			a.sending = nil
-			if ok {
-				for k, v := range a.inFlightSeen {
-					if pending, found := a.pending[k]; found && pending.generation == v.generation && pending.msg.Client == v.msg.Client {
-						delete(a.pending, k)
-					}
+			retry := err != nil && retryableSeenError(err)
+			for k, v := range a.inFlightSeen {
+				pending, found := a.pending[k]
+				if !found || pending.generation != v.generation || pending.msg.Client != v.msg.Client {
+					continue
 				}
+				if retry {
+					pending.retry = true
+					a.pending[k] = pending
+				} else {
+					delete(a.pending, k)
+				}
+			}
+			if !retry {
 				a.retries = 0
 			} else if len(a.inFlightSeen) > 0 {
 				a.retries = min(a.retries+1, 6)
 				a.next = now.Add(time.Second << a.retries)
 			}
 			a.inFlightSeen = nil
-			if !ok && now.Sub(a.lastWarn) > time.Minute {
+			if err != nil && now.Sub(a.lastWarn) > time.Minute {
 				notice("Không gửi được xác nhận tin nhắn")
 				a.lastWarn = now
 			}
@@ -579,23 +579,14 @@ drain:
 	for range 128 {
 		select {
 		case v := <-a.incoming:
-			if v.generation != a.generation.Load() || isCloudOfMeThread(n.c, v.thread) {
+			if v.generation != a.generation.Load() || isCloudOfMeThread(n.c, v.thread) || n.isE2EE(v.thread) {
 				continue
 			}
 			if opt.Delivered && len(a.delivered) < 1024 {
 				a.delivered = append(a.delivered, v)
 			}
 			if opt.Seen {
-				if a.pending == nil {
-					a.pending = map[receiptKey]incomingReceipt{}
-				}
-				if len(a.pending) >= 4096 {
-					for k := range a.pending {
-						delete(a.pending, k)
-						break
-					}
-				}
-				a.pending[receiptKey{v.thread, v.msg.Global}] = v
+				a.stageSeen(v)
 			}
 		default:
 			break drain
@@ -607,30 +598,48 @@ drain:
 	a.next = now.Add(300 * time.Millisecond)
 	var batch receiptBatch
 	a.inFlightSeen = nil
-	if !selectedBlocked() && !screenLock.open() && opt.Seen && len(a.pending) > 0 && windowHasInputFocus() && sheet == nil && modalTitle == "" && social == nil && !photoOpen() && !panelOverlay() && crop == nil && groups != nil && selected >= 0 && selected < len(groups.rows) && !groups.rows[selected].Left && groups.rows[selected].ID == n.current {
-		low := top
-		if len(groups.board) > 0 {
-			low += 58
+	if view, visible := n.focusedSeenView(); opt.Seen && len(a.pending) > 0 && visible {
+		thread := view.row.ID
+		candidates := make(map[receiptKey]incomingReceipt)
+		for k, v := range a.pending {
+			if k.thread == thread && v.opened {
+				candidates[k] = v
+			}
 		}
-		for _, h := range hits {
-			if h.m.Self || h.m.Recalled || h.m.Expired || (h.m.ThreadID != "" && h.m.ThreadID != n.current.String()) || h.y+h.h <= low || h.y >= H-composerHeight() || len(batch.items) >= 50 {
+		for _, h := range view.hits {
+			if k, v, ok := view.visibleSeen(a, h); ok {
+				candidates[k] = v
+			}
+		}
+		ordered := make([]incomingReceipt, 0, len(candidates))
+		for k, v := range candidates {
+			if v.expires > 0 && v.expires <= now.UnixMilli() || groups.store != nil && groups.store.WasRecalled(k.thread, v.msg.Global) {
+				delete(a.pending, k)
 				continue
 			}
-			k := receiptKey{n.current, model.ID(h.m.ID)}
-			if v, ok := a.pending[k]; ok && h.m.ClientID == v.msg.Client {
-				if v.expires > 0 && v.expires <= now.UnixMilli() {
-					delete(a.pending, k)
+			ordered = append(ordered, v)
+		}
+		slices.SortFunc(ordered, func(a, b incomingReceipt) int {
+			if a.msg.Timestamp != b.msg.Timestamp {
+				if a.msg.Timestamp > b.msg.Timestamp {
+					return -1
+				}
+				return 1
+			}
+			return compareMID(b.msg.Global.String(), a.msg.Global.String())
+		})
+		if len(ordered) > 0 {
+			batch.seen, batch.thread, batch.retry = true, thread, ordered[0].retry
+			a.inFlightSeen = make(map[receiptKey]incomingReceipt)
+			for _, v := range ordered {
+				if v.retry != batch.retry {
 					continue
 				}
-				if a.inFlightSeen == nil {
-					a.inFlightSeen = make(map[receiptKey]incomingReceipt)
-				}
-				if _, duplicate := a.inFlightSeen[k]; duplicate {
-					continue
-				}
-				a.inFlightSeen[k] = v
-				batch.seen, batch.thread = true, n.current
+				a.inFlightSeen[receiptKey{thread, v.msg.Global}] = v
 				batch.items = append(batch.items, v.msg)
+				if len(batch.items) == inbox.MaxSeenBatch {
+					break
+				}
 			}
 		}
 	}
@@ -660,12 +669,12 @@ drain:
 	if len(batch.items) == 0 || n.left(batch.thread) || isCloudOfMeThread(n.c, batch.thread) || n.wg == nil || n.c == nil || n.ctx == nil {
 		return
 	}
-	done := make(chan bool, 1)
+	done := make(chan error, 1)
 	a.sending = done
 	n.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(n.ctx, 6*time.Second)
 		defer cancel()
-		done <- sendReceipts(ctx, n.c, batch) == nil
+		done <- sendReceipts(ctx, n.c, batch)
 		wakeUI()
 	})
 }
@@ -689,6 +698,10 @@ func buildReceiptPayload(b receiptBatch) (zalo.ReceiptReq, bool, error) {
 }
 
 func sendReceipts(ctx context.Context, c *zalo.Client, b receiptBatch) error {
+	cfg := c.ReceiptConfig()
+	if cfg.UseV1 || (b.seen && b.retry && cfg.RetryV1) {
+		return sendReceiptsV1(ctx, c, b)
+	}
 	req, direct, e := buildReceiptPayload(b)
 	if e != nil {
 		return e
@@ -704,6 +717,14 @@ func sendReceipts(ctx context.Context, c *zalo.Client, b receiptBatch) error {
 		_, e = c.Group.MarkDeliveredV2(ctx, req)
 	}
 	return e
+}
+
+func retryableSeenError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, zalo.ErrSessionExpired) || errors.Is(err, zalo.ErrNotAuthenticated) {
+		return false
+	}
+	var apiErr *zalo.APIError
+	return !errors.As(err, &apiErr) || apiErr == nil || apiErr.ErrorCode != 114 && apiErr.ErrorCode != -69
 }
 
 func sendReceiptsV1(ctx context.Context, c *zalo.Client, b receiptBatch) error {

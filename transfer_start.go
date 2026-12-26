@@ -29,7 +29,10 @@ func (m *PhoneTransferManager) reserveTransferStart(parent context.Context, mode
 	m.uiStartCancelled = false
 	m.uiStartCancel = cancel
 	m.mode = mode
-	m.receivedBytes = 0
+	m.receivedBytes, m.chunkBytes, m.chunkSize, m.previousChunks = 0, 0, 0, 0
+	m.totalChunks, m.uploadedChunks, m.importedMessages, m.duplicateChunks = 0, 0, 0, 0
+	m.seenChunks = nil
+	m.mobileStatus = 0
 	m.mobileIdle = false
 	m.bannerDismissed = false
 	m.mu.Unlock()

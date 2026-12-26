@@ -164,59 +164,16 @@ func (c *listChooser) key(code int, ctrl bool) bool {
 	return true
 }
 
-func forwardMenu(m inbox.Message, x, y int) {
-	if groups == nil || selected < 0 || selected >= len(groups.rows) {
-		return
+func forwardMenu(m inbox.Message, _, _ int) {
+	src := model.ID(m.ThreadID)
+	if src == "" && groups != nil && selected >= 0 && selected < len(groups.rows) {
+		src = groups.rows[selected].ID
 	}
-	srcID := groups.rows[selected].ID
-	if blockSharingActive(srcID) {
-		notice(blockSharingBlockedNotice)
-		return
-	}
-	if !canForwardMessage(m, false, time.Now().UnixMilli()) {
-		notice("Không thể chuyển tiếp tin nhắn này")
-		return
-	}
-	order := make([]int, 0, len(groups.order))
-	for _, i := range groups.order {
-		if i != selected && i < len(groups.rows) && !hiddenChat(groups.rows[i].ID) && !groups.rows[i].Left {
-			order = append(order, i)
-		}
-	}
-	if len(order) == 0 {
-		notice("Chưa có hội thoại khác")
-		return
-	}
-	pick := func(i int) {
-		if i < 0 || i >= len(groups.rows) || i >= len(people) || groups.rows[i].Left {
-			return
-		}
-		if blockSharingActive(srcID) {
-			notice(blockSharingBlockedNotice)
-			return
-		}
-		name := people[i].name
-		if online != nil {
-			r := groups.rows[i]
-			op, _, err := buildForwardOperation(r, m)
-			if err != nil {
-				notice("Không thể chuyển tiếp tin nhắn này")
-				return
-			}
-			preview := m.Text
-			if preview == "" {
-				preview = m.Card().Title
-			}
-			confirm("Chuyển tiếp tin nhắn", "Gửi nội dung này tới "+name+"?\n\n"+preview, func() {
-				if online != nil {
-					online.submit(op)
-				}
-			})
-		} else if local != nil && local.forwardMessage(i, m) {
-			notice("Đã chuyển tiếp tới " + name)
-		}
-	}
-	showChoices(x, y, order, "Share_24_Line", "Tìm người nhận", func(i int) string { return people[i].name }, pick)
+	openForwardMessageSheet(m, src)
+}
+
+func openForwardMessageSheet(m inbox.Message, src model.ID) {
+	openForwardDialog(src, []inbox.Message{m}, nil, nil)
 }
 
 func fetchOffPageMessages(ctx context.Context, c *zalo.Client, id model.ID, mid string) ([]inbox.Message, int, bool) {

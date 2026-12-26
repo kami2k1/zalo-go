@@ -62,7 +62,7 @@ func captureOSDesktopImage() (*image.NRGBA, error) {
 
 	bounds := desktopCaptureBounds()
 	w, h := bounds.Dx(), bounds.Dy()
-	if w < 1 || h < 1 || w > maxViewerDim || h > maxViewerDim || int64(w)*int64(h) > maxViewerPixels {
+	if !validDesktopSize(bounds.Size()) {
 		return nil, errors.New("unsupported desktop dimensions")
 	}
 
@@ -103,7 +103,8 @@ func captureOSDesktopImage() (*image.NRGBA, error) {
 		Planes:   1,
 		BitCount: 32,
 	}
-	bgra := make([]byte, w*h*4)
+	im := image.NewNRGBA(image.Rect(0, 0, w, h))
+	bgra := im.Pix
 	lines, _, _ := getDIBits.Call(
 		memDC,
 		bmp,
@@ -116,15 +117,13 @@ func captureOSDesktopImage() (*image.NRGBA, error) {
 	runtime.KeepAlive(bgra)
 	runtime.KeepAlive(&bi)
 	if int(lines) != h {
+		clear(bgra)
 		return nil, errors.New("GetDIBits failed")
 	}
 
-	im := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for i := 0; i < len(bgra); i += 4 {
-		im.Pix[i] = bgra[i+2]   // R
-		im.Pix[i+1] = bgra[i+1] // G
-		im.Pix[i+2] = bgra[i]   // B
-		im.Pix[i+3] = 255       // opaque desktop capture
+		bgra[i], bgra[i+2] = bgra[i+2], bgra[i]
+		bgra[i+3] = 255
 	}
 	return im, nil
 }
@@ -136,7 +135,7 @@ func copyNRGBAToOSClipboard(im *image.NRGBA) error {
 	}
 	b := im.Bounds()
 	w, h := b.Dx(), b.Dy()
-	if w < 1 || h < 1 || int64(w)*int64(h) > maxViewerPixels {
+	if !validDesktopSize(b.Size()) {
 		return errors.New("invalid image bounds")
 	}
 	const hdrSize = 40

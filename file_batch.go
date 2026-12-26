@@ -912,7 +912,7 @@ type dragDropOverlayState struct {
 var dragDropOverlay dragDropOverlayState
 
 func setDragDropOverlay(active bool, x, y int) {
-	if !active || composerReadOnly() || selectedBlocked() || isFullWidthNavTab(currentNavTab()) {
+	if !active || sheet != nil || composerReadOnly() || selectedBlocked() || isFullWidthNavTab(currentNavTab()) {
 		dragDropOverlay = dragDropOverlayState{}
 		return
 	}
@@ -934,6 +934,15 @@ func setDragDropOverlay(active bool, x, y int) {
 func dropFilesAt(paths []string, x, y int) {
 	dragDropOverlay = dragDropOverlayState{}
 	if len(paths) == 0 {
+		return
+	}
+	if sheet != nil {
+		if p, ok := sheet.panel.(*forwardDialog); ok && p.broadcast != nil {
+			l := p.layout()
+			if sheetRectContains(rr(l.x, l.y, l.w, l.h), x, y) {
+				p.stageBroadcastDrop(paths)
+			}
+		}
 		return
 	}
 	if composerReadOnly() {

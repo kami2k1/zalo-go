@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -12,7 +13,9 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kami2k1/zalo-api/model"
 	xdraw "golang.org/x/image/draw"
+	"zalo-go/internal/inbox"
 )
 
 type cropDragMode int
@@ -75,6 +78,7 @@ type chatCrop struct {
 	start, end   image.Point
 	pixels       *image.NRGBA
 	texture      *tex
+	tiles        []desktopTile
 	dragging     bool
 	dragMode     cropDragMode
 	moveOrigin   image.Point
@@ -90,6 +94,8 @@ type chatCrop struct {
 	overlay      *sdlSubWindow
 	monitors     []image.Rectangle
 	pointer      image.Point
+	selectionTip image.Point
+	hasTip       bool
 }
 
 var crop *chatCrop
@@ -101,6 +107,7 @@ func closeCrop() {
 	if crop.texture != nil && renderer != 0 {
 		api.DestroyTexture(crop.texture.id)
 	}
+	crop.freeDesktopTiles()
 	if crop.pixels != nil {
 		clear(crop.pixels.Pix)
 	}
@@ -117,10 +124,15 @@ func captureDesktopScreen(includeZalo bool) (*image.NRGBA, error) {
 	if captureDesktopScreenFn != nil {
 		return captureDesktopScreenFn(includeZalo)
 	}
-	if !includeZalo && win != 0 && !windowHidden && api.MinimizeWindow != nil && api.RestoreWindow != nil {
-		api.MinimizeWindow(win)
-		time.Sleep(110 * time.Millisecond)
-		defer api.RestoreWindow(win)
+	if !includeZalo {
+		restore, err := hideWindowsForCapture()
+		if err != nil {
+			return nil, err
+		}
+		if restore != nil {
+			defer restore()
+			time.Sleep(110 * time.Millisecond)
+		}
 	}
 	return captureOSDesktopImage()
 }
@@ -142,7 +154,7 @@ func scaleImageToRect(src *image.NRGBA, w, h int) *image.NRGBA {
 }
 
 func startCrop() {
-	if (len(people) == 0 || renderer == 0) && captureDesktopScreenFn == nil {
+	if renderer == 0 && captureDesktopScreenFn == nil {
 		return
 	}
 	closeMenu()
@@ -150,13 +162,18 @@ func startCrop() {
 	closeCrop()
 
 	if captureDesktopScreenFn == nil && multiWindowEnabled() && os.Getenv("SDL_VIDEODRIVER") != "dummy" {
-		if bounds := desktopCaptureBounds(); !bounds.Empty() {
-			pic, err := captureDesktopScreen(screenshotWithZalo)
-			if err != nil || pic == nil || !openDesktopPicker(bounds, pic) {
-				notice("Không thể mở vùng chụp màn hình")
-			}
+		bounds := desktopCaptureBounds()
+		if !validDesktopSize(bounds.Size()) {
+			notice("Không xác định được kích thước màn hình để chụp")
 			return
 		}
+		pic, err := captureDesktopScreen(screenshotWithZalo)
+		if err != nil {
+			notice(desktopCaptureError(err))
+		} else if !openDesktopPicker(bounds, pic) {
+			notice("Không mở được vùng chụp. Kiểm tra lại bố cục màn hình.")
+		}
+		return
 	}
 	fullW, fullH := W, H
 	if fullW < 32 || fullH < 32 || fullW*fullH > 8<<20 {
@@ -175,8 +192,17 @@ func startCrop() {
 		}
 	}
 
-	// Graceful fallback: capture the SDL window framebuffer (Linux fallback & headless SDL tests).
+	// A headless test can draw its own framebuffer. In a real session a
+	// failed desktop capture must not silently capture the chat instead.
 	if pic == nil {
+		if captureDesktopScreenFn == nil && !windowHidden && os.Getenv("SDL_VIDEODRIVER") != "dummy" {
+			notice("Không chụp được màn hình máy tính")
+			return
+		}
+		if !screenshotWithZalo {
+			notice("Không chụp được màn hình ngoài Zalo")
+			return
+		}
 		if renderer == 0 {
 			notice("Không chụp được màn hình")
 			return
@@ -298,9 +324,12 @@ func (c *chatCrop) toolbarButtons() (barRect image.Rectangle, btns []cropBtnSpec
 		{id: "cancel", icon: "Close_24_Line", label: "Hủy", tooltip: "Hủy (Esc)"},
 	}
 	if online != nil {
-		btns = append(btns, cropBtnSpec{
-			id: "send", icon: "Check_24_Line", label: "Gửi ảnh", tooltip: "Gửi ảnh vào cuộc trò chuyện", primary: true,
-		})
+		btns = append(btns, cropBtnSpec{id: "share", icon: "Share_24_Line", label: "Chia sẻ", tooltip: "Chuyển tiếp ảnh tới người hoặc nhóm"})
+		if groups != nil && selected >= 0 && selected < len(groups.rows) {
+			btns = append(btns, cropBtnSpec{
+				id: "send", icon: "Check_24_Line", label: "Gửi ảnh", tooltip: "Gửi ảnh vào cuộc trò chuyện", primary: true,
+			})
+		}
 	}
 
 	const padX, gap, btnH = 8, 6, 32
@@ -330,6 +359,16 @@ func (c *chatCrop) toolbarButtons() (barRect image.Rectangle, btns []cropBtnSpec
 		barY = H - 78
 	}
 	screen := c.focusMonitor()
+	if totalW > screen.Dx()-16 {
+		// Keep every action reachable when the pointer moves to a narrow
+		// portrait monitor. Tooltips remain available in the icon-only bar.
+		for i, b := range btns {
+			if b.label != "" {
+				totalW -= max(72, width(b.label, 12, 1)+38) - 32
+				btns[i].label = ""
+			}
+		}
+	}
 	barX = max(screen.Min.X+8, min(screen.Max.X-totalW-8, barX))
 	if barY+barH > screen.Max.Y-8 {
 		barY = a.Min.Y - barH - 10
@@ -435,12 +474,16 @@ func (c *chatCrop) draw() {
 	if c.texture != nil {
 		drawPreview(c.texture, r.Min.X, r.Min.Y, r.Dx(), r.Dy())
 	}
+	c.drawDesktopTiles(r)
 	tint(0, 0, W, H, 0x06111f, 152)
 	a := c.selection()
-	if !a.Empty() && c.texture != nil {
-		src := rr(a.Min.X-r.Min.X, a.Min.Y-r.Min.Y, a.Dx(), a.Dy())
-		dest := rr(a.Min.X, a.Min.Y, a.Dx(), a.Dy())
-		check(api.RenderCopy(renderer, c.texture.id, &src, &dest))
+	if !a.Empty() && (c.texture != nil || len(c.tiles) != 0) {
+		if c.texture != nil {
+			src := rr(a.Min.X-r.Min.X, a.Min.Y-r.Min.Y, a.Dx(), a.Dy())
+			dest := rr(a.Min.X, a.Min.Y, a.Dx(), a.Dy())
+			check(api.RenderCopy(renderer, c.texture.id, &src, &dest))
+		}
+		c.drawDesktopTiles(a)
 
 		// Live annotations clipped to selection interior
 		clip(a.Min.X, a.Min.Y, a.Dx(), a.Dy())
@@ -484,7 +527,10 @@ func (c *chatCrop) draw() {
 	// Top guidance strip
 	hint := fmt.Sprintf("Kéo góc/cạnh để chỉnh  ·  Ctrl+C: Sao chép  ·  Enter: Lưu  ·  Esc: Hủy  (%d × %d)", a.Dx(), a.Dy())
 	if a.Empty() {
-		hint = "Kéo chuột trên màn hình bất kỳ để chọn vùng chụp  ·  Esc để hủy"
+		hint = "Kéo để chọn vùng chụp  ·  Esc để hủy"
+		if i := c.monitorAt(c.pointer); i >= 0 {
+			hint = fmt.Sprintf("Kéo để chọn vùng  ·  Nhấp để chọn màn hình %d  ·  Esc để hủy", i+1)
+		}
 	}
 	screen := c.focusMonitor()
 	hintW := min(screen.Dx()-24, width(hint, 13, 1)+28)
@@ -570,6 +616,8 @@ func (c *chatCrop) click(x, y int) {
 				c.save(false)
 			case "cancel":
 				closeCrop()
+			case "share":
+				c.forwardScreenshot()
 			case "send":
 				if online != nil {
 					c.save(true)
@@ -614,10 +662,53 @@ func (c *chatCrop) click(x, y int) {
 	// 3. Outside selection inside capture area: start fresh selection drag
 	if pt.In(c.area) {
 		c.start, c.end = pt, pt
+		c.hasTip = false
 		c.dragging = true
 		c.dragMode = cropDragNew
 		c.annotations = nil
 		c.activeAnnot = nil
+	}
+}
+
+// The native screenshot process emits forward_screencap. The renderer opens
+// SHARE_MSG_COMPOSE for the captured image (compact-app-pc.pretty.js:211301).
+// The capture stays in memory, and recipients receive only the selected area.
+func (c *chatCrop) forwardScreenshot() {
+	if c == nil || crop != c || groups == nil || online == nil {
+		return
+	}
+	var src model.ID
+	if selected >= 0 && selected < len(groups.rows) {
+		src = groups.rows[selected].ID
+	}
+	if src != "" && (blockSharingActive(src) || !chatAccess(src)) {
+		notice("Không thể chia sẻ từ hội thoại này")
+		return
+	}
+	im, err := c.compositeSelection()
+	if err != nil {
+		notice("Chọn vùng ảnh lớn hơn")
+		return
+	}
+	var data bytes.Buffer
+	if png.Encode(&data, im) != nil || data.Len() > maxUpload {
+		clear(im.Pix)
+		clear(data.Bytes())
+		notice("Ảnh vượt giới hạn 8 MiB. Hãy chọn vùng nhỏ hơn.")
+		return
+	}
+	w, h := im.Bounds().Dx(), im.Bounds().Dy()
+	thumb := scaleImageToRect(im, max(1, w*96/max(w, h)), max(1, h*96/max(w, h)))
+	if thumb != im {
+		clear(im.Pix)
+	}
+	closeCrop()
+	p := &forwardDialog{src: src, items: []inbox.Message{{Text: "Ảnh chụp màn hình"}}, capture: &forwardCapture{
+		png: data.Bytes(), thumb: thumb, w: w, h: h,
+	}}
+	p.open()
+	if p.owner != nil && !shouldHideSubWindowOSInTests() {
+		raiseWindowByID(mainWindowID())
 	}
 }
 
@@ -744,10 +835,17 @@ func (c *chatCrop) mouseUp(x, y int) bool {
 		}
 	} else if c.dragMode == cropDragNew {
 		c.end = c.clampPt(x, y)
+		if c.overlay != nil && c.start == c.end {
+			c.selectMonitor(c.monitorAt(c.start))
+		}
 	}
 	// Canonicalize start/end after move or resize so handles stay consistent.
 	sel := c.selection()
 	if !sel.Empty() {
+		if c.dragMode != cropDragAnnot {
+			c.selectionTip = image.Pt(max(sel.Min.X, min(sel.Max.X-1, x)), max(sel.Min.Y, min(sel.Max.Y-1, y)))
+			c.hasTip = true
+		}
 		c.start, c.end = sel.Min, sel.Max
 	}
 	c.dragging = false
@@ -760,6 +858,10 @@ func (c *chatCrop) keyWithMods(code int, ctrl, shift bool) bool {
 		return false
 	}
 	if ctrl {
+		if c.overlay != nil && !c.dragging && code >= '1' && code <= '9' && len(c.annotations) == 0 {
+			c.selectMonitor(code - '1')
+			return true
+		}
 		switch code {
 		case 'c', 'C':
 			_ = c.copyToClipboard()

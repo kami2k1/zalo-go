@@ -136,6 +136,7 @@ type Message struct {
 	At                                     int64
 	Self, Plain                            bool   `json:",omitempty"`
 	Transient, Recalled, Expired           bool   `json:",omitempty"`
+	SkipUnread                             bool   `json:",omitempty"`
 	Expires                                int64  `json:",omitempty"`
 	Image                                  int    `json:",omitempty"`
 	Quote, Reaction, Thumb                 string `json:",omitempty"`
@@ -192,6 +193,7 @@ const (
 	extFlagStatus
 	extFlagThreadID
 	extFlagGlobalID
+	extFlagSkipUnread
 )
 
 // Offsets are monotonic even at wrap. A per-conversation backlink avoids
@@ -210,6 +212,9 @@ func (j *journal) append(slot int, prev int64, m Message) (int64, error) {
 	var ext byte
 	if m.Expired {
 		ext |= extFlagExpired
+	}
+	if m.SkipUnread {
+		ext |= extFlagSkipUnread
 	}
 	statusByte := encodeStatusByte(m.Status)
 	if statusByte != 0 {
@@ -348,7 +353,7 @@ func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error)
 			expires = int64(le.Uint64(h[p:]))
 			p += 8
 		}
-		var expired bool
+		var expired, skipUnread bool
 		var status DeliveryStatus
 		var threadID, globalID string
 		if h[32]&128 != 0 {
@@ -358,6 +363,7 @@ func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error)
 			ext := h[p]
 			p++
 			expired = ext&extFlagExpired != 0
+			skipUnread = ext&extFlagSkipUnread != 0
 			if ext&extFlagStatus != 0 {
 				if len(h) < p+1 {
 					return nil, -1, errors.New("invalid status")
@@ -408,24 +414,25 @@ func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error)
 		}
 		take := func(size int) string { v := string(h[p : p+size]); p += size; return v }
 		a = append(a, Message{
-			Expires:   expires,
-			Expired:   expired,
-			Status:    status,
-			ThreadID:  threadID,
-			GlobalID:  globalID,
-			Extra:     extra,
-			ID:        take(int(h[33])),
-			Sender:    take(int(h[34])),
-			UID:       take(int(h[35])),
-			ClientID:  take(int(h[36])),
-			Quote:     take(int(h[37])),
-			Thumb:     take(int(le.Uint16(h[38:]))),
-			Text:      take(n),
-			At:        int64(le.Uint64(h[16:])),
-			Self:      h[32]&1 != 0,
-			Plain:     h[32]&2 != 0,
-			Transient: h[32]&4 != 0,
-			Recalled:  h[32]&8 != 0,
+			Expires:    expires,
+			Expired:    expired,
+			SkipUnread: skipUnread,
+			Status:     status,
+			ThreadID:   threadID,
+			GlobalID:   globalID,
+			Extra:      extra,
+			ID:         take(int(h[33])),
+			Sender:     take(int(h[34])),
+			UID:        take(int(h[35])),
+			ClientID:   take(int(h[36])),
+			Quote:      take(int(h[37])),
+			Thumb:      take(int(le.Uint16(h[38:]))),
+			Text:       take(n),
+			At:         int64(le.Uint64(h[16:])),
+			Self:       h[32]&1 != 0,
+			Plain:      h[32]&2 != 0,
+			Transient:  h[32]&4 != 0,
+			Recalled:   h[32]&8 != 0,
 		})
 		off = prev
 	}

@@ -49,15 +49,19 @@ type shareAudioWriter struct {
 
 func (w shareAudioWriter) Write(p []byte) (int, error) {
 	s := w.b.systemAudio.Load()
-	if s == nil || !w.b.screenRunning.Load() || !w.b.connected.Load() {
+	mic := w.b.connected.Load() && !w.b.muted.Load()
+	loopback := s != nil && w.b.screenRunning.Load() && w.b.screenAuthorized.Load() && w.b.connected.Load()
+	if mic && !loopback {
 		return w.out.Write(p)
 	}
 	mixed := make([]byte, len(p))
-	if !w.b.muted.Load() {
+	if mic {
 		copy(mixed, p)
 	}
-	s.mix(mixed)
-	if w.b.systemAudio.Load() != s {
+	if loopback {
+		s.mix(mixed)
+	}
+	if !w.b.connected.Load() || mic && w.b.muted.Load() || loopback && (w.b.systemAudio.Load() != s || !w.b.screenAuthorized.Load()) {
 		clear(mixed)
 	}
 	n, err := w.out.Write(mixed)
@@ -66,49 +70,79 @@ func (w shareAudioWriter) Write(p []byte) (int, error) {
 }
 
 func (b *mediaBridge) stopSystemAudio() {
+	b.screenMu.Lock()
+	defer b.screenMu.Unlock()
+	b.stopSystemAudioLocked()
+}
+
+func (b *mediaBridge) stopSystemAudioLocked() {
+	if s := b.pendingSystemAudio; s != nil {
+		b.pendingSystemAudio = nil
+		s.cancel()
+	}
 	if s := b.systemAudio.Swap(nil); s != nil {
 		s.cancel()
 	}
 }
 
-func (b *mediaBridge) startSystemAudio() bool {
+// Startup can wait on the Windows audio service. Signal readiness without
+// holding the screen lock so OFF and hangup can revoke consent immediately.
+func (b *mediaBridge) startSystemAudio() <-chan bool {
+	return b.startSystemAudioWith(runSystemAudio)
+}
+
+func (b *mediaBridge) startSystemAudioWith(run func(context.Context, *shareAudioStream, func()) error) <-chan bool {
+	ready := make(chan bool, 1)
 	b.screenMu.Lock()
-	if !b.screenRunning.Load() || b.ctx == nil || b.ctx.Err() != nil {
-		b.screenMu.Unlock()
-		return false
+	defer b.screenMu.Unlock()
+	if !b.screenRunning.Load() || !b.screenAuthorized.Load() || b.ctx == nil || b.ctx.Err() != nil {
+		ready <- false
+		return ready
 	}
-	b.stopSystemAudio()
+	b.stopSystemAudioLocked()
 	ctx, cancel := context.WithCancel(b.ctx)
 	s := &shareAudioStream{cancel: cancel}
-	ready := make(chan bool, 1)
+	b.pendingSystemAudio = s
+	var once sync.Once
+	report := func(ok bool) { once.Do(func() { ready <- ok; wakeUI() }) }
+	timeout := time.AfterFunc(3*time.Second, func() {
+		b.screenMu.Lock()
+		defer b.screenMu.Unlock()
+		if b.pendingSystemAudio == s {
+			b.pendingSystemAudio = nil
+			cancel()
+			report(false)
+		}
+	})
 	b.wg.Go(func() {
 		defer cancel()
 		defer func() {
+			timeout.Stop()
+			b.screenMu.Lock()
+			if b.pendingSystemAudio == s {
+				b.pendingSystemAudio = nil
+			}
 			b.systemAudio.CompareAndSwap(s, nil)
+			b.screenMu.Unlock()
+			report(false)
 			s.mu.Lock()
 			clear(s.pcm[:cap(s.pcm)])
 			s.pcm = nil
 			s.mu.Unlock()
 			wakeUI()
 		}()
-		_ = runSystemAudio(ctx, s, func() {
-			if ctx.Err() == nil {
+		_ = run(ctx, s, func() {
+			b.screenMu.Lock()
+			defer b.screenMu.Unlock()
+			if ctx.Err() == nil && b.pendingSystemAudio == s && b.screenRunning.Load() && b.screenAuthorized.Load() {
+				timeout.Stop()
+				b.pendingSystemAudio = nil
 				b.systemAudio.Store(s)
-				ready <- true
+				report(true)
 			}
 		})
 	})
-	defer b.screenMu.Unlock()
-	select {
-	case <-ready:
-		return b.systemAudio.Load() == s
-	case <-ctx.Done():
-		return false
-	case <-time.After(3 * time.Second):
-		cancel()
-		b.systemAudio.CompareAndSwap(s, nil)
-		return false
-	}
+	return ready
 }
 
 func (a *callState) screenShareAction() {
@@ -116,31 +150,95 @@ func (a *callState) screenShareAction() {
 		return
 	}
 	a.mu.Lock()
-	sharing, sample := a.screenSharing, a.sample
+	sharing, sample, change := a.screenSharing, a.sample, a.screenChange
 	a.mu.Unlock()
-	if sharing {
-		_ = a.setScreenShare(false)
+	if change != nil {
+		if change.enable {
+			change.cancel()
+			notice("Đang hủy chia sẻ màn hình…")
+		} else {
+			notice("Đang dừng chia sẻ màn hình…")
+		}
 		return
 	}
-	d := newSheet("Chia sẻ toàn màn hình", nil)
-	start := func(audio bool) {
-		dismissSheet()
+	if sharing {
+		if err := a.changeScreenShare(false, false, true); err != nil {
+			notice("Đã ngừng phát màn hình. Chưa báo được cho đối phương.")
+		}
+		return
+	}
+	a.openSharePicker(listScreenShareSources(), sample)
+}
+
+func (a *callState) openSharePicker(sources []screenShareSource, sample bool) {
+	embedded := a.screen != nil && sheet == a.screen && !callSubSheetActive
+	restore := func() {
+		if embedded && a == activeCall && !a.released.Load() {
+			a.show()
+		}
+	}
+	selected := 0
+	audioSupported := runtime.GOOS == "windows" && !sample
+	shareAudio := false
+	d := newSheet("Chia sẻ màn hình", nil)
+	if embedded {
+		d.goBack = restore
+		d.backOnDismiss = true
+	}
+	d.ok = "Bắt đầu chia sẻ"
+	d.cancelLabel = "Hủy"
+	d.addDisabled("Window_24_Line", "Chọn nội dung cần chia sẻ", "Chỉ phát sau khi bạn bấm Bắt đầu chia sẻ")
+	d.addCheckbox("Speaker_s2_24_Filled", "Chia sẻ âm thanh hệ thống", "Bao gồm âm thanh ứng dụng và thông báo, kể cả khi tắt mic", false, func() {
+		if !audioSupported {
+			return
+		}
+		shareAudio = !shareAudio
+		d.rows[1].checked = shareAudio
+		wakeUI()
+	})
+	if !audioSupported {
+		d.rows[1].disabled = true
+		d.rows[1].detail = "Chỉ có trên cuộc gọi thật ở Windows"
+	}
+	sourceRowStart := len(d.rows)
+	d.at = sourceRowStart
+	for i, source := range sources {
+		idx := i
+		d.addRadio(source.label, source.detail, idx == selected, func() {
+			selected = idx
+			d.status = ""
+			for j := range d.rows {
+				if d.rows[j].control == sheetControlRadio {
+					d.rows[j].checked = j-sourceRowStart == selected
+				}
+			}
+			wakeUI()
+		})
+	}
+	d.accept = func(string) {
+		if d != sheet {
+			return
+		}
 		if a != activeCall || a.released.Load() {
+			dismissSheet()
 			return
 		}
-		if err := a.setScreenShare(true); err != nil {
+		if selected < 0 || selected >= len(sources) || !sources[selected].valid() {
+			d.status = "Nguồn đã đóng hoặc thay đổi. Vui lòng chọn lại."
 			return
 		}
-		if audio && !a.bridge.startSystemAudio() {
-			notice("Không mở được âm thanh hệ thống. Chỉ đang chia sẻ hình ảnh.")
+		a.mu.Lock()
+		a.screenSource = sources[selected]
+		a.mu.Unlock()
+		dismissSheet()
+		restore()
+		if err := a.changeScreenShare(true, shareAudio, true); err != nil {
+			notice("Không thể bắt đầu chia sẻ màn hình. Kiểm tra nguồn đã chọn và FFmpeg.")
+			return
+		}
+		if sample {
+			notice("Đang chia sẻ màn hình")
 		}
 		a.markDirty()
 	}
-	d.add("Window_24_Line", "Chỉ chia sẻ hình ảnh", "Mọi màn hình đều hiển thị. Mic giữ nguyên trạng thái.", func() { start(false) })
-	if runtime.GOOS == "windows" && !sample {
-		d.add("Speaker_s2_24_Filled", "Chia sẻ cả âm thanh hệ thống", "Gồm âm thanh cuộc gọi và thông báo, kể cả khi tắt mic", func() { start(true) })
-	} else {
-		d.add("Speaker_s2_24_Filled", "Không chia sẻ âm thanh hệ thống", "Tùy chọn này có trên cuộc gọi thật ở Windows", nil)
-	}
-	d.add("Close_24_Line", "Hủy", "", dismissSheet)
 }

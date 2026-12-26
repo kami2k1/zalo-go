@@ -506,12 +506,13 @@ func TestPhoneTransferStorageDomainSeparation(t *testing.T) {
 		t.Fatalf("server cloud history lookup mutated transfer state to %s", mgr.Snapshot().State)
 	}
 
-	// Verify documented CORE-GAP registry is non-empty and cites upstream evidence.
-	gaps := TransferCoreGaps()
-	if len(gaps) < 4 {
-		t.Fatalf("expected >=4 proven CORE-GAP records, got %d", len(gaps))
-	}
-	for _, g := range gaps {
+	// Every remaining gap should be traceable. Resolved contracts should
+	// disappear from this list as the matching implementations land.
+	for _, g := range TransferCoreGaps() {
+		switch g.ID {
+		case "CORE-GAP-TRANSFER-01", "CORE-GAP-TRANSFER-02", "CORE-GAP-TRANSFER-03":
+			t.Errorf("implemented core contract is still listed as missing: %s", g.ID)
+		}
 		if g.ID == "" || g.UpstreamEvidence == "" || g.CoreLocation == "" || g.ExpectedContract == "" {
 			t.Fatalf("incomplete CORE-GAP record: %+v", g)
 		}
@@ -843,11 +844,13 @@ func TestPhoneTransferV1PullMobileAndCrossDBHappyPath(t *testing.T) {
 		return resp, nil
 	}
 
-	snap, err := mgr.RunPhoneTransfer(t.Context(), PhoneTransferOptions{
-		Mode:        ModePhoneTransferV1,
-		SyncSession: "cross-sess-42",
-		FromSeq:     500,
-		MinSeq:      10,
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	snap, err := mgr.RunPhoneTransfer(ctx, PhoneTransferOptions{
+		Mode: ModePhoneTransferV1,
+		// The UI cannot know sync_session before PullMobileMsg returns it.
+		FromSeq: 500,
+		MinSeq:  10,
 	})
 	if err != nil {
 		t.Fatalf("RunPhoneTransfer V1 failed: %v", err)
@@ -863,6 +866,51 @@ func TestPhoneTransferV1PullMobileAndCrossDBHappyPath(t *testing.T) {
 		t.Fatalf("V1 imported message missing: msgs=%+v err=%v", msgs, err)
 	}
 	assertStagingEmpty(t, mgr.stagingDir)
+}
+
+func TestPhoneTransferV1UsesLatePushedChunkAfterCrossDBTransientError(t *testing.T) {
+	a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
+	aesKey := mustRandomAESKey(t)
+	var capturedPubKey string
+	api.onPullV1 = func(payload map[string]any) (json.RawMessage, error) {
+		capturedPubKey, _ = payload["public_key"].(string)
+		pkg := TransferPackagePayload{
+			Version: 1, Domain: DomainPhoneTransferPackage, AccountID: "10001",
+			SessionID: "late-crossdb", ChunkIndex: 0, TotalChunks: 1,
+			Messages: []TransferMessageEntry{{ThreadID: "u301", Message: inbox.Message{
+				ID: "v1-late-1", UID: "301", Text: "Đẩy trễ từ điện thoại", At: 1700000201000,
+			}}},
+		}
+		ct, desc := mustSealTestChunk(t, aesKey, capturedPubKey, pkg, "", false)
+		desc.InlineCipher = ct
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			ev, _ := json.Marshal(map[string]any{
+				"pc_name": "TEST-PC", "public_key": capturedPubKey, "user_action": 1,
+			})
+			mgr.HandleControlEvent("syncmsgmb", "user_confirm", ev)
+			time.Sleep(60 * time.Millisecond)
+			mgr.PushChunk(desc)
+		}()
+		return json.RawMessage(`{"sync_session":"late-crossdb"}`), nil
+	}
+	api.onGetCrossDB = func(map[string]any) (json.RawMessage, error) {
+		return nil, errors.New("mobile not ready yet")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	snap, err := mgr.RunPhoneTransfer(ctx, PhoneTransferOptions{Mode: ModePhoneTransferV1})
+	if err != nil {
+		t.Fatalf("late pushed V1 chunk should recover from transient GetCrossDB error: %v", err)
+	}
+	if snap.State != TransferCompleted || snap.ImportedMessages != 1 || snap.ReceivedChunks != 1 {
+		t.Fatalf("unexpected late-push snapshot: %+v", snap)
+	}
+	msgs, err := a.page(t.Context(), "u301", inbox.Message{})
+	if err != nil || len(msgs) != 1 || msgs[0].Text != "Đẩy trễ từ điện thoại" {
+		t.Fatalf("late-pushed message missing: msgs=%+v err=%v", msgs, err)
+	}
 }
 
 func TestPhoneTransferPCBackupRestoreHappyPathAndNoBackup(t *testing.T) {

@@ -665,6 +665,12 @@ func TestSyncKeepAliveStatusAndExtraRoutes(t *testing.T) {
 		if r.URL.Path == "/keepalive" && kaErr != nil {
 			return nil, kaErr
 		}
+		switch r.URL.Path {
+		case "/api/message/mforward":
+			return mockJSONResponse(r, `{"error_code":0,"data":{"success":[{"toUid":"55","msgId":"5001"},{"toUid":"56","msgId":"5002"}]}}`), nil
+		case "/api/group/mforward":
+			return mockJSONResponse(r, `{"error_code":0,"data":{"success":[{"grid":"44","msgId":"4001"},{"grid":"45","msgId":"4002"}]}}`), nil
+		}
 		return mockJSONResponse(r, `{"error_code":0,"data":{"msgId":"9007199254740997001","clientId":"cid-extra","statusInfos":[]}}`), nil
 	})
 	ctx, cancel := context.WithCancel(context.Background())

@@ -1,0 +1,98 @@
+package main
+
+import (
+	"github.com/kami2k1/zalo-api/model"
+	"zalo-go/internal/inbox"
+)
+
+// The SDL thread owns the hit list for each rendered window. A child chat
+// can have focus even while the main window is hidden in the tray.
+type chatReadView struct {
+	slot        int
+	row         inbox.Row
+	hits        []messageHit
+	low, bottom int
+	latest      bool
+}
+
+func (n *network) focusedReadView() (chatReadView, bool) {
+	if n == nil || groups == nil || screenLock.open() {
+		return chatReadView{}, false
+	}
+	for _, pc := range popoutChats {
+		if pc == nil || pc.sub == nil || pc.sub.closing || pc.sub.hidden || pc.sub.minimized || !pc.sub.focused {
+			continue
+		}
+		if pc.slot < 0 || pc.slot >= len(groups.rows) || groups.rows[pc.slot].ID != pc.threadID ||
+			!chatAccess(pc.threadID) || pc.comp.sheet != nil || len(pc.comp.menuItems) > 0 {
+			return chatReadView{}, false
+		}
+		v := chatReadView{slot: pc.slot, row: groups.rows[pc.slot], hits: pc.hits.hits, low: top, bottom: pc.hits.visibleBottom, latest: pc.atLatest()}
+		if len(pc.tl.board) > 0 {
+			v.low += 58
+		}
+		return v, !v.row.Left && !v.row.Blocked && v.bottom > v.low
+	}
+	if selected < 0 || selected >= len(groups.rows) || groups.rows[selected].ID != n.current || !mainChatExposed() {
+		return chatReadView{}, false
+	}
+	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, low: top, bottom: H - composerHeight(), latest: groups.atLatest()}
+	if len(groups.board) > 0 {
+		v.low += 58
+	}
+	return v, !v.row.Left && !v.row.Blocked && v.bottom > v.low
+}
+
+func (v chatReadView) visible(h messageHit) bool {
+	return h.h > 0 && h.y+h.h > v.low && h.y < v.bottom &&
+		(h.m.ThreadID == "" || h.m.ThreadID == v.row.ID.String()) && !h.m.Recalled && !h.m.Expired
+}
+
+func (v chatReadView) showsUnreadHead(h messageHit) bool {
+	if !v.visible(h) {
+		return false
+	}
+	mid, client := v.row.LastID, v.row.LastClientID
+	if v.row.LastRecalled && len(v.row.UnreadReceipts) > 0 {
+		// Recalled rows are hidden on disk. Opening at the bottom must
+		// still clear and acknowledge the last surviving incoming bubble.
+		last := v.row.UnreadReceipts[len(v.row.UnreadReceipts)-1]
+		mid, client = last.Global.String(), last.Client
+	}
+	return h.m.ID == mid && (client == "" || h.m.ClientID == client)
+}
+
+// Opening a cached conversation can precede its history query. Wait for the
+// latest bubble to reach the screen before clearing badges or sending seen.
+func (n *network) readPresentedChat() bool {
+	v, ok := n.focusedReadView()
+	if !ok || !v.latest || v.row.Unread == 0 || v.row.MarkOnly || v.row.LastID == "" || groups.store == nil {
+		return false
+	}
+	for _, h := range v.hits {
+		if !v.showsUnreadHead(h) {
+			continue
+		}
+		r := groups.store.ReadDisplayed(v.slot, v.row)
+		if r.ID == "" {
+			return false
+		}
+		n.queueUnreadSeen(r)
+		return true
+	}
+	return false
+}
+
+func (n *network) focusedSeenView() (chatReadView, bool) {
+	v, ok := n.focusedReadView()
+	return v, ok && !v.row.IsE2EE && !v.row.LastE2EE && !n.isE2EE(v.row.ID) && !isCloudOfMeThread(n.c, v.row.ID)
+}
+
+func (v chatReadView) visibleSeen(a *outgoingActivity, h messageHit) (receiptKey, incomingReceipt, bool) {
+	if h.m.Self || !v.visible(h) {
+		return receiptKey{}, incomingReceipt{}, false
+	}
+	k := receiptKey{v.row.ID, model.ID(h.m.ID)}
+	pending, ok := a.pending[k]
+	return k, pending, ok && h.m.ClientID == pending.msg.Client
+}

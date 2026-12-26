@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -96,23 +97,37 @@ type persistedQuote struct {
 	Plain    bool   `json:"plain,omitempty"`
 }
 
+// model.Message implements the server wire format and deliberately omits
+// decoded local presentation fields. Keep them for retries after a restart.
+type persistedForwardEcho struct {
+	MsgType    model.MsgType     `json:"msgType"`
+	Text       string            `json:"text,omitempty"`
+	RawContent json.RawMessage   `json:"content,omitempty"`
+	Attachment *model.Attachment `json:"attachment,omitempty"`
+	Link       *model.LinkCard   `json:"link,omitempty"`
+}
+
 type persistedOutboxItem struct {
-	LocalID  string            `json:"lid"`
-	ClientID string            `json:"cid,omitempty"`
-	Action   string            `json:"act"`
-	ThreadID model.ID          `json:"tid"`
-	Direct   bool              `json:"direct,omitempty"`
-	Text     string            `json:"text"`
-	Styles   []model.StyleSpan `json:"styles,omitempty"`
-	Mentions []model.Mention   `json:"mentions,omitempty"`
-	Urgency  model.Urgency     `json:"urgency,omitempty"`
-	Quote    *persistedQuote   `json:"quote,omitempty"`
-	At       int64             `json:"at"`
-	Failed   bool              `json:"failed,omitempty"`
-	ErrKind  sendFailureKind   `json:"errKind,omitempty"`
-	ErrText  string            `json:"errText,omitempty"`
-	Attempts int               `json:"attempts,omitempty"`
-	Updated  int64             `json:"updated,omitempty"`
+	ForwardType int                   `json:"forwardType,omitempty"`
+	ForwardInfo string                `json:"forwardInfo,omitempty"`
+	ForwardEcho *persistedForwardEcho `json:"forwardEcho,omitempty"`
+	TTL         int64                 `json:"ttl,omitempty"`
+	LocalID     string                `json:"lid"`
+	ClientID    string                `json:"cid,omitempty"`
+	Action      string                `json:"act"`
+	ThreadID    model.ID              `json:"tid"`
+	Direct      bool                  `json:"direct,omitempty"`
+	Text        string                `json:"text"`
+	Styles      []model.StyleSpan     `json:"styles,omitempty"`
+	Mentions    []model.Mention       `json:"mentions,omitempty"`
+	Urgency     model.Urgency         `json:"urgency,omitempty"`
+	Quote       *persistedQuote       `json:"quote,omitempty"`
+	At          int64                 `json:"at"`
+	Failed      bool                  `json:"failed,omitempty"`
+	ErrKind     sendFailureKind       `json:"errKind,omitempty"`
+	ErrText     string                `json:"errText,omitempty"`
+	Attempts    int                   `json:"attempts,omitempty"`
+	Updated     int64                 `json:"updated,omitempty"`
 }
 
 func deliveryLabel(st deliveryState) string {
@@ -841,6 +856,13 @@ func (n *network) pendingPage(id model.ID, history []inbox.Message) []inbox.Mess
 			At:        p.at,
 			Extra:     ex.Encode(),
 		}
+		if echo := p.op.forwardEcho; p.op.action == "forward" && echo != nil {
+			card := inbox.FromModel(*echo, tid, true)
+			m.Plain, m.Extra, m.Thumb = card.Plain, card.Extra, card.Thumb
+			if card.Text != "" {
+				m.Text = card.Text
+			}
+		}
 		if p.op.m.ID != "" {
 			if lbl := quotePreviewLabel(p.op.m); lbl != "" {
 				m.Quote = lbl
@@ -927,28 +949,35 @@ func (n *network) saveOutboxParts(savePending, saveDelivery bool) error {
 	if savePending {
 		var pending []persistedOutboxItem
 		for _, p := range n.outbox {
-			if p.op.localID == "" || p.op.id == "" || p.op.text == "" {
+			if p.op.localID == "" || p.op.id == "" || p.op.text == "" && p.op.forwardMsgInfo == "" {
 				continue
 			}
 			if p.op.action != "send" && p.op.action != "forward" {
 				continue
 			}
 			item := persistedOutboxItem{
-				LocalID:  p.op.localID,
-				ClientID: p.op.clientID,
-				Action:   p.op.action,
-				ThreadID: p.op.id,
-				Direct:   p.op.direct,
-				Text:     p.op.text,
-				Styles:   slices.Clone(p.op.styles),
-				Mentions: slices.Clone(p.op.mentions),
-				Urgency:  p.op.urgency,
-				At:       p.at,
-				Failed:   p.failed,
-				ErrKind:  p.errKind,
-				ErrText:  p.errText,
-				Attempts: p.attempts,
-				Updated:  p.updated,
+				ForwardType: p.op.forwardMsgType,
+				ForwardInfo: p.op.forwardMsgInfo,
+				TTL:         p.op.ttl,
+				LocalID:     p.op.localID,
+				ClientID:    p.op.clientID,
+				Action:      p.op.action,
+				ThreadID:    p.op.id,
+				Direct:      p.op.direct,
+				Text:        p.op.text,
+				Styles:      slices.Clone(p.op.styles),
+				Mentions:    slices.Clone(p.op.mentions),
+				Urgency:     p.op.urgency,
+				At:          p.at,
+				Failed:      p.failed,
+				ErrKind:     p.errKind,
+				ErrText:     p.errText,
+				Attempts:    p.attempts,
+				Updated:     p.updated,
+			}
+			if echo := p.op.forwardEcho; echo != nil {
+				item.ForwardEcho = &persistedForwardEcho{MsgType: echo.MsgType, Text: echo.Content,
+					RawContent: echo.RawContent, Attachment: echo.Attachment, Link: echo.Link}
 			}
 			if p.op.m.ID != "" {
 				item.Quote = &persistedQuote{
@@ -1062,7 +1091,7 @@ func (n *network) restoreOutbox() error {
 	}
 	for _, it := range items {
 		tid := normalizeOutboxThread(it.ThreadID)
-		if it.LocalID == "" || tid == "" || it.Text == "" {
+		if it.LocalID == "" || tid == "" || it.Text == "" && it.ForwardInfo == "" {
 			continue
 		}
 		cid := it.ClientID
@@ -1079,13 +1108,23 @@ func (n *network) restoreOutbox() error {
 			n.outboxClock = parsed
 		}
 		op := operation{
-			localID:  it.LocalID,
-			clientID: cid,
-			action:   it.Action,
-			id:       it.ThreadID,
-			direct:   it.Direct || strings.HasPrefix(it.ThreadID.String(), "u"),
-			text:     it.Text,
-			richText: richText{styles: it.Styles, mentions: it.Mentions, urgency: it.Urgency},
+			forwardMsgType: it.ForwardType,
+			forwardMsgInfo: it.ForwardInfo,
+			ttl:            it.TTL,
+			localID:        it.LocalID,
+			clientID:       cid,
+			action:         it.Action,
+			id:             it.ThreadID,
+			direct:         it.Direct || strings.HasPrefix(it.ThreadID.String(), "u"),
+			text:           it.Text,
+			richText:       richText{styles: it.Styles, mentions: it.Mentions, urgency: it.Urgency},
+		}
+		if echo := it.ForwardEcho; echo != nil {
+			op.forwardEcho = &model.Message{MsgType: echo.MsgType, Content: echo.Text,
+				RawContent: echo.RawContent, Attachment: echo.Attachment, Link: echo.Link}
+			if op.forwardEcho.Content == "" {
+				op.forwardEcho.Content = op.text
+			}
 		}
 		if op.action == "" {
 			op.action = "send"

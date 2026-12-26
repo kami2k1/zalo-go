@@ -122,6 +122,12 @@ func loadProfile(ctx context.Context, c *zalo.Client, s *inbox.Store, out chan<-
 			}
 			s.DescribeFriend(f.UID, name, avt)
 			s.SetBlocked("u"+f.UID, false)
+			cardName := strings.TrimSpace(f.ZaloName)
+			if cardName == "" {
+				cardName = name
+			}
+			phone, _ := normalizePhoneTarget(strings.Join(strings.Fields(f.PhoneNumber), ""))
+			s.SetFriendCard(f.UID, cardName, phone)
 		}
 		if len(friends) < 100 || prev == len(seen) {
 			debug.FreeOSMemory()
@@ -154,39 +160,68 @@ func formatPreloadCursorKey(id model.ID) string {
 }
 
 type preloadCursorEntry struct {
-	key   string
-	msgID string
-	at    int64
+	key     string
+	msgID   string
+	cloudID string
+	at      int64
 }
 
-// preloadLastMsgCursors builds the real Zalo PC threadIdLocalMsgId map
-// ("<groupId>_1": lastMsgId, "<uid>_0": lastMsgId) from inbox.Store and the
-// local encrypted archive so Conv.GetLastMsgs reconciles against local state.
-func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) map[string]string {
-	const maxPreloadCursors = 200
+// The renderer's max_preload_msg limits the request, not local gap recovery
+// (compact-app-pc.pretty.js:184571-184602, 340987, 602342).
+const maxPreloadCursors = 40
+
+type preloadSnapshot struct {
+	wire, local map[string]string
+	store       *inbox.Store
+	archive     *archive
+	ctx         context.Context
+}
+
+func (p preloadSnapshot) before(id model.ID) string {
+	key := formatPreloadCursorKey(id)
+	if mid, known := p.local[key]; known || p.local == nil || key == "" {
+		return mid
+	}
+	// The directory scan can still be running when HTTP returns. Resolve a
+	// cold thread before its incoming preview advances the archive head.
+	id = model.ID(id.StripGroupPrefix())
+	var mid string
+	if p.store != nil {
+		mid = p.store.ReplayCursor(id)
+	}
+	if mid == "" && p.archive != nil && p.ctx.Err() == nil {
+		if page, err := p.archive.windowLimit(p.ctx, id, inbox.Message{}, false, 1); err == nil && len(page) == 1 {
+			mid = page[0].GlobalMsgID()
+		}
+	}
+	p.local[key] = mid
+	return mid
+}
+
+func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) preloadSnapshot {
 	byKey := make(map[string]preloadCursorEntry)
-	record := func(id model.ID, msgID string, at int64) {
+	record := func(id model.ID, msgID, cloudID string, at int64) {
 		key := formatPreloadCursorKey(id)
 		msgID = strings.TrimSpace(msgID)
+		cloudID = strings.TrimSpace(cloudID)
+		if cloudID == "" || cloudID == "0" || len(cloudID) > 128 {
+			cloudID = msgID
+		}
 		if key == "" || msgID == "" || msgID == "0" || len(msgID) > 128 {
 			return
 		}
 		if cur, exists := byKey[key]; exists {
-			if at < cur.at || (at == cur.at && compareMID(msgID, cur.msgID) <= 0) {
+			if at < cur.at || (at == cur.at && compareMID(cloudID, cur.cloudID) <= 0) {
 				return
 			}
 		}
-		byKey[key] = preloadCursorEntry{key: key, msgID: msgID, at: at}
+		byKey[key] = preloadCursorEntry{key: key, msgID: msgID, cloudID: cloudID, at: at}
 	}
 	if s != nil {
 		rows, _, _ := s.Snapshot(nil, nil)
 		for _, r := range rows {
-			if r.ID != "" && r.LastID != "" {
-				mid := r.LastID
-				if r.LastGlobalID != "" {
-					mid = r.LastGlobalID
-				}
-				record(r.ID, mid, r.At)
+			if r.ID != "" && r.LastID != "" && !r.LastTransient && !r.LastRecalled && !r.LastE2EE {
+				record(r.ID, r.LastID, r.LastGlobalID, r.At)
 			}
 		}
 	}
@@ -222,16 +257,19 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) map[
 				if unmarshalErr != nil {
 					continue
 				}
-				record(id, m.GlobalMsgID(), max(ts, m.At))
+				if !m.Transient && !m.Expired && !m.Recalled {
+					record(id, m.ID, m.GlobalID, max(ts, m.At))
+				}
 			}
 		}
 	}
-	if len(byKey) == 0 {
-		return map[string]string{}
-	}
+	snapshot := preloadSnapshot{wire: make(map[string]string), local: make(map[string]string, len(byKey)), store: s, archive: a, ctx: ctx}
 	entries := make([]preloadCursorEntry, 0, len(byKey))
 	for _, e := range byKey {
 		entries = append(entries, e)
+		// ReceiveNewMsg caches payload.msgId for threadIdLocalMsgId
+		// (184550-184590). Cloud history alone paginates using globalMsgId.
+		snapshot.local[e.key] = e.cloudID
 	}
 	slices.SortStableFunc(entries, func(a, b preloadCursorEntry) int {
 		if a.at > b.at {
@@ -245,11 +283,10 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) map[
 	if len(entries) > maxPreloadCursors {
 		entries = entries[:maxPreloadCursors]
 	}
-	out := make(map[string]string, len(entries))
 	for _, e := range entries {
-		out[e.key] = e.msgID
+		snapshot.wire[e.key] = e.msgID
 	}
-	return out
+	return snapshot
 }
 
 func preload(ctx context.Context, c *zalo.Client, s *inbox.Store) bool {
@@ -263,11 +300,11 @@ func preloadWithArchive(ctx context.Context, c *zalo.Client, s *inbox.Store, a *
 	req, cancel := context.WithTimeout(ctx, 16*time.Second)
 	defer cancel()
 	cursors := preloadLastMsgCursors(req, s, a)
-	data, e := c.Conv.GetLastMsgs(req, cursors)
+	data, e := c.Conv.GetLastMsgs(req, cursors.wire)
 	if e != nil {
 		return false
 	}
-	return applyPreviewsAfter(data, c.SelfID(), cloudOfMeUID(c), s, cursors).valid
+	return applyPreviewsSnapshot(data, c.SelfID(), cloudOfMeUID(c), s, cursors).valid
 }
 func jsonRawTruthy(raw json.RawMessage) bool {
 	s := strings.TrimSpace(string(raw))
@@ -307,11 +344,18 @@ func applyPreviewsWithCloud(raw json.RawMessage, self, sendToMe model.ID, s *inb
 	applyPreviewsAfter(raw, self, sendToMe, s, nil)
 }
 func applyPreviewsAfter(raw json.RawMessage, self, sendToMe model.ID, s *inbox.Store, cursors map[string]string) (result previewResult) {
+	return applyPreviewsSnapshot(raw, self, sendToMe, s, preloadSnapshot{local: cursors})
+}
+
+func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbox.Store, cursors preloadSnapshot) (result previewResult) {
 	var batch struct {
 		AllMsgs      []model.Message
 		GroupMsgs    []model.Message
 		Msgs         []model.Message
 		PageMsgs     []model.Message
+		Seens        []json.RawMessage
+		Delivereds   []json.RawMessage
+		GroupSeens   []json.RawMessage
 		ClearUnreads []struct {
 			IDTo      model.ID        `json:"idTo"`
 			IsGroup   json.RawMessage `json:"isGroup"`
@@ -320,7 +364,8 @@ func applyPreviewsAfter(raw json.RawMessage, self, sendToMe model.ID, s *inbox.S
 			Scope     json.RawMessage `json:"sct"`
 		} `json:"clearUnreads"`
 	}
-	if json.Unmarshal(decodeObject(raw), &batch) != nil {
+	data := bytes.TrimSpace(decodeObject(raw))
+	if len(data) == 0 || data[0] != '{' || json.Unmarshal(data, &batch) != nil {
 		return
 	}
 	result.valid = true
@@ -344,7 +389,7 @@ func applyPreviewsAfter(raw json.RawMessage, self, sendToMe model.ID, s *inbox.S
 		} else {
 			tid = resolvePreviewDirectThread(model.ID(rawID), self, sendToMe, true)
 		}
-		if tid != "" && tid != "0" {
+		if tid != "" && tid != "0" && validID(cu.LastMsgID) {
 			s.ClearUnreadUpTo(tid, cu.LastMsgID.String())
 		}
 	}
@@ -413,9 +458,9 @@ func applyPreviewsAfter(raw json.RawMessage, self, sendToMe model.ID, s *inbox.S
 			continue
 		}
 		ev := event.GroupMessage{GroupID: id, Message: m, IsSelf: mine}
-		if cursors != nil && !item.page {
+		if cursors.local != nil && !item.page {
 			result.received++
-			cursor := cursors[formatPreloadCursorKey(id)]
+			cursor := cursors.before(id)
 			mid := m.GlobalMsgID.String()
 			if mid == "" || mid == "0" {
 				mid = m.MsgID.String()
@@ -431,6 +476,36 @@ func applyPreviewsAfter(raw json.RawMessage, self, sendToMe model.ID, s *inbox.S
 			}
 		} else {
 			s.Backfill(ev)
+		}
+	}
+	// The PC preloader forwards statusMap.seen and deliverProcessData along
+	// with messages (724577). Apply them after insertion so a first-login
+	// status also reaches the archive sink. Never clear our own unread here.
+	for _, set := range []struct {
+		items       []json.RawMessage
+		group, seen bool
+	}{{batch.Seens, false, true}, {batch.Delivereds, false, false}, {batch.GroupSeens, true, true}} {
+		for _, raw := range set.items {
+			r, ok := zalo.DecodeMessageReceipt(raw, self, set.group, set.seen)
+			if !ok {
+				continue
+			}
+			id := model.ID(r.ConvID.StripGroupPrefix())
+			if !r.IsGroup {
+				id = resolvePreviewDirectThread(r.ConvID, self, sendToMe, true)
+			}
+			if !validID(model.ID(strings.TrimPrefix(id.String(), "u"))) {
+				continue
+			}
+			mid := r.MsgID
+			if mid.IsEmpty() || mid == "0" {
+				mid = model.ID(r.CliMsgID)
+			}
+			status := inbox.StatusDelivered
+			if r.Seen {
+				status = inbox.StatusSeen
+			}
+			s.MarkStatusUpTo(id, mid, r.Timestamp, status)
 		}
 	}
 	return result

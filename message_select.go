@@ -221,7 +221,8 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 		return 0, "", model.Message{}, errors.New("message cannot be forwarded")
 	}
 	kind := messageKind(m)
-	c := m.Card()
+	details := m.Details()
+	c := details.Card(m)
 	encode := func(obj map[string]any) (string, error) {
 		b, e := json.Marshal(obj)
 		return string(b), e
@@ -235,9 +236,13 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 		}, e
 
 	case model.MsgTypePhoto:
-		ori := c.HDURL
+		raw := boardObject(details.Payload)
+		ori := field(raw, "oriUrl", "originalUrl", "href")
 		if ori == "" {
 			ori = c.URL
+		}
+		if ori == "" {
+			ori = c.HDURL
 		}
 		if ori == "" {
 			ori = c.Thumbnail
@@ -248,9 +253,10 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 		}
 		capText := messageCaption(m)
 		payload := map[string]any{
-			"url":      ori,
+			"photoId":  m.ID,
 			"oriUrl":   ori,
 			"thumbUrl": thumb,
+			"hdUrl":    c.HDURL,
 			"title":    capText,
 		}
 		if c.Width > 0 {
@@ -273,13 +279,19 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 
 	case model.MsgTypeVideo:
 		capText := messageCaption(m)
+		videoURL := c.URL
+		if ori := field(boardObject(details.Payload), "oriUrl"); mediaURL(ori) {
+			videoURL = ori
+		}
 		payload := map[string]any{
-			"videoUrl": c.URL,
+			"videoUrl": videoURL,
 			"thumbUrl": c.Thumbnail,
 			"title":    capText,
+			"duration": max(1, c.DurationMS),
 		}
-		if c.DurationMS > 0 {
-			payload["duration"] = c.DurationMS
+		params := boardObject(boardObject(details.Payload)["params"])
+		if rotation := boardNumber(params, "video_rotation", 0); rotation != 0 {
+			payload["videoRotation"] = rotation
 		}
 		if c.Width > 0 {
 			payload["width"] = c.Width
@@ -297,7 +309,7 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 			Attachment: &model.Attachment{
 				Title:       capText,
 				Description: capText,
-				Href:        c.URL,
+				Href:        videoURL,
 				Thumb:       c.Thumbnail,
 			},
 		}, e
@@ -308,11 +320,12 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 			name = c.Title
 		}
 		payload := map[string]any{
-			"url":      c.URL,
-			"fileName": name,
+			"url":       c.URL,
+			"fileName":  name,
+			"extension": c.FileExt,
 		}
 		if c.Size > 0 {
-			payload["fileSize"] = c.Size
+			payload["size"] = c.Size
 		}
 		if c.Checksum != "" {
 			payload["checksum"] = c.Checksum
@@ -329,27 +342,19 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 
 	case model.MsgTypeVoice:
 		voiceURL := c.URL
-		dur := c.DurationMS
-		size := c.Size
-		if c.Voice != nil {
-			if voiceURL == "" {
-				voiceURL = c.Voice.URL
-			}
-			if dur == 0 {
-				dur = c.Voice.DurationMS
-			}
-			if size == 0 {
-				size = c.Voice.Size
-			}
+		if voiceURL == "" && c.Voice != nil {
+			voiceURL = c.Voice.URL
 		}
 		payload := map[string]any{
 			"voiceUrl": voiceURL,
 		}
-		if dur > 0 {
-			payload["duration"] = dur
+		raw := boardObject(details.Payload)
+		m4a := field(boardObject(raw["params"]), "m4a", "m4aUrl")
+		if m4a == "" {
+			m4a = field(raw, "m4aUrl", "m4a")
 		}
-		if size > 0 {
-			payload["size"] = size
+		if mediaURL(m4a) {
+			payload["m4aUrl"] = m4a
 		}
 		info, e := encode(payload)
 		return forwardTypeVoice, info, model.Message{
@@ -361,7 +366,10 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 		}, e
 
 	case model.MsgTypeGIF:
-		href := c.AnimURL
+		href := field(boardObject(details.Payload), "normalUrl")
+		if href == "" {
+			href = c.AnimURL
+		}
 		if href == "" {
 			href = c.URL
 		}
@@ -374,7 +382,8 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 		}
 		payload := map[string]any{
 			"href":     href,
-			"url":      href,
+			"hdUrl":    c.HDURL,
+			"msg":      c.Title,
 			"thumbUrl": thumb,
 		}
 		if c.Width > 0 {
@@ -394,54 +403,24 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 		}, e
 
 	case model.MsgTypeSticker:
-		payload := map[string]any{}
-		if c.Sticker != nil {
-			if c.Sticker.StickerID != "" {
-				if n, err := strconv.ParseInt(c.Sticker.StickerID.String(), 10, 64); err == nil {
-					payload["emoId"] = n
-				} else {
-					payload["emoId"] = c.Sticker.StickerID.String()
-				}
-			}
-			if c.Sticker.CateID != "" {
-				if n, err := strconv.ParseInt(c.Sticker.CateID.String(), 10, 64); err == nil {
-					payload["cateId"] = n
-				} else {
-					payload["cateId"] = c.Sticker.CateID.String()
-				}
-			}
-			if c.Sticker.Type > 0 {
-				payload["type"] = c.Sticker.Type
-			}
+		if c.Sticker == nil || c.Sticker.StickerID.IsEmpty() || c.Sticker.StickerID == "0" {
+			return 0, "", model.Message{}, errors.New("missing sticker ID")
 		}
-		if _, has := payload["emoId"]; !has {
-			var raw map[string]any
-			if len(c.RawPayload) > 0 && json.Unmarshal(c.RawPayload, &raw) == nil {
-				for _, k := range []string{"id", "stickerId", "emoId"} {
-					if v, ok := raw[k]; ok {
-						payload["emoId"] = v
-						break
-					}
-				}
-				for _, k := range []string{"catId", "cateId"} {
-					if v, ok := raw[k]; ok {
-						payload["cateId"] = v
-						break
-					}
-				}
-				if v, ok := raw["type"]; ok {
-					payload["type"] = v
-				}
-			}
+		st := c.Sticker
+		payload := map[string]any{"emoId": stickerWireID(st.StickerID), "catId": stickerWireID(st.CateID), "type": st.Type, "extInfo": ""}
+		raw := boardObject(details.Payload)
+		ext := raw["extInfo"]
+		if len(ext) == 0 {
+			ext = boardObject(raw["params"])["extInfo"]
 		}
-		if _, has := payload["emoId"]; !has {
-			payload["emoId"] = 0
+		if len(ext) > 0 && string(ext) != "null" {
+			payload["extInfo"] = ext
 		}
 		info, e := encode(payload)
 		return forwardTypeSticker, info, model.Message{
 			MsgType:    model.MsgTypeSticker,
 			Content:    m.Text,
-			RawContent: slices.Clone(c.RawPayload),
+			RawContent: slices.Clone(details.Payload),
 		}, e
 
 	case model.MsgTypeLink:
@@ -455,77 +434,84 @@ func buildForwardPayload(m inbox.Message) (msgType int, msgInfo string, echo mod
 		if title == "" {
 			title = href
 		}
-		payload := map[string]any{
-			"link":      href,
-			"linkTitle": title,
-			"linkDesc":  c.Description,
-			"linkThumb": c.Thumbnail,
-			"message":   m.Text,
+		media := forwardLinkMedia(details.Payload)
+		linkType := int(boardNumber(boardObject(details.Payload), "type", boardNumber(boardObject([]byte(media)), "type", 0)))
+		info, e := json.Marshal(forwardLinkInfo{URL: href, Title: href, Description: c.Description, Thumbnail: c.Thumbnail, Media: media, Message: title, Type: linkType})
+		card, _ := json.Marshal(map[string]any{"href": href, "title": title, "description": c.Description, "thumb": c.Thumbnail, "params": media})
+		echoType := model.MsgTypeLink
+		if u, ok := parseWebAddress(href); ok && u.Hostname() == catalogShareSource && c.ProductID != "" {
+			echoType = inbox.MsgTypeProduct
 		}
-		info, e := encode(payload)
-		return forwardTypeLink, info, model.Message{
-			MsgType: model.MsgTypeLink,
-			Content: m.Text,
+		return forwardTypeLink, string(info), model.Message{
+			MsgType:    echoType,
+			Content:    m.Text,
+			RawContent: card,
 			Link: &model.LinkCard{
 				URL:         href,
 				Title:       title,
 				Description: c.Description,
 				ThumbURL:    c.Thumbnail,
+				MediaJSON:   media,
 			},
 		}, e
 
 	case model.MsgTypeContact:
 		uid := c.ContactID
-		name := c.Title
-		avatar := c.Thumbnail
-		phone := contactCardPhone(m)
+		// Ordinary contacts use forward type 6. The renderer only sends
+		// contactUid and any QR/phone the sender chose to include. Keep
+		// display names and the avatar in the local echo.
+		payload := map[string]any{}
 		if c.Contact != nil {
 			if uid == "" {
 				uid = c.Contact.UID
 			}
-			if name == "" {
-				name = c.Contact.Name
-			}
-			if avatar == "" {
-				avatar = c.Contact.Avatar
+			if c.Contact.QRCodeURL != "" {
+				payload["qrCodeUrl"] = c.Contact.QRCodeURL
 			}
 		}
-		payload := map[string]any{
-			"contactUid": uid.String(),
-			"name":       name,
-		}
-		if phone != "" {
+		payload["contactUid"] = uid.String()
+		raw := details.Payload
+		if c.Contact != nil && c.Contact.IsOA {
+			// Presence of oaShortLink also identifies OA cards without a short
+			// link after an outbox restart. Never include a personal number.
+			payload["oaShortLink"] = c.Contact.OAShortLink
+			desc, _ := json.Marshal(map[string]string{"qrCodeUrl": c.Contact.QRCodeURL, "oaShortLink": c.Contact.OAShortLink})
+			raw, _ = json.Marshal(map[string]string{"action": "recommened.vip", "params": uid.String(),
+				"title": c.Title, "thumb": c.Thumbnail, "description": string(desc)})
+		} else if phone := contactCardPhone(m); phone != "" {
 			payload["phone"] = phone
-		}
-		if avatar != "" {
-			payload["avatar"] = avatar
 		}
 		info, e := encode(payload)
 		return forwardTypeContact, info, model.Message{
 			MsgType:    model.MsgTypeContact,
 			Content:    m.Text,
-			RawContent: slices.Clone(c.RawPayload),
+			RawContent: slices.Clone(raw),
 		}, e
 
 	case model.MsgTypeLocation:
-		addr := c.Address
-		if addr == "" {
-			addr = c.Title
-		}
 		payload := map[string]any{
 			"lat":     c.Latitude,
 			"lon":     c.Longitude,
-			"name":    c.Title,
-			"address": addr,
+			"title":   c.Title,
+			"desc":    c.Address,
+			"appId":   "",
+			"placeId": c.PlaceID,
 		}
 		info, e := encode(payload)
 		return forwardTypeLocation, info, model.Message{
 			MsgType:    model.MsgTypeLocation,
 			Content:    m.Text,
-			RawContent: slices.Clone(c.RawPayload),
+			RawContent: slices.Clone(details.Payload),
 		}, e
 	}
 	return 0, "", model.Message{}, errors.New("unsupported forward type")
+}
+
+func stickerWireID(id model.ID) any {
+	if n, err := strconv.ParseInt(id.String(), 10, 64); err == nil {
+		return n
+	}
+	return id.String()
 }
 
 func buildForwardOperation(target inbox.Row, m inbox.Message) (operation, model.Message, error) {
@@ -545,13 +531,17 @@ func buildForwardOperation(target inbox.Row, m inbox.Message) (operation, model.
 		op.styles = m.Details().Styles
 		return op, echo, nil
 	}
+	if msgType == forwardTypeLink && echo.Link != nil {
+		op.text = echo.Link.Title
+	}
 	op.forwardMsgType = msgType
 	op.forwardMsgInfo = msgInfo
+	op.forwardEcho = &echo
 	return op, echo, nil
 }
 
 func buildMultiTargetForwardOp(targets []inbox.Row, m inbox.Message) (operation, error) {
-	if len(targets) == 0 {
+	if len(targets) == 0 || len(targets) > forwardRecipientLimit {
 		return operation{}, errors.New("no forward targets")
 	}
 	msgType, msgInfo, _, err := buildForwardPayload(m)
@@ -560,17 +550,23 @@ func buildMultiTargetForwardOp(targets []inbox.Row, m inbox.Message) (operation,
 	}
 	direct := targets[0].Direct
 	ids := make([]model.ID, 0, len(targets))
+	seen := make(map[model.ID]bool, len(targets))
 	for _, t := range targets {
 		if t.Direct != direct {
 			return operation{}, errors.New("mixed direct and group targets")
 		}
-		if t.Left || t.ID == "" {
-			continue
+		if t.Left || t.Blocked || t.IsE2EE || t.LastE2EE || t.ID == "" || seen[t.ID] {
+			return operation{}, errors.New("invalid or duplicate forward recipient")
 		}
+		seen[t.ID] = true
 		ids = append(ids, t.ID)
 	}
-	if len(ids) == 0 {
-		return operation{}, errors.New("no valid forward targets")
+	if len(ids) == 1 {
+		op, _, err := buildForwardOperation(targets[0], m)
+		return op, err
+	}
+	if msgType != forwardTypeText && msgType != forwardTypeSticker && msgType != forwardTypeLink {
+		return operation{}, errors.New("this message must be forwarded one recipient at a time")
 	}
 	return operation{
 		action:         "forward",
@@ -584,199 +580,9 @@ func buildMultiTargetForwardOp(targets []inbox.Row, m inbox.Message) (operation,
 }
 
 func (s *messageSelection) forward() {
-	if blockSharingActive(s.thread) {
-		notice(blockSharingBlockedNotice)
-		return
+	if s != nil {
+		openForwardDialog(s.thread, s.ordered(), s, nil)
 	}
-	list := s.ordered()
-	if len(list) == 0 {
-		return
-	}
-	now := time.Now().UnixMilli()
-	for _, m := range list {
-		if !canForwardMessage(m, false, now) {
-			notice("Có tin nhắn không thể chuyển tiếp")
-			return
-		}
-	}
-	s.openForwardPicker(list, false, nil)
-}
-
-func (s *messageSelection) openForwardPicker(list []inbox.Message, multi bool, picked map[int]bool) {
-	if picked == nil {
-		picked = map[int]bool{}
-	}
-	var back func()
-	if multi {
-		back = func() { s.openForwardPicker(list, false, nil) }
-	}
-	d := newSheet("Chuyển tiếp tin nhắn", back)
-	d.hint, d.search = "Tìm người hoặc nhóm", true
-	if online != nil {
-		if multi {
-			d.add("Share_24_Line", fmt.Sprintf("Gửi tới %d hội thoại đã chọn", len(picked)), fmt.Sprintf("Tổng cộng %d tin", len(list)), func() {
-				if len(picked) == 0 {
-					notice("Chọn ít nhất một hội thoại")
-					return
-				}
-				var slots []int
-				for _, idx := range groups.order {
-					if picked[idx] && idx < len(groups.rows) && !groups.rows[idx].Left && !hiddenChat(groups.rows[idx].ID) {
-						slots = append(slots, idx)
-					}
-				}
-				if len(slots) == 0 {
-					return
-				}
-				confirm("Chuyển tiếp tin nhắn", fmt.Sprintf("Chuyển tiếp %d tin tới %d hội thoại?", len(list), len(slots)), func() {
-					if d != sheet {
-						return
-					}
-					dismissSheet()
-					s.performMultiTargetForward(slots, list)
-				})
-			})
-		} else {
-			d.add("Multicheck_24_Line", "Chọn nhiều người nhận", "Chuyển tiếp đồng thời tới nhiều hội thoại", func() {
-				s.openForwardPicker(list, true, map[int]bool{})
-			})
-		}
-	}
-	for _, i := range groups.order {
-		slot := i
-		target := groups.rows[slot]
-		if hiddenChat(target.ID) || target.Left || target.ID == s.thread {
-			continue
-		}
-		name := people[slot].name
-		if multi {
-			icon := "icn-todo-list-checkbox-empty"
-			if picked[slot] {
-				icon = "icn-todo-list-checkbox-checked"
-			}
-			d.add(icon, name, "", func() {
-				if picked[slot] {
-					delete(picked, slot)
-				} else {
-					picked[slot] = true
-				}
-				scroll := d.scroll
-				s.openForwardPicker(list, true, picked)
-				if sheet != nil {
-					sheet.scroll = scroll
-				}
-			})
-			continue
-		}
-		d.add("Share_24_Line", name, "", func() {
-			confirm("Chuyển tiếp tin nhắn", fmt.Sprintf("Gửi riêng từng tin theo thứ tự thời gian tới %s? Tổng cộng %d tin.", name, len(list)), func() {
-				if slot >= len(groups.rows) || groups.rows[slot].ID != target.ID || groups.rows[slot].Left || d != sheet {
-					return
-				}
-				dismissSheet()
-				s.performBatch("forward", slot, list)
-			})
-		})
-	}
-}
-
-func (s *messageSelection) performMultiTargetForward(slots []int, list []inbox.Message) {
-	if online == nil || !groups.picking() || groups.selection != s || len(slots) == 0 {
-		return
-	}
-	if blockSharingActive(s.thread) {
-		notice(blockSharingBlockedNotice)
-		return
-	}
-	if len(slots) == 1 {
-		s.performBatch("forward", slots[0], list)
-		return
-	}
-	latest := s.ordered()
-	if len(latest) != len(list) {
-		notice("Danh sách tin đã thay đổi. Hãy chọn lại.")
-		return
-	}
-	var directRows, groupRows []inbox.Row
-	for _, slot := range slots {
-		if slot < 0 || slot >= len(groups.rows) || groups.rows[slot].Left {
-			continue
-		}
-		r := groups.rows[slot]
-		if r.Direct {
-			directRows = append(directRows, r)
-		} else {
-			groupRows = append(groupRows, r)
-		}
-	}
-	if len(directRows)+len(groupRows) == 0 {
-		return
-	}
-	d := newSheet("Chuyển tiếp tin nhắn", nil)
-	d.add("icon-outline-sync", "Đang chuyển tiếp…", fmt.Sprintf("%d tin tới %d hội thoại", len(latest), len(directRows)+len(groupRows)), nil)
-	d.ok = "Dừng"
-	progress := make(chan string, 1)
-	d.progress = progress
-	ctx, stop := context.WithCancel(online.ctx)
-	d.interrupt = stop
-	n := online
-	srcID := s.thread
-	d.asyncFor(true, 5*time.Minute, func(job context.Context, c *zalo.Client) (func(), error) {
-		defer stop()
-		stopTimeout := context.AfterFunc(job, stop)
-		defer stopTimeout()
-		completed := 0
-		for i, m := range latest {
-			if ctx.Err() != nil || blockSharingActive(srcID) {
-				break
-			}
-			okItem := true
-			for _, bucket := range [][]inbox.Row{directRows, groupRows} {
-				if len(bucket) == 0 {
-					continue
-				}
-				op, err := buildMultiTargetForwardOp(bucket, m)
-				if err != nil {
-					okItem = false
-					break
-				}
-				req, cancel := context.WithTimeout(ctx, 20*time.Second)
-				_, err = perform(req, c, &op)
-				cancel()
-				if err != nil {
-					okItem = false
-					break
-				}
-			}
-			if !okItem {
-				break
-			}
-			completed++
-			select {
-			case progress <- fmt.Sprintf("Đã chuyển tiếp %d/%d tin", i+1, len(latest)):
-			default:
-			}
-		}
-		return func() {
-			d.progress = nil
-			if online != n {
-				dismissSheet()
-				return
-			}
-			for _, m := range latest[:completed] {
-				delete(s.items, m.ID)
-			}
-			if len(s.items) == 0 && groups != nil && groups.selection == s {
-				groups.selection = nil
-			}
-			if completed == len(latest) {
-				dismissSheet()
-				notice(fmt.Sprintf("Đã chuyển tiếp %d tin nhắn", completed))
-			} else {
-				d.add("Info_24_Line", fmt.Sprintf("Đã chuyển tiếp %d/%d tin", completed, len(latest)), "Các tin còn lại vẫn được chọn.", nil)
-			}
-		}, nil
-	})
 }
 
 func (s *messageSelection) remove() {
@@ -1280,7 +1086,10 @@ func (s *messageSelection) download() {
 		notice(blockSharingBlockedNotice)
 		return
 	}
-	items := s.ordered()
+	downloadSelectedMedia(s.ordered(), s.thread, func() { groups.selection = nil })
+}
+
+func downloadSelectedMedia(items []inbox.Message, thread model.ID, started func()) {
 	if len(items) == 0 {
 		return
 	}
@@ -1288,9 +1097,10 @@ func (s *messageSelection) download() {
 		link, name, checksum string
 	}
 	now := time.Now().UnixMilli()
+	blocked := blockSharingActive(thread)
 	var tasks []dlTask
 	for _, m := range items {
-		if !canSaveMedia(m, false, now) {
+		if m.ThreadID != "" && model.ID(m.ThreadID) != thread || !canSaveMedia(m, blocked, now) {
 			continue
 		}
 		if link, name, sum, ok := selectionMediaTarget(m); ok {
@@ -1301,7 +1111,9 @@ func (s *messageSelection) download() {
 		notice("Không có ảnh, video hoặc tệp để tải về")
 		return
 	}
-	groups.selection = nil
+	if started != nil {
+		started()
+	}
 	if online == nil || online.ctx == nil {
 		notice(fmt.Sprintf("Đã chuẩn bị tải về %d tệp", len(tasks)))
 		return

@@ -53,8 +53,7 @@ type socialDialog struct {
 	oaProfile      *model.OAProfile
 	oaDone         chan oaSocialResult
 	oaCancel       context.CancelFunc
-	shareContactID model.ID
-	shareContactNm string
+	contacts       *contactPicker
 	profileScroll  int
 	profileLoaded  bool
 	profileErr     string
@@ -137,7 +136,17 @@ func openSocial(mode string, slot int) {
 	d := &socialDialog{mode: mode, slot: slot, field: "search", picked: map[model.ID]bool{}, editGender: -1, avatarSelected: -1}
 	if slot >= 0 && slot < len(groups.rows) {
 		d.target = groups.rows[slot].ID
-		d.targetName = people[slot].name
+		d.targetName = groups.rows[slot].Name
+		if slot < len(people) && people[slot].name != "" {
+			d.targetName = people[slot].name
+		}
+	}
+	if mode == "contact" {
+		d.startContactPicker()
+		closeMenu()
+		social = d
+		d.filter()
+		return
 	}
 	for i, r := range groups.rows {
 		if mode == "lookup" || mode == "rename" {
@@ -404,61 +413,6 @@ func (d *socialDialog) toggleBlockOA() {
 			wakeUI()
 		}()
 	})
-}
-
-// openShareContactPicker opens a conversation recipient picker pre-bound with
-// contactUID so sharing a peer's contact card sends it to the chosen recipient
-// rather than back into the peer's own chat.
-func openShareContactPicker(contactUID model.ID, contactName string, sourceSlot int) {
-	if groups == nil || (local == nil && online == nil) || social != nil {
-		return
-	}
-	cleanContact := socialStripUserID(contactUID)
-	if strings.TrimSpace(contactName) == "" {
-		contactName = "Liên hệ"
-	}
-	d := &socialDialog{
-		mode:           "shareContact",
-		slot:           sourceSlot,
-		field:          "search",
-		shareContactID: cleanContact,
-		shareContactNm: contactName,
-		picked:         map[model.ID]bool{},
-		editGender:     -1,
-		avatarSelected: -1,
-	}
-	for i, r := range groups.rows {
-		if r.Left || isCloudThreadSlot(i) || isCloudThread(r.ID) || isThreadOARow(r) {
-			continue
-		}
-		if r.Direct {
-			if i == sourceSlot || (cleanContact != "" && socialStripUserID(r.ID) == cleanContact) {
-				continue
-			}
-			if live && !r.Friend {
-				continue
-			}
-		}
-		name := r.Name
-		if i < len(people) && people[i].name != "" {
-			name = people[i].name
-		}
-		if r.Direct && live {
-			name = contactAliases.resolveName(normalizeUserID(r.ID), name)
-		}
-		role := ""
-		if !r.Direct {
-			role = "Nhóm"
-			if r.IsCommunity || isCommunityThread(r.ID) {
-				role = "Cộng đồng"
-			}
-		}
-		d.choices = append(d.choices, personChoice{id: r.ID, slot: i, name: name, avatar: r.Avatar, role: role})
-	}
-	slices.SortStableFunc(d.choices, func(a, b personChoice) int { return strings.Compare(a.name, b.name) })
-	closeMenu()
-	social = d
-	d.filter()
 }
 
 func (d *socialDialog) loadSharedPhotos(slot int, threadID model.ID) {
@@ -1231,6 +1185,9 @@ func (d *socialDialog) close() {
 	}
 }
 func (d *socialDialog) poll() bool {
+	if d.contacts != nil {
+		return d.pollContacts()
+	}
 	if d.oaDone != nil {
 		select {
 		case res := <-d.oaDone:
@@ -1751,7 +1708,7 @@ func (d *socialDialog) clearComposition() {
 }
 
 func (d *socialDialog) activeFieldPtr() (*string, int) {
-	if d == nil || d.done != nil {
+	if d == nil || d.done != nil || d.contactBusy() {
 		return nil, 0
 	}
 	if d.mode == "profile" || d.mode == "avatarHistory" || d.mode == "avatarCrop" || d.mode == "multiInviteResult" {
@@ -1908,51 +1865,8 @@ func (d *socialDialog) selectAt(pos int) {
 				Avatar:      p.avatar,
 			}, "members")
 		}
-	case "shareContact":
-		destSlot, destID, destName := p.slot, p.id, p.name
-		contactID, contactName := d.shareContactID, d.shareContactNm
-		confirm("Chia sẻ danh thiếp", "Gửi danh thiếp của "+contactName+" tới "+destName+"?", func() {
-			if groups == nil || destSlot < 0 || destSlot >= len(groups.rows) || groups.rows[destSlot].ID != destID {
-				d.msg = "Hội thoại đích không còn khả dụng"
-				return
-			}
-			destRow := groups.rows[destSlot]
-			text := "[Danh thiếp] " + contactName
-			if local != nil {
-				oldDraft, oldReply := draft, replyTo
-				ok := local.post(destSlot, text, "", -1)
-				draft, replyTo = oldDraft, oldReply
-				local.saveDraft()
-				if ok {
-					d.close()
-					notice("Đã chia sẻ danh thiếp tới " + destName)
-				}
-			} else if online != nil && online.submit(operation{action: "contact", id: destRow.ID, direct: destRow.Direct, contact: contactID, text: text}) {
-				d.close()
-				notice("Đã chia sẻ danh thiếp tới " + destName)
-			}
-		})
 	case "contact":
-		slot, target, id, name := d.slot, d.target, p.id, p.name
-		destination := d.targetName
-		confirm("Gửi danh thiếp", "Gửi danh thiếp của "+name+" tới "+destination+"?", func() {
-			if slot < 0 || slot >= len(groups.rows) || groups.rows[slot].ID != target {
-				d.msg = "Hội thoại đã thay đổi"
-				return
-			}
-			text := "[Danh thiếp] " + name
-			if local != nil {
-				oldDraft, oldReply := draft, replyTo
-				ok := local.post(slot, text, "", -1)
-				draft, replyTo = oldDraft, oldReply
-				local.saveDraft()
-				if ok {
-					d.close()
-				}
-			} else if online != nil && online.submit(operation{action: "contact", id: target, direct: groups.rows[slot].Direct, contact: id, text: text}) {
-				d.close()
-			}
-		})
+		d.toggleContact(p)
 	default:
 		if d.picked[p.id] {
 			delete(d.picked, p.id)
@@ -2077,7 +1991,10 @@ func (d *socialDialog) commit() {
 	}
 	var title, body string
 	switch d.mode {
-	case "members", "contact", "shareContact":
+	case "contact":
+		d.submitContacts()
+		return
+	case "members":
 		d.selectAt(d.cursor)
 		return
 	case "lookup":

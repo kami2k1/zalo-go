@@ -226,10 +226,12 @@ func (n *network) listenAlerts() {
 		n.alerts.queueIncomingWithSelf(id, m, direct, selfID)
 	}
 	n.c.Handle.OnGroupMessage(func(_ context.Context, m event.GroupMessage) {
-		queue(model.ID(m.GroupID.StripGroupPrefix()), m.Message, m.IsSelf, false)
+		if !m.Offline {
+			queue(model.ID(m.GroupID.StripGroupPrefix()), m.Message, m.IsSelf, false)
+		}
 	})
 	n.c.Handle.OnMessage(func(_ context.Context, m event.Message) {
-		if m.UIDFrom != "" {
+		if !m.Offline && m.UIDFrom != "" {
 			queue(model.ID("u"+strings.TrimPrefix(m.UIDFrom.String(), "u")), m.Message, m.IsSelf, true)
 		}
 	})

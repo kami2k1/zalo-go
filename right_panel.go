@@ -2600,7 +2600,7 @@ func (rp *rightPanelState) drawGeneral(x, y, w, h, slot int, row inbox.Row) {
 					x: shareX, y: btnY, w: 28, h: 28,
 					hoverID: shid, cursor: true, tooltip: "Chia sẻ link",
 					onClick: func(mx, my int) {
-						forwardMenu(inbox.Message{Text: linkStr}, mx, my)
+						openGroupLinkShare(row, linkStr, nil)
 					},
 				})
 
@@ -3618,6 +3618,29 @@ func (rp *rightPanelState) toggleMediaPick(m inbox.Message) {
 	}
 }
 
+func (rp *rightPanelState) pickedMediaItems() []inbox.Message {
+	seen := make(map[string]bool, len(rp.media.picked))
+	items := make([]inbox.Message, 0, len(rp.media.picked))
+	for _, m := range rp.media.items {
+		key := rp.mediaPickKey(m)
+		if rp.media.picked[key] && !seen[key] {
+			items = append(items, m)
+			seen[key] = true
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if a.At != b.At {
+			return a.At < b.At
+		}
+		if len(a.ID) != len(b.ID) {
+			return len(a.ID) < len(b.ID)
+		}
+		return a.ID < b.ID
+	})
+	return items
+}
+
 func (rp *rightPanelState) filteredMediaItems() []inbox.Message {
 	lib := &chatLibrary{
 		tab:          rp.media.tab,
@@ -3884,21 +3907,17 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 				})
 			}
 		}
-		drawBarIcon(x+w-120, "icon-outline-share", "Chuyển tiếp", false, func(mx, my int) {
-			for _, m := range rp.media.items {
-				if rp.media.picked[rp.mediaPickKey(m)] {
-					forwardMenu(m, mx, my)
-					break
-				}
+		clearPicked := func() {
+			if groups != nil && selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == row.ID {
+				rp.media.picked = map[string]bool{}
+				rp.media.multiSelect = false
 			}
+		}
+		drawBarIcon(x+w-120, "icon-outline-share", "Chuyển tiếp", false, func(int, int) {
+			openForwardDialog(row.ID, rp.pickedMediaItems(), nil, clearPicked)
 		})
 		drawBarIcon(x+w-84, "Download_24_Line", "Tải về", false, func(int, int) {
-			for _, m := range rp.media.items {
-				if rp.media.picked[rp.mediaPickKey(m)] {
-					rpDownloadMediaItem(m)
-					break
-				}
-			}
+			downloadSelectedMedia(rp.pickedMediaItems(), row.ID, clearPicked)
 		})
 		drawBarIcon(x+w-48, "outline-trash", "Xóa chỉ ở phía tôi", true, func(int, int) {
 			var ids []model.ID
@@ -4690,7 +4709,7 @@ func (rp *rightPanelState) drawGroupSetting(x, y, w, h, slot int, row inbox.Row)
 				notice("Đã sao chép link tham gia nhóm")
 			})
 			drawLinkIcon(bx+bw-64, "icon-outline-share", "Chia sẻ link", func(mx, my int) {
-				forwardMenu(inbox.Message{Text: linkStr}, mx, my)
+				openGroupLinkShare(row, linkStr, nil)
 			})
 			if editable {
 				drawLinkIcon(bx+bw-34, "icon-outline-sync", "Tạo link mới", func(int, int) {
@@ -5305,7 +5324,7 @@ func (rp *rightPanelState) drawProductDetail(x, y, w, h, slot int, row inbox.Row
 				notice("Đã sao chép liên kết sản phẩm")
 			})
 			curY = rp.drawFullWidthNeutralBtn(x, curY-4, w, bodyY, bodyH, "Chia sẻ sản phẩm", func(mx, my int) {
-				forwardMenu(inbox.Message{Text: shareLink}, mx, my)
+				shareProductFrom(row.ID, det.req, det.path, nil)
 			})
 		}
 	}

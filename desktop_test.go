@@ -182,7 +182,12 @@ func TestSampleRoundTrip(t *testing.T) {
 	}
 	messageMenu(groups.page[0], 0, 0)
 	invoke("Chia sẻ")
-	invoke(sampleThreads[0].name)
+	p := requireForwardDialog(t)
+	p.toggle(groups.rows[0].ID)
+	p.confirm()
+	if sheet != nil {
+		t.Fatalf("forward did not complete: %s", sheet.status)
+	}
 	pinConversation(3)
 	muteConversation(3)
 	draft = "Nháp còn lại"

@@ -50,7 +50,7 @@ func defaultScreenCaptureSource(ctx context.Context, exe string) ([]string, erro
 		return []string{"-f", "gdigrab", "-framerate", "24", "-draw_mouse", "1", "-i", "desktop"}, nil
 	case "linux":
 		disp := strings.TrimSpace(os.Getenv("DISPLAY"))
-		if disp == "" {
+		if disp == "" || os.Getenv("WAYLAND_DISPLAY") != "" || strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland") {
 			return nil, ErrScreenCaptureUnavailable
 		}
 		return []string{"-f", "x11grab", "-framerate", "24", "-i", disp}, nil
@@ -140,7 +140,9 @@ type mediaBridge struct {
 	screenCmd                *exec.Cmd
 	screenFrames             chan []byte
 	screenRunning            atomic.Bool
+	screenAuthorized         atomic.Bool
 	systemAudio              atomic.Pointer[shareAudioStream]
+	pendingSystemAudio       *shareAudioStream
 	preScreenCamPaused       bool
 	videoMu                  sync.Mutex
 	videoOut                 chan []byte
@@ -955,8 +957,8 @@ func captureArgs(src []string, video bool) []string {
 func screenVideoArgs(src []string) []string {
 	args := append([]string{"-hide_banner", "-nostdin", "-loglevel", "error"}, src...)
 	return append(args, "-an", "-vf", "fps=24,scale=w='min(iw,1920)':h='min(ih,1080)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,format=yuv420p",
-		"-c:v", "libx264", "-threads", "4", "-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline", "-level", "4.0", "-crf", "19", "-maxrate", "5500k", "-bufsize", "5500k", "-g", "24",
-		"-x264-params", "keyint=24:min-keyint=1:bframes=0:ref=1:cabac=0:sliced-threads=0:scenecut=0:aud=1:repeat-headers=1",
+		"-c:v", "libx264", "-threads", "4", "-preset", "superfast", "-tune", "zerolatency", "-profile:v", "main", "-level", "4.0", "-crf", "17", "-maxrate", "8000k", "-bufsize", "12000k", "-g", "48",
+		"-x264-params", "keyint=48:min-keyint=1:bframes=0:ref=1:cabac=0:sliced-threads=0:scenecut=0:aud=1:repeat-headers=1",
 		"-flush_packets", "1", "-f", "h264", "pipe:1")
 }
 
@@ -1038,7 +1040,7 @@ func (b *mediaBridge) captureAudio(exe string, src []string) (<-chan []byte, err
 				close(ready)
 				first = false
 			}
-			if b.connected.Load() && (!b.muted.Load() || b.systemAudio.Load() != nil) {
+			if b.connected.Load() && (!b.muted.Load() || b.screenAuthorized.Load() && b.systemAudio.Load() != nil) {
 				offerPacket(frames, p)
 			}
 			return true
@@ -1449,6 +1451,22 @@ func (b *mediaBridge) startVideoPipelineWithSource(exe string, cam []string) err
 // startScreenCapture captures desktop/window frames via FFmpeg (gdigrab on Windows,
 // x11grab on Linux) and pipes H.264 packets into the call's video output plus a
 // local preview surface. Returns ErrScreenCaptureUnavailable if unsupported.
+func (b *mediaBridge) startScreenCaptureFromSource(src []string) error {
+	if b == nil || b.ctx == nil || b.ctx.Err() != nil || len(src) == 0 {
+		return ErrScreenCaptureUnavailable
+	}
+	exe := b.ffmpegExe
+	if exe == "" {
+		var err error
+		exe, err = findFFmpeg()
+		if err != nil {
+			return err
+		}
+		b.ffmpegExe = exe
+	}
+	return b.startScreenCaptureWithSource(exe, src)
+}
+
 func (b *mediaBridge) startScreenCapture() error {
 	if b == nil || b.ctx == nil || b.ctx.Err() != nil {
 		return ErrScreenCaptureUnavailable
@@ -1470,7 +1488,11 @@ func (b *mediaBridge) startScreenCapture() error {
 }
 
 func (b *mediaBridge) startScreenCaptureWithSource(exe string, src []string) error {
-	if b == nil || b.ctx == nil || b.ctx.Err() != nil {
+	return b.startScreenCaptureWaiting(context.Background(), exe, src)
+}
+
+func (b *mediaBridge) startScreenCaptureWaiting(wait context.Context, exe string, src []string) error {
+	if b == nil || b.ctx == nil || b.ctx.Err() != nil || wait.Err() != nil {
 		return ErrScreenCaptureUnavailable
 	}
 	b.stopScreenCapture()
@@ -1502,6 +1524,14 @@ func (b *mediaBridge) startScreenCaptureWithSource(exe string, src []string) err
 	}
 
 	b.screenMu.Lock()
+	if wait.Err() != nil || b.ctx.Err() != nil {
+		b.screenMu.Unlock()
+		stop()
+		out.Close()
+		_ = killMediaCmd(cmd)
+		_ = finishManagedCmd(cmd)
+		return context.Canceled
+	}
 	b.preScreenCamPaused = b.paused.Load()
 	b.screenStop = stop
 	b.screenCmd = cmd
@@ -1509,7 +1539,21 @@ func (b *mediaBridge) startScreenCaptureWithSource(exe string, src []string) err
 	b.screenMu.Unlock()
 	b.trackProc(cmd)
 	b.setCameraPaused(true)
+	b.screenMu.Lock()
+	if b.screenCmd != cmd || wait.Err() != nil || b.ctx.Err() != nil {
+		if b.screenCmd == cmd {
+			b.screenCmd, b.screenStop = nil, nil
+		}
+		b.screenMu.Unlock()
+		stop()
+		out.Close()
+		_ = killMediaCmd(cmd)
+		b.untrackProc(cmd)
+		_ = finishManagedCmd(cmd)
+		return context.Canceled
+	}
 	b.screenRunning.Store(true)
+	b.screenMu.Unlock()
 
 	var previewFeed func([]byte)
 	if scrSurf != nil {
@@ -1530,9 +1574,13 @@ func (b *mediaBridge) startScreenCaptureWithSource(exe string, src []string) err
 			b.screenMu.Lock()
 			if b.screenCmd == cmd {
 				b.screenRunning.Store(false)
-				b.stopSystemAudio()
+				b.screenAuthorized.Store(false)
+				b.stopSystemAudioLocked()
 				b.screenCmd = nil
-				b.screenStop = nil
+				// Leave screenStop for stopScreenCapture to drain the final
+				// packets. Never switch to the webcam on encoder failure.
+				b.preScreenCamPaused = true
+				wakeUI()
 			}
 			b.screenMu.Unlock()
 		}()
@@ -1554,12 +1602,23 @@ func (b *mediaBridge) startScreenCaptureWithSource(exe string, src []string) err
 	select {
 	case <-ready:
 		return nil
+	case <-wait.Done():
+		b.stopScreenCapturePaused()
+		return wait.Err()
 	case <-ctx.Done():
+		b.stopScreenCapturePaused()
 		return ctx.Err()
 	case <-timer.C:
-		b.stopScreenCapture()
+		b.stopScreenCapturePaused()
 		return ErrScreenCaptureUnavailable
 	}
+}
+
+func (b *mediaBridge) stopScreenCapturePaused() {
+	b.screenMu.Lock()
+	b.preScreenCamPaused = true
+	b.screenMu.Unlock()
+	b.stopScreenCapture()
 }
 
 func (b *mediaBridge) stopScreenCapture() {
@@ -1567,7 +1626,8 @@ func (b *mediaBridge) stopScreenCapture() {
 		return
 	}
 	b.screenMu.Lock()
-	b.stopSystemAudio()
+	b.screenAuthorized.Store(false)
+	b.stopSystemAudioLocked()
 	stop := b.screenStop
 	cmd := b.screenCmd
 	wasPaused := b.preScreenCamPaused
@@ -1600,7 +1660,7 @@ func (b *mediaBridge) stopScreenCapture() {
 func (b *mediaBridge) offerScreenPacket(cmd *exec.Cmd, frames chan []byte, packet []byte) {
 	b.screenMu.Lock()
 	defer b.screenMu.Unlock()
-	if b.screenCmd == cmd && b.screenRunning.Load() && b.connected.Load() {
+	if b.screenCmd == cmd && b.screenAuthorized.Load() && b.screenRunning.Load() && b.connected.Load() {
 		offerVideoPacket(frames, packet)
 	}
 }

@@ -205,8 +205,15 @@ func TestLiveMenuActions(t *testing.T) {
 	checkQueued("react", "42")
 	messageMenu(m, 30, 40)
 	pick("Chia sẻ")
-	pick("Bạn")
-	approve()
+	p := requireForwardDialog(t)
+	if len(p.matches) != 1 || p.recipients[p.matches[0]].name != "Bạn" {
+		t.Fatal("wrong recipients")
+	}
+	p.toggle(p.matches[0])
+	if len(online.requests) != 0 {
+		t.Fatal("confirmation was skipped")
+	}
+	p.confirm()
 	checkQueued("forward", "u23")
 	groups.board = []inbox.Message{{ID: "1", TopicID: "9", Pinned: true}}
 	messageMenu(m, 30, 40)

@@ -11,15 +11,13 @@ import (
 	"time"
 	"unicode/utf8"
 
-	zalo "github.com/kami2k1/zalo-api"
-	"github.com/kami2k1/zalo-api/event"
 	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
 
 // ============================================================================
 // Wave 5C: Docked Zalo To-Do Workspace (.todo-view), TODO_PREVIEW (662x543),
-// TODO_EDITOR (440px), Docked Starred Messages (STAR_TAB) & BROADCAST_COMPOSE
+// TODO_EDITOR (440px), Docked Starred Messages (STAR_TAB)
 // ============================================================================
 
 const (
@@ -30,8 +28,6 @@ const (
 	todoPreviewModalH      = 543
 	todoEditorModalW       = 440
 	todoEditorModalH       = 568
-	broadcastModalW        = 590
-	broadcastModalH        = 552
 )
 
 type todoSidebarMode int
@@ -253,14 +249,6 @@ type todoMembersAsyncResult struct {
 	members  []personChoice
 }
 
-type broadcastProgressResult struct {
-	done    bool
-	sent    int
-	failed  int
-	total   int
-	lastErr string
-}
-
 // --- Docked To-Do & Starred Sidebar State ---
 
 type todoWorkspaceState struct {
@@ -354,31 +342,12 @@ type todoEditorState struct {
 	actionCh     chan todoActionAsyncResult
 }
 
-type broadcastState struct {
-	open         bool
-	scope        int // 0=Tất cả, 1=Bạn bè, 2=Nhóm
-	searchQuery  string
-	messageText  string
-	activeField  string // "search", "message"
-	preedit      string
-	fieldRects   map[string]shellRect
-	selectedIDs  map[model.ID]bool
-	leftScrollY  int
-	leftContentH int
-	leftViewH    int
-	sending      bool
-	progressText string
-	errMsg       string
-	progressCh   chan broadcastProgressResult
-}
-
 type todoModalState struct {
-	preview   todoPreviewState
-	editor    todoEditorState
-	broadcast broadcastState
-	bounds    shellRect
-	hits      []todoHit
-	hoverID   string
+	preview todoPreviewState
+	editor  todoEditorState
+	bounds  shellRect
+	hits    []todoHit
+	hoverID string
 }
 
 var (
@@ -399,10 +368,6 @@ func newTodoModalState() *todoModalState {
 		editor: todoEditorState{
 			threadSlot: -1,
 			fieldRects: map[string]shellRect{},
-		},
-		broadcast: broadcastState{
-			fieldRects:  map[string]shellRect{},
-			selectedIDs: map[model.ID]bool{},
 		},
 	}
 }
@@ -553,27 +518,8 @@ func openStarredWorkspace() {
 	wakeUI()
 }
 
-func openBroadcastModal() {
-	closeMenu()
-	closeUserStatusPopover()
-	closeBizToolsPopover()
-	closeZCloudPopover()
-	closeBankCardPopover()
-	todoModals.preview.open = false
-	todoModals.editor.open = false
-	todoModals.broadcast = broadcastState{
-		open:        true,
-		scope:       0,
-		activeField: "message",
-		fieldRects:  map[string]shellRect{},
-		selectedIDs: map[model.ID]bool{},
-	}
-	wakeUI()
-}
-
 func openTodoPreviewModal(id model.ID) {
 	todoModals.editor.open = false
-	todoModals.broadcast.open = false
 	p := &todoModals.preview
 	*p = todoPreviewState{
 		open: true,
@@ -657,7 +603,6 @@ func openTodoEditorForThread(slot int, msg inbox.Message) {
 
 func openTodoEditorModal(t remoteTask, slot int) {
 	todoModals.preview.open = false
-	todoModals.broadcast.open = false
 	if slot < 0 {
 		slot = resolveTaskThreadSlot(t.extra)
 	}
@@ -685,13 +630,12 @@ func openTodoEditorModal(t remoteTask, slot int) {
 }
 
 func todoModalOpen() bool {
-	return todoModals.preview.open || todoModals.editor.open || todoModals.broadcast.open
+	return todoModals.preview.open || todoModals.editor.open
 }
 
 func closeTodoModals() {
 	todoModals.preview.open = false
 	todoModals.editor.open = false
-	todoModals.broadcast.open = false
 	todoModals.hits = nil
 }
 
@@ -1143,31 +1087,6 @@ func todoWorkspacePoll() bool {
 		default:
 		}
 	}
-	// Poll BROADCAST_COMPOSE
-	if todoModals.broadcast.progressCh != nil {
-		for {
-			select {
-			case res := <-todoModals.broadcast.progressCh:
-				changed = true
-				if res.done {
-					todoModals.broadcast.progressCh = nil
-					todoModals.broadcast.sending = false
-					if res.failed == 0 {
-						todoModals.broadcast.open = false
-						notice(fmt.Sprintf("Đã gửi tin đồng thời tới %d hội thoại", res.sent))
-					} else {
-						todoModals.broadcast.errMsg = fmt.Sprintf("Đã gửi %d/%d (%d lỗi: %s)", res.sent, res.total, res.failed, res.lastErr)
-					}
-					goto doneBroadcast
-				} else {
-					todoModals.broadcast.progressText = fmt.Sprintf("Đang gửi %d/%d...", res.sent+res.failed, res.total)
-				}
-			default:
-				goto doneBroadcast
-			}
-		}
-	}
-doneBroadcast:
 	// Also drain bizModal async updates cleanly so overlays stay responsive even if only todoWorkspacePoll runs.
 	if bizModalPoll() {
 		changed = true
@@ -2098,8 +2017,6 @@ func drawTodoModals() {
 		drawTodoPreviewModal()
 	case todoModals.editor.open:
 		drawTodoEditorModal()
-	case todoModals.broadcast.open:
-		drawBroadcastModal()
 	}
 }
 
@@ -2914,333 +2831,6 @@ func (ed *todoEditorState) submit() {
 }
 
 // ============================================================================
-// Modal 3: BROADCAST_COMPOSE (Gửi tin đồng thời — P5C-08)
-// ============================================================================
-
-type broadcastTarget struct {
-	slot   int
-	id     model.ID
-	name   string
-	direct bool
-	avatar string
-}
-
-func (b *broadcastState) filteredTargets() []broadcastTarget {
-	if groups == nil {
-		return nil
-	}
-	q := strings.ToLower(strings.TrimSpace(b.searchQuery))
-	var out []broadcastTarget
-	for _, slot := range shareTargetIndices() {
-		r := groups.rows[slot]
-		if online != nil && online.c != nil && isCloudOfMeThread(online.c, r.ID) {
-			continue
-		}
-		if b.scope == 1 && !r.Direct {
-			continue
-		}
-		if b.scope == 2 && r.Direct {
-			continue
-		}
-		name := r.Name
-		if slot < len(people) && people[slot].name != "" {
-			name = people[slot].name
-		}
-		if q != "" && !strings.Contains(strings.ToLower(name), q) {
-			continue
-		}
-		out = append(out, broadcastTarget{
-			slot:   slot,
-			id:     r.ID,
-			name:   name,
-			direct: r.Direct,
-			avatar: r.Avatar,
-		})
-	}
-	return out
-}
-
-func drawBroadcastModal() {
-	p := theme
-	b := &todoModals.broadcast
-	mw := min(broadcastModalW, max(440, W-32))
-	mh := min(broadcastModalH, max(400, H-32))
-	mx := (W - mw) / 2
-	my := (H - mh) / 2
-	todoModals.bounds = shellRect{X: mx, Y: my, W: mw, H: mh}
-	b.fieldRects = map[string]shellRect{}
-
-	tdCurtain()
-	tdShadow(mx, my, mw, mh, 6, shadowOverlay)
-	tdBox(mx, my, mw, mh, 6, p.bg)
-	tdStroke(mx, my, mw, mh, 6, p.border)
-
-	hdrH := 48
-	footH := 56
-	tdIco("Broadcast_24_Line", mx+24, my+hdrH/2, 20, p.accent)
-	tdStr(mx+40, my+hdrH/2, pcFont16, "Gửi tin đồng thời", p.fg, 1)
-	closeR := shellRect{X: mx + mw - 38, Y: my + 10, W: 28, H: 28}
-	if todoModals.hoverID == "bc:close" {
-		tdBox(closeR.X, closeR.Y, closeR.W, closeR.H, 14, p.hover)
-	}
-	tdIco("Close_24_Line", closeR.cx(), closeR.cy(), 18, p.sub)
-	todoModals.addHit(closeR, "bc:close", func(int, int) {
-		if !b.sending {
-			b.open = false
-		}
-	})
-	tdFill(mx, my+hdrH-1, mw, 1, p.line)
-
-	bodyY := my + hdrH
-	bodyH := mh - hdrH - footH
-	leftW := min(265, mw*45/100)
-	rightX := mx + leftW
-	rightW := mw - leftW
-	tdFill(rightX, bodyY, 1, bodyH, p.line)
-
-	// Left pane: Search + Scope Pills + Checkbox List
-	sr := shellRect{X: mx + 12, Y: bodyY + 10, W: leftW - 24, H: 32}
-	b.fieldRects["search"] = sr
-	tdBox(sr.X, sr.Y, sr.W, sr.H, 16, p.field)
-	if b.activeField == "search" {
-		tdStroke(sr.X, sr.Y, sr.W, sr.H, 16, p.inputFocusBorder)
-	}
-	tdIco("Search_24_Line", sr.X+16, sr.cy(), 15, p.sub)
-	sDisp := b.searchQuery
-	if b.activeField == "search" {
-		sDisp += b.preedit
-	}
-	if sDisp == "" {
-		tdStr(sr.X+30, sr.cy(), pcFont12, "Tìm người nhận...", p.soft, 0)
-	} else {
-		tdStr(sr.X+30, sr.cy(), pcFont12, tdTrim(sDisp, sr.W-40, pcFont12, 0), p.fg, 0)
-	}
-	todoModals.addHit(sr, "bc:search", func(int, int) { b.activeField = "search" })
-
-	// Scope pills: Tất cả | Bạn bè | Nhóm
-	scopes := [3]string{"Tất cả", "Bạn bè", "Nhóm"}
-	px := mx + 12
-	py := bodyY + 48
-	for i, lbl := range scopes {
-		i := i
-		pw := tdWidth(lbl, pcFont12, 1) + 16
-		pr := shellRect{X: px, Y: py, W: pw, H: 24}
-		bg, fg := p.subtle, p.sub
-		if b.scope == i {
-			bg, fg = p.btnTonal, p.accent
-		}
-		tdBox(pr.X, pr.Y, pr.W, pr.H, 12, bg)
-		tdCenter(pr.cx(), pr.cy(), pcFont12, lbl, fg, 1)
-		todoModals.addHit(pr, fmt.Sprintf("bc:sc:%d", i), func(int, int) {
-			b.scope = i
-			b.leftScrollY = 0
-		})
-		px += pw + 6
-	}
-
-	targets := b.filteredTargets()
-	listY := bodyY + 80
-	listH := max(40, bodyY+bodyH-listY)
-	b.leftViewH = listH
-	tdClipPush(mx, listY, leftW-1, listH)
-	iy := listY + 4 - b.leftScrollY
-	for _, tgt := range targets {
-		tgt := tgt
-		rrItem := shellRect{X: mx + 8, Y: iy, W: leftW - 18, H: 42}
-		if rrItem.bottom() >= listY && rrItem.Y < listY+listH {
-			checked := b.selectedIDs[tgt.id]
-			id := "bc:t:" + tgt.id.String()
-			if checked {
-				tdBox(rrItem.X, rrItem.Y, rrItem.W, rrItem.H, 6, p.selected)
-			} else if todoModals.hoverID == id {
-				tdBox(rrItem.X, rrItem.Y, rrItem.W, rrItem.H, 6, p.hover)
-			}
-			ic, icC := "sq-checkbox-unchecked", p.sub
-			if checked {
-				ic, icC = "sq-checkbox-checked", p.accent
-			}
-			tdIco(ic, rrItem.X+14, rrItem.cy(), 16, icC)
-			if todoCanDraw() {
-				drawMemberAvatar(tgt.slot, tgt.id.String(), tgt.name, tgt.avatar, rrItem.X+28, rrItem.Y+7, 28)
-			}
-			tdStr(rrItem.X+64, rrItem.cy(), pcFontSmall, tdTrim(tgt.name, rrItem.W-72, pcFontSmall, 0), p.fg, 0)
-			todoModals.addHit(clipRectY(rrItem, listY, listY+listH), id, func(int, int) {
-				if b.selectedIDs[tgt.id] {
-					delete(b.selectedIDs, tgt.id)
-				} else {
-					b.selectedIDs[tgt.id] = true
-				}
-			})
-		}
-		iy += 44
-	}
-	b.leftContentH = len(targets)*44 + 8
-	tdClipPop()
-	if b.leftContentH > b.leftViewH {
-		tdScrollbar(mx+leftW-6, listY+4, max(20, listH-8), b.leftContentH, b.leftViewH, b.leftScrollY)
-	}
-
-	// Right pane: Selected count + Clear + Message composer
-	rx := rightX + 14
-	rw := rightW - 28
-	selCount := len(b.selectedIDs)
-	tdStr(rx, bodyY+20, pcFontSmall, fmt.Sprintf("Đã chọn %d người nhận", selCount), p.fg, 1)
-	if selCount > 0 {
-		clrR := shellRect{X: rx + rw - 58, Y: bodyY + 10, W: 58, H: 22}
-		tdBox(clrR.X, clrR.Y, clrR.W, clrR.H, 4, p.subtle)
-		tdCenter(clrR.cx(), clrR.cy(), pcFont12, "Bỏ chọn", p.sub, 0)
-		todoModals.addHit(clrR, "bc:clearSel", func(int, int) { b.selectedIDs = map[model.ID]bool{} })
-	}
-
-	tdStr(rx, bodyY+50, pcFont12, "Nội dung tin nhắn", p.sub, 1)
-	tdEnd(rx+rw, bodyY+50, 11, fmt.Sprintf("%d/2000", utf8.RuneCountInString(b.messageText)), p.soft, 0)
-
-	msgH := max(120, bodyH-128)
-	msgR := shellRect{X: rx, Y: bodyY + 64, W: rw, H: msgH}
-	b.fieldRects["message"] = msgR
-	tdBox(msgR.X, msgR.Y, msgR.W, msgR.H, 6, p.inputOutlineBg)
-	bClr := p.border
-	if b.activeField == "message" {
-		bClr = p.inputFocusBorder
-	}
-	tdStroke(msgR.X, msgR.Y, msgR.W, msgR.H, 6, bClr)
-	mDisp := b.messageText
-	if b.activeField == "message" {
-		mDisp += b.preedit
-	}
-	if mDisp == "" {
-		tdStr(msgR.X+10, msgR.Y+18, pcFontSmall, "Nhập nội dung muốn gửi đồng thời...", p.soft, 0)
-	} else {
-		lines := tdWrap(mDisp, msgR.W-20, pcFontSmall, 0, max(3, (msgH-16)/19))
-		for i, ln := range lines {
-			tdStr(msgR.X+10, msgR.Y+16+i*19, pcFontSmall, ln, p.fg, 0)
-		}
-	}
-	todoModals.addHit(msgR, "bc:msg", func(int, int) { b.activeField = "message" })
-
-	if b.progressText != "" {
-		tdStr(rx, msgR.bottom()+16, pcFont12, b.progressText, p.accent, 1)
-	} else if b.errMsg != "" {
-		tdStr(rx, msgR.bottom()+16, pcFont12, tdTrim(b.errMsg, rw, pcFont12, 0), p.err, 0)
-	} else {
-		tdStr(rx, msgR.bottom()+16, pcFont12, "Tin nhắn sẽ được gửi riêng tới từng hội thoại đã chọn.", p.soft, 0)
-	}
-
-	// Footer (56px)
-	footY := my + mh - footH
-	tdFill(mx, footY, mw, 1, p.line)
-	cancelR := shellRect{X: mx + mw - 236, Y: footY + 12, W: 76, H: 32}
-	sendR := shellRect{X: mx + mw - 152, Y: footY + 12, W: 136, H: 32}
-	tdBox(cancelR.X, cancelR.Y, cancelR.W, cancelR.H, 4, p.tile)
-	tdCenter(cancelR.cx(), cancelR.cy(), pcFontBody, "Hủy", p.fg, 1)
-	todoModals.addHit(cancelR, "bc:cancel", func(int, int) {
-		if !b.sending {
-			b.open = false
-		}
-	})
-	canSend := !b.sending && selCount > 0 && strings.TrimSpace(b.messageText) != ""
-	sendLbl := fmt.Sprintf("Gửi đồng thời (%d)", selCount)
-	tdBox(sendR.X, sendR.Y, sendR.W, sendR.H, 4, socialPrimaryBtnBg(canSend))
-	tdCenter(sendR.cx(), sendR.cy(), pcFontSmall, sendLbl, socialPrimaryBtnFG(), 1)
-	todoModals.addHit(sendR, "bc:send", func(int, int) { b.submit() })
-}
-
-func (b *broadcastState) submit() {
-	if b.sending {
-		return
-	}
-	text := strings.TrimSpace(b.messageText)
-	if text == "" || len(b.selectedIDs) == 0 {
-		return
-	}
-	var targets []broadcastTarget
-	for _, tgt := range b.filteredTargets() {
-		if b.selectedIDs[tgt.id] {
-			targets = append(targets, tgt)
-		}
-	}
-	// Also include any selected IDs outside current filter
-	seen := map[model.ID]bool{}
-	for _, t := range targets {
-		seen[t.id] = true
-	}
-	if groups != nil {
-		for idx, r := range groups.rows {
-			if b.selectedIDs[r.ID] && !seen[r.ID] && !r.Left && !hiddenChat(r.ID) {
-				targets = append(targets, broadcastTarget{slot: idx, id: r.ID, name: r.Name, direct: r.Direct})
-			}
-		}
-	}
-	if len(targets) == 0 {
-		return
-	}
-	if local != nil {
-		sent := 0
-		for _, tgt := range targets {
-			if local.post(tgt.slot, text, "", -1) {
-				sent++
-			}
-		}
-		b.open = false
-		notice(fmt.Sprintf("Đã gửi tin đồng thời tới %d hội thoại", sent))
-		return
-	}
-	if online == nil || online.c == nil {
-		b.errMsg = "Cần kết nối tài khoản để gửi tin đồng thời"
-		return
-	}
-	b.sending = true
-	b.errMsg = ""
-	b.progressText = fmt.Sprintf("Đang gửi 0/%d...", len(targets))
-	ch := make(chan broadcastProgressResult, len(targets)+2)
-	b.progressCh = ch
-	ctx := todoAsyncCtx()
-	c := online.c
-	store := groups.store
-	go func() {
-		sent, failed := 0, 0
-		lastErr := ""
-		for _, tgt := range targets {
-			var (
-				res *model.SendResult
-				err error
-			)
-			if tgt.direct {
-				toUID := model.ID(strings.TrimPrefix(tgt.id.String(), "u"))
-				res, err = c.Message.SendText(ctx, zalo.SendTextReq{ToUID: toUID, Text: text})
-			} else {
-				res, err = c.Group.SendText(ctx, zalo.GroupTextReq{GroupID: tgt.id, Text: text})
-			}
-			if err != nil {
-				failed++
-				lastErr = friendlyErrorVN(err, "Không gửi được tin nhắn")
-			} else {
-				sent++
-				if store != nil && res != nil && !res.MsgID.IsEmpty() {
-					store.Echo(event.GroupMessage{
-						GroupID: tgt.id,
-						IsSelf:  true,
-						Message: model.Message{
-							MsgID:       res.MsgID,
-							CliMsgID:    res.ClientID,
-							UIDFrom:     c.SelfID(),
-							SenderName:  "Bạn",
-							MsgType:     model.MsgTypeText,
-							Content:     text,
-							TimestampMS: time.Now().UnixMilli(),
-						},
-					})
-				}
-			}
-			ch <- broadcastProgressResult{sent: sent, failed: failed, total: len(targets)}
-			wakeUI()
-		}
-		ch <- broadcastProgressResult{done: true, sent: sent, failed: failed, total: len(targets), lastErr: lastErr}
-		wakeUI()
-	}()
-}
-
-// ============================================================================
 // Todo Modals Event Routing (Click, Wheel, Hover, Key, TextInput, IME)
 // ============================================================================
 
@@ -3249,7 +2839,7 @@ func todoModalClick(x, y int) bool {
 		return false
 	}
 	if !todoModals.bounds.contains(x, y) {
-		if !todoModals.broadcast.sending && !todoModals.editor.busy {
+		if !todoModals.editor.busy {
 			closeTodoModals()
 		}
 		return true
@@ -3288,10 +2878,6 @@ func todoModalWheel(x, y, dy int) bool {
 		ed := &todoModals.editor
 		maxS := max(0, ed.contentH-ed.viewH)
 		ed.scrollY = max(0, min(maxS, ed.scrollY+step))
-	case todoModals.broadcast.open:
-		b := &todoModals.broadcast
-		maxS := max(0, b.leftContentH-b.leftViewH)
-		b.leftScrollY = max(0, min(maxS, b.leftScrollY+step))
 	}
 	return true
 }
@@ -3327,11 +2913,7 @@ func todoModalKey(code int, mods uint16) bool {
 			todoModals.editor.preedit = ""
 			return true
 		}
-		if todoModals.broadcast.open && todoModals.broadcast.preedit != "" {
-			todoModals.broadcast.preedit = ""
-			return true
-		}
-		if !todoModals.broadcast.sending && !todoModals.editor.busy {
+		if !todoModals.editor.busy {
 			closeTodoModals()
 		}
 		return true
@@ -3381,29 +2963,6 @@ func todoModalKey(code int, mods uint16) bool {
 			*dst += sanitizeSingleLine(clipboard())
 			return true
 		}
-	case todoModals.broadcast.open:
-		b := &todoModals.broadcast
-		if code == 13 && ctrl {
-			b.submit()
-			return true
-		}
-		dst := &b.messageText
-		if b.activeField == "search" {
-			dst = &b.searchQuery
-		}
-		if code == 13 && b.activeField == "message" {
-			*dst += "\n"
-			return true
-		}
-		if code == 8 {
-			b.preedit = ""
-			*dst = popLastRune(*dst)
-			return true
-		}
-		if ctrl && (code == 'v' || code == 'V') {
-			*dst += clipboard()
-			return true
-		}
 	}
 	return true
 }
@@ -3438,14 +2997,6 @@ func todoModalTextInput(text string) bool {
 			*dst += sanitizeSingleLine(text)
 		}
 		return true
-	case todoModals.broadcast.open:
-		todoModals.broadcast.preedit = ""
-		if todoModals.broadcast.activeField == "search" {
-			todoModals.broadcast.searchQuery += sanitizeSingleLine(text)
-		} else {
-			todoModals.broadcast.messageText += text
-		}
-		return true
 	}
 	return false
 }
@@ -3456,8 +3007,6 @@ func todoModalSetComposition(text string) bool {
 		return setPlainComposition(&todoModals.preview.commentPreedit, text)
 	case todoModals.editor.open && todoModals.editor.activeFieldPtr() != nil:
 		return setPlainComposition(&todoModals.editor.preedit, text)
-	case todoModals.broadcast.open:
-		return setPlainComposition(&todoModals.broadcast.preedit, text)
 	}
 	return false
 }
@@ -3469,10 +3018,6 @@ func todoModalActiveTextRect() (rect, bool) {
 		return rr(r.X+10, r.Y+6, max(2, r.W-20), 20), true
 	case todoModals.editor.open:
 		if r, ok := todoModals.editor.fieldRects[todoModals.editor.activeField]; ok && r.W > 0 {
-			return rr(r.X+10, r.Y+8, max(2, r.W-20), 20), true
-		}
-	case todoModals.broadcast.open:
-		if r, ok := todoModals.broadcast.fieldRects[todoModals.broadcast.activeField]; ok && r.W > 0 {
 			return rr(r.X+10, r.Y+8, max(2, r.W-20), 20), true
 		}
 	}

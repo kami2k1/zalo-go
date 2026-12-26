@@ -41,6 +41,7 @@ var (
 )
 
 type attachment struct {
+	capturePNG     []byte
 	path           string
 	info           os.FileInfo
 	photo          bool
@@ -184,6 +185,12 @@ func dropFile(ev *[64]byte) {
 		}
 		return
 	}
+	if sheet != nil {
+		if d, ok := sheet.panel.(*forwardDialog); ok && d.broadcast != nil {
+			d.stageBroadcastDrop([]string{string(path)})
+		}
+		return
+	}
 	prepareFiles([]string{string(path)}, true)
 }
 
@@ -279,6 +286,9 @@ func extractUploadFields(raw json.RawMessage) (fileID, fileURL string) {
 }
 
 func sendAttachment(ctx context.Context, c *zalo.Client, op *operation) (model.ID, error) {
+	if op != nil && op.file != nil && len(op.file.capturePNG) > 0 {
+		defer clear(op.file.capturePNG)
+	}
 	if c == nil || c.File == nil {
 		return "", errors.New("file service unavailable")
 	}
@@ -288,6 +298,22 @@ func sendAttachment(ctx context.Context, c *zalo.Client, op *operation) (model.I
 	id := op.id
 	if op.direct {
 		id = model.ID(strings.TrimPrefix(id.String(), "u"))
+	}
+	if f := op.file; len(f.capturePNG) > 0 {
+		if !f.photo || len(f.capturePNG) > maxUpload || f.width <= 0 || f.height <= 0 {
+			return "", errors.New("invalid screenshot")
+		}
+		res, err := c.File.SendPhotoDirect(ctx, zalo.SendPhotoReq{
+			TargetID: id, IsGroup: !op.direct, Content: f.capturePNG, Caption: f.caption, Width: f.width, Height: f.height, FileName: "screenshot.png", ClientID: op.clientID,
+		})
+		if err != nil {
+			return "", err
+		}
+		if res == nil || res.MsgID.IsEmpty() {
+			return "", errors.New("missing screenshot receipt")
+		}
+		op.clientID = res.ClientID
+		return res.MsgID, nil
 	}
 
 	// Route 1: Re-send/share existing validated photo URL (CORE-0280).

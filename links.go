@@ -1882,47 +1882,66 @@ func joinGroupByInviteLink(ctx context.Context, svc linkServiceAPI, raw string) 
 }
 
 func sendLinkMessage(ctx context.Context, svc linkServiceAPI, targetID model.ID, direct bool, raw, title, desc, thumb, source, mediaJSON string) (*model.SendResult, error) {
-	u, ok := parseWebAddress(raw)
+	return sendLinkWithText(ctx, svc, targetID, direct, outgoingLink{
+		url: raw, title: title, description: desc, thumbnail: thumb, source: source, media: mediaJSON, text: raw,
+	})
+}
+
+type outgoingLink struct {
+	url, title, description, thumbnail, source, media, text, clientID string
+	ttl                                                               int64
+	linkType                                                          int
+}
+
+func sendLinkWithText(ctx context.Context, svc linkServiceAPI, targetID model.ID, direct bool, link outgoingLink) (*model.SendResult, error) {
+	u, ok := parseWebAddress(link.url)
 	if !ok {
 		return nil, errors.New("invalid link URL")
 	}
 	if svc == nil {
 		return nil, errors.New("link service unavailable")
 	}
-	title = sanitizeLinkText(title, 512)
+	title := sanitizeLinkText(link.title, 512)
 	if title == "" {
 		title = u.Host
 	}
-	desc = sanitizeLinkText(desc, 400)
-	thumb = sanitizePreviewThumb(thumb)
+	desc := sanitizeLinkText(link.description, 400)
+	thumb := sanitizePreviewThumb(link.thumbnail)
+	source := sanitizeLinkText(link.source, 255)
 	if source == "" {
 		source = u.Host
 	}
 	var media any
-	if mediaJSON != "" {
-		media = mediaJSON
+	if link.media != "" {
+		media = link.media
 	}
 	var res *model.SendResult
 	var err error
 	if direct {
 		res, err = svc.SendDirectLink(ctx, zalo.SendLinkReq{
 			ToUID:       model.ID(strings.TrimPrefix(targetID.String(), "u")),
-			URL:         raw,
+			URL:         link.url,
 			Title:       title,
 			Description: desc,
 			Thumbnail:   thumb,
-			Text:        raw,
+			Text:        link.text,
+			ClientID:    link.clientID,
+			TTL:         link.ttl,
+			Type:        link.linkType,
 			Source:      source,
 			Media:       media,
 		})
 	} else {
 		res, err = svc.SendGroupLink(ctx, zalo.GroupLinkReq{
 			GroupID:     targetID,
-			URL:         raw,
+			URL:         link.url,
 			Title:       title,
 			Description: desc,
 			Thumbnail:   thumb,
-			Text:        raw,
+			Text:        link.text,
+			ClientID:    link.clientID,
+			TTL:         link.ttl,
+			Type:        link.linkType,
 			Source:      source,
 			Media:       media,
 		})
@@ -1930,7 +1949,7 @@ func sendLinkMessage(ctx context.Context, svc linkServiceAPI, targetID model.ID,
 	if err != nil {
 		return nil, err
 	}
-	if res == nil || res.MsgID.IsEmpty() {
+	if res == nil || res.MsgID.IsEmpty() || res.MsgID == "0" {
 		return nil, errors.New("link receipt missing")
 	}
 	return res, nil

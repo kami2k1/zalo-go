@@ -361,6 +361,7 @@ func cameraSettingsWithBack(back func()) {
 	d := newSheet("Camera", back)
 	reopen := func() { cameraSettingsWithBack(back) }
 	cfg := selectedAudio()
+	var options []string
 	d.add("icon-outline-video", "Xem trước camera", "Mở khung hình trực tiếp từ camera đang chọn", func() {
 		openCameraPreviewSheet(reopen)
 	})
@@ -381,23 +382,13 @@ func cameraSettingsWithBack(back func()) {
 			detail = "Camera ảo"
 		}
 		d.add("icon-outline-video", title, detail, func() {
-			nextCfg := selectedAudio()
-			nextCfg.Camera = camName
-			applyAudio(nextCfg)
-			swapped := false
-			if activeCall != nil && activeCall.bridge != nil && !activeCall.sample {
-				swapped = activeCall.bridge.hotSwapCamera()
-			}
+			status := chooseCallCamera(activeCall, options, camName)
 			if back != nil {
 				back()
 			} else {
 				soundSettings()
 			}
-			if swapped {
-				notice("Đã chuyển camera trực tiếp")
-			} else {
-				notice("Áp dụng từ cuộc gọi video tiếp theo")
-			}
+			notice(status)
 		})
 	}
 	add("")
@@ -409,6 +400,7 @@ func cameraSettingsWithBack(back func()) {
 		names, e := enumerateCamerasFn(ctx, exe)
 		return func() {
 			ranked := rankCameraNames(names)
+			options = ranked
 			if e != nil || len(ranked) == 0 {
 				d.status = "Không tìm thấy camera"
 				return
@@ -803,11 +795,27 @@ func (b *mediaBridge) hotSwapCamera() bool {
 	if err != nil {
 		return false
 	}
+	return b.switchCameraSource(cam, camName)
+}
+
+// A recent menu enumeration already resolved this source. Do not launch a
+// second blocking device scan on the call window's input thread.
+func (b *mediaBridge) switchCameraSource(cam []string, camName string) bool {
+	if b == nil || !b.preparedReal.Load() || b.ctx == nil || b.ctx.Err() != nil || len(cam) == 0 {
+		return false
+	}
+	b.videoMu.Lock()
+	ready := b.videoStarted && b.ffmpegExe != ""
+	b.videoMu.Unlock()
+	if !ready {
+		return false
+	}
 	b.setActiveCamera(camName)
 	b.setSelfCamPlaceholder(false, "")
 	b.cameraMu.Lock()
 	b.cameraSrc = slices.Clone(cam)
-	b.cameraSwapping.Store(true)
+	b.discardCameraFramesLocked()
+	b.cameraSwapping.Store(b.cameraStop != nil)
 	if b.cameraChanged == nil {
 		b.cameraChanged = make(chan struct{}, 1)
 	}

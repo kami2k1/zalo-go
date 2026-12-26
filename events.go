@@ -921,16 +921,23 @@ func resolveUIHover(x, y int) uiHoverTarget {
 	return uiHoverTarget{}
 }
 
-func windowActiveForSeen() bool {
+func mainChatExposed() bool {
 	if !windowHasInputFocus() {
 		return false
 	}
-	if screenLock.open() || selectedBlocked() || isFullWidthNavTab(currentNavTab()) {
+	if screenLock.open() || selectedBlocked() || isFullWidthNavTab(currentNavTab()) || isCompactLayout(W) && !compactShowChat {
 		return false
 	}
 	if sheet != nil || modalTitle != "" || social != nil || mainPhotoOverlayOpen() || panelOverlay() || crop != nil || len(menuItems) > 0 || filter || convMoreMenuOpen || settings ||
 		settingsModalOpen() || shortcutsModalOpen() || todoModalOpen() || bizOverlayOpen() ||
 		userStatusPopoverOpen() || bizToolsPopoverOpen() || bankCardPopoverOpen() || zcloudPopoverOpen() {
+		return false
+	}
+	return true
+}
+
+func windowActiveForSeen() bool {
+	if !mainChatExposed() {
 		return false
 	}
 	if online != nil && groups != nil && selected >= 0 && selected < len(groups.rows) {
@@ -1069,7 +1076,6 @@ func choose(i int) {
 		return
 	}
 	if online != nil && groups != nil && i < len(groups.rows) {
-		online.queueUnreadSeen(groups.rows[i])
 		online.openDraft(groups.rows[i].ID)
 		online.schedule(groups.rows[i].ID)
 	}
@@ -1077,7 +1083,14 @@ func choose(i int) {
 		groups.pageOffset = 0
 		groups.lastSelected = -1
 		if groups.store != nil {
-			groups.store.Select(i)
+			if online == nil {
+				groups.store.Select(i)
+			} else {
+				// Refresh the page even if the store revision hasn't changed.
+				// Only mark it read after a focused window has presented it.
+				groups.store.Select(-1)
+				groups.summary = ""
+			}
 			groups.refresh()
 		}
 	}
@@ -2179,7 +2192,6 @@ func loop(done <-chan error, stay bool) {
 			}
 			if live && len(people) > 0 && !liveSelected {
 				if selected >= 0 && selected < len(groups.rows) {
-					groups.store.Select(selected)
 					if online != nil {
 						online.openDraft(groups.rows[selected].ID)
 					}
@@ -2245,6 +2257,10 @@ func loop(done <-chan error, stay bool) {
 			dirty = false
 		}
 		renderAllDirtySubWindows()
+		if online != nil && online.readPresentedChat() {
+			dirty = true
+			continue
+		}
 		if online != nil && online.hasPendingActivity() {
 			online.drainActivitySafely(time.Now())
 		}
@@ -3115,6 +3131,10 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			break
 		}
 		if sheet != nil {
+			if activeCall != nil && sheet == activeCall.screen && activeCall.scrollDevices(val(20)) {
+				*dirty = true
+				break
+			}
 			sheet.scrollBy(-3 * val(20))
 			*dirty = true
 			break

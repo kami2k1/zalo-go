@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,87 @@ import (
 	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
+
+func TestPreloadRecoversColdAndNewGroupsOutsideRequestWindow(t *testing.T) {
+	testSocialState(t)
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	for i := 1; i <= 205; i++ {
+		a.Put(model.ID(fmt.Sprint(i)), inbox.Message{ID: "500", At: int64(1000 + i), UID: "9", Text: "cached"})
+	}
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.SetSink(a)
+	// Start the request before the directory has restored any sidebar rows.
+	history := make(map[string]int)
+	c := newSyncP2Client(t, "100", "999", func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/preloadconvers/get-last-msgs":
+			params := decryptSyncP2QueryParams(t, r)
+			var wire map[string]string
+			if err := json.Unmarshal([]byte(fmt.Sprint(params["threadIdLocalMsgId"])), &wire); err != nil ||
+				len(wire) != 40 || wire["205_1"] != "500" || wire["1_1"] != "" {
+				t.Fatalf("preload window=%v err=%v", wire, err)
+			}
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"data":{"groupMsgs":[
+				{"idTo":"1","msgId":"503","cliMsgId":"703","uidFrom":"9","ts":4000,"msgType":"webchat","content":"new head"},
+				{"idTo":"301","msgId":"602","cliMsgId":"802","uidFrom":"9","ts":5500,"msgType":"webchat","content":"unknown group"}
+			]}}}`), nil
+		case "/api/preloadconvers/get-last-seen":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"clearUnreadInfo":[]}}`), nil
+		case "/api/cm/getrecentv2":
+			params := decryptSyncP2QueryParams(t, r)
+			id := fmt.Sprint(params["grid"])
+			if params["grid"] == nil {
+				id = fmt.Sprint(params["groupId"])
+			}
+			history[id]++
+			switch id {
+			case "1":
+				if params["globalMsgId"] == "502" {
+					return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupId":"1","groupMsgs":[
+						{"msgId":"501","uidFrom":"9","idTo":"1","ts":2000,"content":"missing"},
+						{"msgId":"500","uidFrom":"9","idTo":"1","ts":1001,"content":"prior"}
+					],"lastMsgId":"500","hasMore":true}}`), nil
+				}
+				return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupId":"1","groupMsgs":[
+					{"msgId":"503","uidFrom":"9","idTo":"1","ts":4000,"content":"new head"},
+					{"msgId":"502","uidFrom":"9","idTo":"1","ts":3000,"content":"middle"}
+				],"lastMsgId":"502","hasMore":true}}`), nil
+			case "301":
+				return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupId":"301","groupMsgs":[
+					{"msgId":"602","uidFrom":"9","idTo":"301","ts":5500,"content":"unknown group"},
+					{"msgId":"601","uidFrom":"9","idTo":"301","ts":5100,"content":"previous"}
+				],"lastMsgId":"601","hasMore":true}}`), nil
+			}
+		}
+		t.Fatalf("unexpected route %s", r.URL.Path)
+		return nil, errors.New("unexpected route")
+	})
+	n := &network{ctx: t.Context(), c: c, archive: a, isE2EEThread: func(model.ID) bool { return false }}
+	defer n.close()
+	if !n.reloadMessages(s, a, nil) {
+		t.Fatalf("reload failed: %+v", n.reloadProgress.Load())
+	}
+	if history["1"] != 2 || history["301"] != 1 || len(history) != 2 || s.Stats().Unread != 3 {
+		t.Fatalf("history=%v unread=%d", history, s.Stats().Unread)
+	}
+	for id, want := range map[model.ID]int{"1": 4, "301": 2} {
+		page, err := a.page(t.Context(), id, inbox.Message{})
+		if err != nil || len(page) != want {
+			t.Fatalf("group %s got %d archived messages, want %d, err=%v", id, len(page), want, err)
+		}
+	}
+	if p := n.reloadProgress.Load(); p == nil || p.total != 2 || p.pages != 3 || p.added != 5 || !p.complete || p.failed != 0 {
+		t.Fatalf("unexpected progress %+v", p)
+	}
+}
 
 func TestOfflineRestartRecoversUnopenedGroupsAndResumes(t *testing.T) {
 	testSocialState(t)
@@ -124,6 +206,18 @@ func TestOfflineRestartRecoversUnopenedGroupsAndResumes(t *testing.T) {
 	}
 }
 
+type halfChunkAPI struct {
+	*mockTransferAPI
+	inspect func()
+	total   int64
+}
+
+func (a halfChunkAPI) DownloadChunkProgress(_ context.Context, _ string, report func(int64, int64)) ([]byte, error) {
+	report(1<<20, a.total)
+	a.inspect()
+	return nil, errors.New("end of partial download fixture")
+}
+
 func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 	if os.Getenv("TEST_GPU") != "1" {
 		t.Skip("SDL required")
@@ -227,6 +321,32 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 			if !strings.Contains(sheet.rows[0].title, "không thành công") {
 				t.Fatal("transport error not visible")
 			}
+			// Check the live transport callback while the read is in progress.
+			// A server without Content-Length must never produce a guessed %.
+			for _, total := range []int64{2 << 20, 0} {
+				m.mu.Lock()
+				m.setStateLocked(TransferReceiving, TransferErrNone, "")
+				m.api = halfChunkAPI{api, func() {
+					if !refreshPhoneTransferUI(n) || sheet == nil || len(sheet.rows) < 2 {
+						t.Fatal("chunk progress did not refresh the open sheet")
+					}
+					first, count := sheet.rows[0], sheet.rows[1]
+					if !strings.Contains(count.title, "1.0 MiB") || !strings.Contains(count.detail, "Đang nhận gói 1") || strings.Contains(first.title, "%") != (total > 0) || (first.progressPercent != 0) != (total > 0) {
+						t.Fatalf("bad byte progress: %s / %s / %s", first.title, count.title, count.detail)
+					}
+					if total > 0 {
+						if !strings.Contains(first.title, "50%") || first.progressPercent != 50 || !strings.Contains(first.detail, "2.0 MiB") {
+							t.Fatalf("missing progress: %s, %s", first.title, first.detail)
+						}
+						fill(0, 0, W, H, theme.bg)
+						sheet.draw()
+						save("sync-receiving-" + transferProtocol(mode))
+					}
+				}, total}
+				m.mu.Unlock()
+				_, _ = m.downloadWithProgress(t.Context(), "https://test.invalid/mock")
+			}
+			m.transition(TransferCompleted)
 			dismissSheet()
 		}()
 	}

@@ -16,6 +16,7 @@ func (s *Store) RestorePreview(id model.ID, name string, left bool, m Message) {
 		return
 	}
 	g := &s.groups[i]
+	g.rememberDurable(m)
 	// Network previews can arrive before the local directory. Timestamp
 	// precedence protects message state, but must not discard a missing name.
 	metadataChanged := false
@@ -36,7 +37,7 @@ func (s *Store) RestorePreview(id model.ID, name string, left bool, m Message) {
 		}
 		return
 	}
-	if _, hidden := s.recalled[identity{i, model.ID(m.ID)}]; hidden {
+	if s.recalledMessage(i, m) {
 		if metadataChanged {
 			s.change()
 		}
@@ -47,6 +48,7 @@ func (s *Store) RestorePreview(id model.ID, name string, left bool, m Message) {
 	applyRestoredMessageMeta(g, m)
 	if g.Direct && g.LastMsgType == string(MsgTypeOA) {
 		g.IsOA = true
+		g.cardName, g.cardPhone = "", ""
 	}
 	g.Received++
 	g.previewEnd = 0

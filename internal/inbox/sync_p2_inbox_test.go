@@ -269,21 +269,24 @@ func TestBindOfflineWSFramesIngestWithoutUnreadSpam(t *testing.T) {
 		})
 		if tc.group {
 			_ = c.Handle.Dispatch(ctx, event.GroupMessage{
+				Offline: true,
 				GroupID: tc.id,
 				Message: model.Message{MsgID: tc.mid, UIDFrom: "88", IDTo: tc.id, MsgType: model.MsgTypeText, Content: "offline", TimestampMS: tc.ts},
 			})
 		} else {
 			_ = c.Handle.Dispatch(ctx, event.Message{
+				Offline: true,
 				Message: model.Message{MsgID: tc.mid, UIDFrom: tc.id, IDTo: "100", MsgType: model.MsgTypeText, Content: "offline", TimestampMS: tc.ts},
 			})
 		}
 	}
 
-	// Live push after offline frames must still increment unread.
-	_ = c.Handle.Dispatch(ctx, event.RawFrame{Cmd: 501, Payload: json.RawMessage(`{"msgs":[{"msgId":"live-501"}]}`)})
+	// Model callbacks on separate workers: the raw 501 callback can run after
+	// the typed live message. The preceding raw offline frame is irrelevant.
 	_ = c.Handle.Dispatch(ctx, event.Message{
 		Message: model.Message{MsgID: "live-501", UIDFrom: "201", IDTo: "100", MsgType: model.MsgTypeText, Content: "live now", TimestampMS: 2000},
 	})
+	_ = c.Handle.Dispatch(ctx, event.RawFrame{Cmd: 501, Payload: json.RawMessage(`{"msgs":[{"msgId":"live-501"}]}`)})
 	waitStoreCondition(t, 2*time.Second, func() bool {
 		return s.Stats().Accepted == 8
 	})

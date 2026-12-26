@@ -67,12 +67,13 @@ func (n *network) updateReloadSheet() bool {
 	n.offlineDisplayed = received
 	d := n.reloadSheet
 	d.rows = nil
-	title, _ := p.heading()
+	title, percent := p.heading()
 	detail := fmt.Sprintf("Đã nhận %d tin · Thêm %d tin sau khi lọc trùng", p.received, p.added)
 	if p.complete && p.failed == 0 && p.added == 0 {
 		detail = "Không có tin mới trong lượt tải này"
 	}
 	d.add("icon-outline-sync", title, detail, nil)
+	d.rows[0].progressPercent = percent
 	d.add("Backup_24_Line", fmt.Sprintf("Hàng đợi ngoại tuyến · %d tin", received), "Tổng tin máy chủ gửi trong phiên, có thể trùng", nil)
 	if p.total > 0 {
 		desc := fmt.Sprintf("Đã tải %d trang lịch sử", p.pages)
@@ -142,12 +143,13 @@ func (n *network) reloadMessages(s *inbox.Store, a *archive, overflow map[string
 	}
 	req, cancel := context.WithTimeout(n.ctx, 16*time.Second)
 	cursors := preloadLastMsgCursors(req, s, a)
-	raw, err := n.c.Conv.GetLastMsgs(req, cursors)
-	cancel()
+	raw, err := n.c.Conv.GetLastMsgs(req, cursors.wire)
 	result := previewResult{}
 	if err == nil {
-		result = applyPreviewsAfter(raw, n.c.SelfID(), cloudOfMeUID(n.c), s, cursors)
+		result = applyPreviewsSnapshot(raw, n.c.SelfID(), cloudOfMeUID(n.c), s, cursors)
 	}
+	cancel()
+	cursors.ctx = n.ctx // overflow IDs can arrive after the initial HTTP request
 	if !result.valid {
 		p.failed++
 	}
@@ -157,8 +159,8 @@ func (n *network) reloadMessages(s *inbox.Store, a *archive, overflow map[string
 			if !validID(id) || isCloudOfMeThread(n.c, id) {
 				return
 			}
-			after := cursors[formatPreloadCursorKey(id)]
-			if !overflowed && (after == "" || compareMID(latest, after) <= 0) {
+			after := cursors.before(id)
+			if !overflowed && after != "" && compareMID(latest, after) <= 0 {
 				return
 			}
 			if _, exists := work.Groups[id]; !exists {
@@ -329,7 +331,10 @@ func (n *network) fillOfflineGroup(ctx context.Context, s *inbox.Store, a *archi
 				return false
 			}
 		}
-		if reached || gap.After == "" || !batch.more && !(batch.isOld && !gap.Old && len(batch.messages) == 0) {
+		// A previously unknown group has no local boundary. Fetch only its
+		// first non-empty page and let normal scrolling retrieve older history.
+		transition := batch.isOld && !gap.Old && len(batch.messages) == 0
+		if reached || !transition && (!batch.more || gap.After == "" && len(batch.messages) > 0) {
 			n.recentChecked.Store(id, true)
 			n.signalUpdate(id)
 			return true

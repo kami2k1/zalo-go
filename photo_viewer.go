@@ -1431,7 +1431,7 @@ func (v *photoViewer) forwardCurrent() {
 		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
 		return
 	}
-	forwardMenu(v.message, W/2, H-viewerFooterH-8)
+	openForwardMessageSheet(v.message, v.threadID())
 }
 
 func (v *photoViewer) copyCurrentImage() bool {

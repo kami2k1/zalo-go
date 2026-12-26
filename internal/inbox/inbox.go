@@ -40,6 +40,7 @@ type Row struct {
 	RecallVersion                       uint64
 	LastID, LastClientID, LastGlobalID  string
 	Unread, Received, Incoming          uint64
+	UnreadReceipts                      []UnreadReceipt
 
 	// Structured conversation-row preview & badge metadata (Wave 4A).
 	LastSelf       bool
@@ -52,6 +53,8 @@ type Row struct {
 	LastUrgency    int
 	HasMention     bool
 	LastE2EE       bool
+	LastTransient  bool
+	LastSkipUnread bool
 	MarkOnly       bool
 	IsCommunity    bool
 	MemberAvatars  []string
@@ -63,10 +66,17 @@ type Row struct {
 }
 type group struct {
 	Row
-	prev, next int
-	tail       int64
-	markOnly   bool
-	previewEnd int64
+	// Friend directory data stays in memory, outside Row, snapshots and
+	// the message journal. Local aliases must never become a shared name.
+	cardName, cardPhone        string
+	prev, next                 int
+	tail                       int64
+	markOnly                   bool
+	unreadRestored             bool
+	temporaryUnread            uint64
+	previewEnd                 int64
+	durableHead, durableGlobal string
+	durableAt                  int64
 }
 type identity struct {
 	slot int
@@ -276,6 +286,9 @@ func (s *Store) SetOAFlags(id model.ID, isOA, oaVerified bool) {
 	}
 	g.IsOA = nextOA
 	g.OAVerified = nextVer
+	if nextOA {
+		g.cardName, g.cardPhone = "", ""
+	}
 	s.change()
 }
 
@@ -302,6 +315,9 @@ func (s *Store) SetPeerFlags(id model.ID, isOA, oaVerified, blocked, online, isE
 	g.IsOA = isOA
 	g.OAVerified = oaVerified
 	g.Blocked = blocked
+	if blocked || isOA || oaVerified {
+		g.cardName, g.cardPhone = "", ""
+	}
 	g.Online = online
 	g.IsE2EE = isE2EE
 	s.change()
@@ -321,6 +337,9 @@ func (s *Store) SetBlocked(id model.ID, blocked bool) {
 	}
 	if s.groups[i].Blocked != blocked {
 		s.groups[i].Blocked = blocked
+		if blocked {
+			s.groups[i].cardName, s.groups[i].cardPhone = "", ""
+		}
 		s.change()
 	}
 }
@@ -368,9 +387,31 @@ func (s *Store) RemoveFriend(uid model.ID) {
 	defer s.mu.Unlock()
 	if i, ok := s.lookup["u"+uid]; ok {
 		s.groups[i].Friend = false
+		s.groups[i].cardName, s.groups[i].cardPhone = "", ""
 		s.change()
 	}
 }
+
+// SetFriendCard stores only fields supplied by the current account's friend
+// list. Empty fields replace old values when a contact hides their number.
+func (s *Store) SetFriendCard(uid model.ID, name, phone string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i, ok := s.lookup["u"+uid]; ok && s.groups[i].Friend && !s.groups[i].Blocked && !s.groups[i].IsOA && !s.groups[i].OAVerified {
+		s.groups[i].cardName = short(name)
+		s.groups[i].cardPhone = phone
+	}
+}
+
+func (s *Store) FriendCard(uid model.ID) (name, phone string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i, ok := s.lookup["u"+uid]; ok && s.groups[i].Friend && !s.groups[i].Blocked && !s.groups[i].IsOA && !s.groups[i].OAVerified {
+		return s.groups[i].cardName, s.groups[i].cardPhone
+	}
+	return "", ""
+}
+
 func (s *Store) DescribeFriend(uid model.ID, name, avatar string) {
 	if uid.IsEmpty() || uid == "0" {
 		return
@@ -405,6 +446,9 @@ func (s *Store) Close() error {
 	defer s.writer.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for i := range s.groups {
+		s.groups[i].cardName, s.groups[i].cardPhone = "", ""
+	}
 	if s.history == nil {
 		return nil
 	}
@@ -491,69 +535,6 @@ func short(v string) string {
 	}
 	return strings.Clone(v[:n])
 }
-func isOfflineWSMessageCmd(cmd uint16) bool {
-	switch cmd {
-	case 510, 511, 710, 711, 513, 514, 515, 713, 715:
-		return true
-	default:
-		return false
-	}
-}
-
-func isLiveWSPushCmd(cmd uint16) bool {
-	switch cmd {
-	case 501, 521, 551, 552, 534, 570:
-		return true
-	default:
-		return false
-	}
-}
-
-func extractRawFrameMsgIDs(payload json.RawMessage) []model.ID {
-	raw := payload
-	for range 2 {
-		trimmed := strings.TrimSpace(string(raw))
-		if trimmed == "" {
-			return nil
-		}
-		raw = json.RawMessage(trimmed)
-		if raw[0] == '"' {
-			var encoded string
-			if json.Unmarshal(raw, &encoded) != nil {
-				return nil
-			}
-			raw = json.RawMessage(encoded)
-			continue
-		}
-		var env struct {
-			Data      json.RawMessage            `json:"data"`
-			Msgs      []struct{ MsgID model.ID } `json:"msgs"`
-			AllMsgs   []struct{ MsgID model.ID } `json:"allmsgs"`
-			GroupMsgs []struct{ MsgID model.ID } `json:"groupMsgs"`
-			PageMsgs  []struct{ MsgID model.ID } `json:"pageMsgs"`
-		}
-		if json.Unmarshal(raw, &env) != nil {
-			return nil
-		}
-		n := len(env.Msgs) + len(env.AllMsgs) + len(env.GroupMsgs) + len(env.PageMsgs)
-		if n > 0 {
-			out := make([]model.ID, 0, n)
-			for _, list := range [][]struct{ MsgID model.ID }{env.Msgs, env.AllMsgs, env.GroupMsgs, env.PageMsgs} {
-				for _, item := range list {
-					if !item.MsgID.IsEmpty() {
-						out = append(out, item.MsgID)
-					}
-				}
-			}
-			return out
-		}
-		if len(env.Data) == 0 {
-			return nil
-		}
-		raw = env.Data
-	}
-	return nil
-}
 
 // canonicalDirectThreadID normalizes direct-chat and Cloud của tôi peer IDs
 // identically to sync.go so idTo="0" and self-sent Cloud của tôi events never
@@ -604,61 +585,9 @@ func (s *Store) Bind(c *zalo.Client) func() {
 		}
 		s.mu.Unlock()
 	}
-	var inOfflineFrame atomic.Bool
-	var offlineMu sync.Mutex
-	offlineIDs := make(map[model.ID]struct{})
-	var offlineOrder []model.ID
-	const maxOfflineTracked = 512
-
-	markOffline := func(ids []model.ID) {
-		if len(ids) == 0 {
-			return
-		}
-		offlineMu.Lock()
-		for _, mid := range ids {
-			if mid.IsEmpty() {
-				continue
-			}
-			if _, exists := offlineIDs[mid]; exists {
-				continue
-			}
-			if len(offlineOrder) >= maxOfflineTracked {
-				delete(offlineIDs, offlineOrder[0])
-				copy(offlineOrder, offlineOrder[1:])
-				offlineOrder[len(offlineOrder)-1] = mid
-			} else {
-				offlineOrder = append(offlineOrder, mid)
-			}
-			offlineIDs[mid] = struct{}{}
-		}
-		offlineMu.Unlock()
-	}
-	isOffline := func(mid model.ID) bool {
-		if !mid.IsEmpty() {
-			offlineMu.Lock()
-			_, found := offlineIDs[mid]
-			if found {
-				delete(offlineIDs, mid)
-			}
-			offlineMu.Unlock()
-			if found {
-				return true
-			}
-		}
-		return inOfflineFrame.Load()
-	}
-
-	rawOff := c.Handle.OnRawFrame(func(_ context.Context, frame event.RawFrame) {
-		if isOfflineWSMessageCmd(frame.Cmd) {
-			inOfflineFrame.Store(true)
-			markOffline(extractRawFrameMsgIDs(frame.Payload))
-		} else if isLiveWSPushCmd(frame.Cmd) {
-			inOfflineFrame.Store(false)
-		}
-	})
 	groupOff := c.Handle.OnGroupMessage(func(_ context.Context, v event.GroupMessage) {
 		if v.MsgType != model.MsgTypeUndo {
-			if isOffline(v.MsgID) {
+			if v.Offline {
 				s.Replay(v, "")
 			} else {
 				s.Add(v)
@@ -678,7 +607,7 @@ func (s *Store) Bind(c *zalo.Client) func() {
 			return
 		}
 		ev := event.GroupMessage{GroupID: id, Message: v.Message, IsSelf: v.IsSelf}
-		if isOffline(v.MsgID) {
+		if v.Offline {
 			s.Replay(ev, "")
 		} else {
 			s.Add(ev)
@@ -783,7 +712,6 @@ func (s *Store) Bind(c *zalo.Client) func() {
 		}
 	})
 	return func() {
-		rawOff()
 		groupOff()
 		directOff()
 		clearOff()
@@ -917,36 +845,36 @@ func (s *Store) Recall(id, msg model.ID) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	var key model.ID
+	var badge UnreadCheckpoint
 	defer func() {
 		if key != "" && s.sink != nil {
-			s.sink.Forget(key, msg.String())
+			if sink, ok := s.sink.(UnreadSink); ok && badge.ID != "" {
+				sink.PutWithUnread(key, Message{ID: msg.String(), At: time.Now().UnixMilli(), Recalled: true}, badge)
+			} else {
+				s.sink.Forget(key, msg.String())
+			}
 		}
 	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id.IsEmpty() || msg.IsEmpty() {
+	if id.IsEmpty() || msg.IsEmpty() || msg == "0" || len(msg) > 128 {
 		return
 	}
 	i := s.register(model.ID(id.StripGroupPrefix()))
 	if i < 0 {
 		return
 	}
-	if s.recalled == nil {
-		s.recalled = make(map[identity]struct{})
-	}
-	if len(s.recalled) >= RecentIDs {
-		for k := range s.recalled {
-			delete(s.recalled, k)
-			break
-		}
-	}
-	s.recalled[identity{i, msg}] = struct{}{}
-	delete(s.reactions, identity{i, msg})
-	delete(s.selfReactIcon, identity{i, msg})
-	delete(s.statuses, identity{i, msg})
-	key = s.groups[i].ID
 	g := &s.groups[i]
+	key = g.ID
+	// The undo payload can identify the original by its cloud ID. Resolve
+	// it while the head or the retained unread batch still knows both IDs.
+	s.rememberRecalled(i, msg)
+	if mid := g.originalMessageID(msg); mid != msg {
+		msg = mid
+		s.rememberRecalled(i, msg)
+	}
 	g.RecallVersion++
+	s.removeRecalledUnread(g, msg)
 	if g.LastID == msg.String() {
 		g.previewEnd = 0
 		g.Preview = "Tin nhắn đã thu hồi"
@@ -956,7 +884,36 @@ func (s *Store) Recall(id, msg model.ID) {
 		g.LastMissedCall = false
 		g.LastUrgency = 0
 	}
+	badge = s.checkpoint(g)
 	s.change()
+}
+
+func (s *Store) rememberRecalled(i int, msg model.ID) {
+	if s.recalled == nil {
+		s.recalled = make(map[identity]struct{})
+	}
+	if len(s.recalled) >= RecentIDs {
+		for k := range s.recalled {
+			delete(s.recalled, k)
+			break
+		}
+	}
+	key := identity{i, msg}
+	s.recalled[key] = struct{}{}
+	delete(s.reactions, key)
+	delete(s.selfReactIcon, key)
+	delete(s.statuses, key)
+}
+
+func (s *Store) recalledMessage(i int, m Message) bool {
+	if _, ok := s.recalled[identity{i, model.ID(m.ID)}]; ok {
+		return true
+	}
+	if m.GlobalID != "" && m.GlobalID != m.ID {
+		_, ok := s.recalled[identity{i, model.ID(m.GlobalID)}]
+		return ok
+	}
+	return false
 }
 
 var ReactionEmoji = map[model.ReactionIcon]string{
@@ -978,8 +935,9 @@ func (s *Store) Pin(id model.ID, value bool) {
 	}
 }
 func (s *Store) Mark(i int, unread bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var badge UnreadCheckpoint
+	s.lockUnread()
+	defer s.unlockUnread(&badge)
 	if i < 0 || i >= len(s.groups) {
 		return
 	}
@@ -994,11 +952,15 @@ func (s *Store) Mark(i int, unread bool) {
 	} else {
 		s.stats.Unread -= g.Unread
 		g.Unread = 0
+		g.temporaryUnread = 0
+		g.UnreadReceipts = nil
 		g.markOnly = false
 		g.MarkOnly = false
 		g.HasMention = false
 		g.LastUrgency = 0
 		delete(s.marks, g.ID)
+		s.rememberClear(g.ID, g.LastID)
+		badge = s.checkpoint(g)
 	}
 	s.change()
 }
@@ -1509,21 +1471,22 @@ func FromModel(m model.Message, threadID model.ID, isSelf bool) Message {
 	}
 	body, thumb := ContentFor(m, isSelf)
 	item := Message{
-		ID:        m.MsgID.String(),
-		ClientID:  m.CliMsgID,
-		GlobalID:  extractDistinctGlobalID(m),
-		ThreadID:  threadID.String(),
-		UID:       m.UIDFrom.String(),
-		Sender:    short(m.SenderName),
-		At:        at,
-		Self:      isSelf,
-		Plain:     IsPlainText(m),
-		Text:      body,
-		Thumb:     thumb,
-		Extra:     Metadata(m),
-		Transient: m.IsE2EE || m.TTL != 0,
-		Expires:   Expiry(at, m.TTL),
-		Status:    StatusFromWire(m.Status, isSelf),
+		ID:         m.MsgID.String(),
+		ClientID:   m.CliMsgID,
+		GlobalID:   extractDistinctGlobalID(m),
+		ThreadID:   threadID.String(),
+		UID:        m.UIDFrom.String(),
+		Sender:     short(m.SenderName),
+		At:         at,
+		Self:       isSelf,
+		Plain:      IsPlainText(m),
+		Text:       body,
+		Thumb:      thumb,
+		Extra:      Metadata(m),
+		Transient:  m.IsE2EE || m.TTL != 0,
+		Expires:    Expiry(at, m.TTL),
+		Status:     StatusFromWire(m.Status, isSelf),
+		SkipUnread: m.SkipUnread,
 	}
 	if m.Quote != nil {
 		qText := m.Quote.Msg
@@ -1706,9 +1669,14 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 	defer s.writer.Unlock()
 	var persist model.ID
 	var item Message
+	var badge UnreadCheckpoint
 	defer func() {
 		if persist != "" {
-			s.sink.Put(persist, item)
+			if sink, ok := s.sink.(UnreadSink); ok && badge.ID != "" {
+				sink.PutWithUnread(persist, item, badge)
+			} else {
+				s.sink.Put(persist, item)
+			}
 		}
 	}()
 	s.mu.Lock()
@@ -1750,6 +1718,7 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 			g.OAVerified = false
 		} else if v.MsgType == MsgTypeOA {
 			g.IsOA = true
+			g.cardName, g.cardPhone = "", ""
 		}
 	}
 	item = FromModel(v.Message, g.ID, v.IsSelf)
@@ -1771,7 +1740,8 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 		}
 	}
 	body := item.Text
-	if _, ok := s.recalled[key]; ok {
+	if s.recalledMessage(i, item) {
+		s.rememberRecalled(i, v.MsgID)
 		item.Recall()
 		body = item.Text
 	}
@@ -1850,22 +1820,27 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 	if s.sink != nil && item.ID != "" && !item.Transient {
 		persist = g.ID
 	}
+	g.rememberDurable(item)
 	g.Received++
 	alreadyCleared := false
 	if replay && !item.Expired && !v.IsE2EE && !isSendToMe && v.UIDFrom != "" && v.UIDFrom != "0" {
 		if prev := s.replayAfter[g.ID]; prev != "" && (cursor == "" || compareMsgID(prev, cursor) > 0) {
 			cursor = prev
 		}
-		if cursor == "" {
-			cursor = s.clearedMsgID[g.ID]
+		// Cloud paging uses globalMsgId. PC clearUnreads.lastMsgId (and
+		// sendSeen.gmi) refer to the original msgId, in a different space.
+		if cursor != "" {
+			notify = compareMsgID(item.GlobalMsgID(), cursor) > 0
+		} else if read := s.clearedMsgID[g.ID]; read != "" {
+			notify = compareMsgID(item.ID, read) > 0
 		}
-		notify = cursor != "" && compareMsgID(item.GlobalMsgID(), cursor) > 0
 	}
 	if item.ID != "" && len(s.clearedMsgID) > 0 {
-		if cut := s.clearedMsgID[g.ID]; cut != "" && compareMsgID(item.GlobalMsgID(), cut) <= 0 {
+		if cut := s.clearedMsgID[g.ID]; cut != "" && compareMsgID(item.ID, cut) <= 0 {
 			alreadyCleared = true
 		}
 	}
+	notify = notify && !item.SkipUnread
 	if notify && !replacing && !item.Recalled && !g.Left && !v.IsSelf && !alreadyCleared {
 		g.Incoming++
 	}
@@ -1876,6 +1851,13 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 		} else {
 			g.Unread++
 			s.stats.Unread++
+		}
+		if item.Transient || item.Expired {
+			g.temporaryUnread++
+		} else if item.ID != "" && !isSendToMe {
+			info := ReceiptFromModel(g.ID, v.Message)
+			info.Timestamp = at
+			g.rememberUnread(UnreadReceipt{ReceiptInfo: info, Cursor: item.GlobalID})
 		}
 		if messageMentionsSelf(v.Mentions, s.selfID) {
 			g.HasMention = true
@@ -1903,30 +1885,80 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 			g.LastUrgency = u
 		}
 	}
+	if persist != "" && (notify || replay || updateHead) {
+		badge = s.checkpoint(g)
+	}
 	s.stats.Accepted++
 	s.change()
 	return true
 }
-func (s *Store) Select(i int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if i < 0 || i >= len(s.groups) {
+func (s *Store) Select(i int) { s.SelectAndRead(i) }
+
+// SelectAndRead captures the unread messages under the same lock as clearing
+// the badge. The UI snapshot may predate a server clear or a new arrival.
+func (s *Store) SelectAndRead(i int) Row {
+	if i < 0 {
+		// Shifting focus does not write any history. Do not wait for a
+		// backed-up archive queue on every tab or conversation change.
+		s.mu.Lock()
 		s.active = -1
-		return
+		s.mu.Unlock()
+		return Row{}
+	}
+	var badge UnreadCheckpoint
+	s.lockUnread()
+	defer s.unlockUnread(&badge)
+	if i >= len(s.groups) {
+		s.active = -1
+		return Row{}
+	}
+	s.active = i
+	g := &s.groups[i]
+	before := s.readLocked(g)
+	if before.Unread > 0 && !before.MarkOnly {
+		badge = s.checkpoint(g)
+	}
+	return before
+}
+
+// ReadDisplayed consumes only the row the renderer actually showed. A message
+// arriving between layout and presentation must wait for the next frame.
+// Live windows never reserve an active slot: focus, lock state and viewport
+// can change independently of the selected conversation.
+func (s *Store) ReadDisplayed(i int, shown Row) Row {
+	var badge UnreadCheckpoint
+	s.lockUnread()
+	defer s.unlockUnread(&badge)
+	if i < 0 || i >= len(s.groups) {
+		return Row{}
 	}
 	g := &s.groups[i]
+	if g.ID != shown.ID || g.LastID != shown.LastID || g.Received != shown.Received ||
+		g.RecallVersion != shown.RecallVersion || g.Unread == 0 || g.Unread != shown.Unread ||
+		g.markOnly || shown.MarkOnly || g.Left || g.Blocked {
+		return Row{}
+	}
+	before := s.readLocked(g)
+	badge = s.checkpoint(g)
+	return before
+}
+
+func (s *Store) readLocked(g *group) Row {
+	before := g.Row
 	if !g.markOnly && g.LastID != "" {
-		s.rememberClear(g.ID, g.latestGlobal())
+		s.rememberClear(g.ID, g.LastID)
 	}
 	s.stats.Unread -= g.Unread
 	g.Unread = 0
+	g.temporaryUnread = 0
+	g.UnreadReceipts = nil
 	g.markOnly = false
 	g.MarkOnly = false
 	g.HasMention = false
 	g.LastUrgency = 0
 	s.applyMark(g, s.marks[g.ID])
-	s.active = i
 	s.change()
+	return before
 }
 
 func compareMsgID(a, b string) int {
@@ -1968,8 +2000,9 @@ func (s *Store) clearUnreadUpTo(id model.ID, lastMsgID string, remote bool) {
 	if id == "" || id == "0" {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var badge UnreadCheckpoint
+	s.lockUnread()
+	defer s.unlockUnread(&badge)
 	s.rememberClear(id, lastMsgID)
 	if remote {
 		delete(s.marks, id)
@@ -1979,14 +2012,25 @@ func (s *Store) clearUnreadUpTo(id model.ID, lastMsgID string, remote bool) {
 		if g.markOnly && !remote {
 			return
 		}
-		if lastMsgID == "" || g.LastID == "" || compareMsgID(g.latestGlobal(), lastMsgID) <= 0 {
+		if lastMsgID != "" && g.LastID != "" && compareMsgID(g.LastID, lastMsgID) > 0 {
+			prior := g.Unread
+			s.removeUnreadBefore(g, lastMsgID)
+			if prior != g.Unread {
+				badge = s.checkpoint(g)
+			}
+			return
+		}
+		if lastMsgID == "" || g.LastID == "" || compareMsgID(g.LastID, lastMsgID) <= 0 {
 			if g.Unread > 0 || g.markOnly {
 				s.stats.Unread -= g.Unread
 				g.Unread = 0
+				g.temporaryUnread = 0
+				g.UnreadReceipts = nil
 				g.markOnly = false
 				g.MarkOnly = false
 				g.HasMention = false
 				g.LastUrgency = 0
+				badge = s.checkpoint(g)
 				s.change()
 			}
 		}
@@ -2118,8 +2162,7 @@ func (s *Store) decorate(i int, page []Message) {
 		if threadID != "" && page[n].ThreadID == "" {
 			page[n].ThreadID = threadID
 		}
-		k := identity{i, model.ID(m.ID)}
-		if _, ok := s.recalled[k]; ok {
+		if s.recalledMessage(i, m) {
 			page[n].Recall()
 		} else {
 			if people := s.reactionsForMessageLocked(i, page[n]); len(people) > 0 && !page[n].Recalled {
@@ -2231,7 +2274,9 @@ func inferMsgTypeFromPreview(preview string) (msgType string, action string) {
 
 func applyLastMessageMeta(g *group, m model.Message, item Message) {
 	g.LastClientID, g.LastGlobalID = item.ClientID, item.GlobalID
+	g.LastSkipUnread = item.SkipUnread
 	g.LastSelf = item.Self
+	g.LastTransient = item.Transient || item.Expired
 	sender := item.Sender
 	if sender == "" {
 		sender = short(m.SenderName)
@@ -2293,7 +2338,9 @@ func applyLastMessageMeta(g *group, m model.Message, item Message) {
 
 func applyRestoredMessageMeta(g *group, m Message) {
 	g.LastClientID, g.LastGlobalID = m.ClientID, m.GlobalID
+	g.LastSkipUnread = m.SkipUnread
 	g.LastSelf = m.Self
+	g.LastTransient = m.Transient || m.Expired
 	g.LastSender = short(m.Sender)
 	g.LastSenderID = model.ID(m.UID)
 	g.LastRecalled = m.Recalled

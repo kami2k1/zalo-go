@@ -578,12 +578,13 @@ func TestSyncP2QueueCursorStoreOverflowAndOfflineAlertSuppression(t *testing.T) 
 	// 3. Offline WS messages (510/511) must NOT push desktop alerts, while live 501 DOES!
 	_ = client.Handle.Dispatch(ctx, event.RawFrame{Cmd: 510, Payload: json.RawMessage(`{"msgs":[{"msgId":"off-alert-1"}]}`)})
 	_ = client.Handle.Dispatch(ctx, event.Message{
+		Offline: true,
 		Message: model.Message{MsgID: "off-alert-1", UIDFrom: "201", IDTo: "100", MsgType: model.MsgTypeText, Content: "old offline", TimestampMS: time.Now().UnixMilli()},
 	})
-	_ = client.Handle.Dispatch(ctx, event.RawFrame{Cmd: 501, Payload: json.RawMessage(`{"msgs":[{"msgId":"live-alert-1"}]}`)})
 	_ = client.Handle.Dispatch(ctx, event.Message{
 		Message: model.Message{MsgID: "live-alert-1", UIDFrom: "201", IDTo: "100", MsgType: model.MsgTypeText, Content: "fresh live", TimestampMS: time.Now().UnixMilli()},
 	})
+	_ = client.Handle.Dispatch(ctx, event.RawFrame{Cmd: 501, Payload: json.RawMessage(`{"msgs":[{"msgId":"live-alert-1"}]}`)})
 	// Wait for single-worker dispatcher to process both frames.
 	time.Sleep(80 * time.Millisecond)
 	var alerted []model.ID

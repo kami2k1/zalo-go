@@ -128,8 +128,7 @@ func transferStagingRoot(archiveDir string) string {
 	return filepath.Join(archiveDir, "transfer-staging")
 }
 
-// TransferCoreGap records a proven wire/protocol delta between ../zalo-api and
-// upstream Zalo PC (26.10.20) so future core updates have concrete evidence.
+// TransferCoreGap records a remaining interoperability or verification gap.
 type TransferCoreGap struct {
 	ID               string `json:"id"`
 	Area             string `json:"area"`
@@ -139,41 +138,18 @@ type TransferCoreGap struct {
 	ExpectedContract string `json:"expectedContract"`
 }
 
-// TransferCoreGaps returns the audited CORE-GAP entries for T10 phone transfer
-// and PC backup/cloud flows.
+// TransferCoreGaps lists only open items. The core now dispatches transfer
+// controls, correlates WS replies, uses multipart param/file_data and supports
+// the nretry header through GetBackupMsgInfoRetry.
 func TransferCoreGaps() []TransferCoreGap {
 	return []TransferCoreGap{
 		{
-			ID:               "CORE-GAP-TRANSFER-01",
-			Area:             "WebSocket control event dispatch (cmd 600..603)",
-			UpstreamEvidence: "study/renderer/compact-app-pc.pretty.js:577113-577126 (act_type: backup_pc2mb, syncmsgmb, transfer_msg, transfer_sync2)",
-			CoreLocation:     "../zalo-api/client_events.go:590-667 (dispatchControlItem)",
-			Summary:          "dispatchControlItem only routes voip, typing, poll, board, friend, and group control items; transfer/backup control items return false and are dropped instead of reaching Dispatcher.OnSyncState.",
-			ExpectedContract: "Dispatch controls[].content items whose act_type is backup_pc2mb, syncmsgmb, transfer_msg, or transfer_sync2 to Dispatcher.OnSyncState (or dedicated transfer/backup event).",
-		},
-		{
-			ID:               "CORE-GAP-TRANSFER-02",
-			Area:             "WebSocket RPC request/response for sync-v2 & PC2Mobile backup",
-			UpstreamEvidence: "study/renderer/compact-app-pc.pretty.js:377697-377698,711031-711084; lazy/main-startup.e7df64fe0566d4b30368.js@727337-732000,@2459068-2462600",
-			CoreLocation:     "../zalo-api/socket_requests.go:160 (unexported requestSocket); ../zalo-api/service_cloud.go",
-			Summary:          "Core dispatches inbound WS replies for cmds 590..592 and 630..634 to OnSyncState, but CloudService lacks first-class WS RPC methods for 590 (REQUEST), 591 (ACK_DELETE_SYNC_SESSION), 592 (REQUEST_MOBILE_WAKE_UP), 630 (BACKUP_INIT), 631 (BACKUP_CREATE_SESSION), 632 (BACKUP_GET_METADATA), 633 (BACKUP_SIGNAL_RESTORE), and 634 (BACKUP_GET_CONFIGS).",
-			ExpectedContract: "Expose requestSocket-backed CloudService methods (or exported RawService.RequestWS) correlating reqId for cmds 590..592 and 630..634. PhoneTransferManager bridges Raw.SendWS + OnSyncState until core adds typed RPC helpers.",
-		},
-		{
-			ID:               "CORE-GAP-TRANSFER-03",
-			Area:             "UploadBackupPC2Mobile multipart form encoding & fallback domain",
-			UpstreamEvidence: "lazy/main-startup.e7df64fe0566d4b30368.js@780143 (FormData fields 'param' + 'file_data'); compact-app-pc.pretty.js:724986 (fallback https://bkpc2mb.zaloapp.com)",
-			CoreLocation:     "../zalo-api/service_cloud.go:293-309; ../zalo-api/internal/httpclient/client.go:531-566; ../zalo-api/internal/endpoints/registry.go:100",
-			Summary:          "UploadBackupPC2Mobile puts encrypted payload into URL query '&params=' and sends binary under multipart field 'chunkContent', whereas upstream Zalo PC sends AES-encoded JSON in multipart form field 'param' and binary in file field 'file_data' (filename 'backup_chunk'), with fallback domain https://bkpc2mb.zaloapp.com instead of https://backup-wpa.chat.zalo.me.",
-			ExpectedContract: "Support multipart text field 'param' + file field 'file_data' (application/octet-stream) on /api/backuppc2mb/upload and align DomainBackupPCMobile fallback domain.",
-		},
-		{
 			ID:               "CORE-GAP-TRANSFER-04",
-			Area:             "GetBackupMsgInfo retry header & DownloadPC active caller spec",
-			UpstreamEvidence: "compact-app-pc.pretty.js:601849-601852 (getBackupMsgInfo nretry header), 130928 (/api/cm/pc/dl cmd 12509)",
-			CoreLocation:     "../zalo-api/service_cloud.go:172-184,228-240",
-			Summary:          "GetBackupMsgInfo hardcodes nretry='0' with no retry parameter. /api/cm/pc/dl (cmd 12509) is registered in the upstream command map without an active 26.10.20 renderer caller, so live payload fields require live capture confirmation.",
-			ExpectedContract: "Optional retry count parameter on GetBackupMsgInfo and documented live-verified payload schema for /api/cm/pc/dl.",
+			Area:             "DownloadPC request verification",
+			UpstreamEvidence: "compact-app-pc.pretty.js:130928 (/api/cm/pc/dl cmd 12509)",
+			CoreLocation:     "../zalo-api/service_cloud.go (DownloadPC)",
+			Summary:          "The renderer registers /api/cm/pc/dl but no active 26.10.20 caller was identified.",
+			ExpectedContract: "Verify the request fields of the PC backup download path against a real restore.",
 		},
 		{
 			ID:               "CORE-GAP-TRANSFER-05",
@@ -287,6 +263,9 @@ const (
 	TransferErrMobileLowStorage      TransferErrorCode = "mobile_low_storage"
 	TransferErrMobileLogout          TransferErrorCode = "mobile_logout"
 	TransferErrNetwork               TransferErrorCode = "network_error"
+	TransferErrConfirmTimeout        TransferErrorCode = "confirm_timeout"
+	TransferErrReceiveTimeout        TransferErrorCode = "receive_timeout"
+	TransferErrV1Format              TransferErrorCode = "v1_format_unsupported"
 	TransferErrCancelled             TransferErrorCode = "cancelled"
 	TransferErrSizeLimit             TransferErrorCode = "size_limit_exceeded"
 	TransferErrFeatureDisabled       TransferErrorCode = "feature_disabled"
@@ -468,6 +447,8 @@ type TransferSnapshot struct {
 	BackupID          string            `json:"bkid,omitempty"`
 	ProgressPercent   int               `json:"progressPercent"`
 	ReceivedBytes     int64             `json:"receivedBytes"`
+	ChunkBytes        int64             `json:"chunkBytes,omitempty"`
+	ChunkSize         int64             `json:"chunkSize,omitempty"`
 	ReceivedChunks    int               `json:"receivedChunks"`
 	DuplicateChunks   int               `json:"duplicateChunks"`
 	TotalChunks       int               `json:"totalChunks"`
@@ -1003,7 +984,7 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 
 		// INSERT OR IGNORE enforces both idempotent dedup and tombstone precedence:
 		// an existing message or existing hidden=1 tombstone is never overwritten.
-		res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO history(thread,mid,ts,hidden,body) VALUES(?,?,?,0,?)", threadTag, midTag, m.At, enc)
+		res, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO history(thread,mid,ts,hidden,body,global_mid) VALUES(?,?,?,0,?,?)", threadTag, midTag, m.At, enc, a.globalTag(m))
 		if err != nil {
 			return TransferImportReport{}, &TransferError{Code: TransferErrImportRollback, Message: "insert history row failed", Err: errors.Join(ErrTransferImportRollback, err)}
 		}
@@ -1451,12 +1432,16 @@ func (z *zaloTransferAPI) SendSyncCommand(ctx context.Context, cmd uint16, paylo
 // DownloadChunk performs a cookie-authenticated bounded HTTPS download for a
 // transfer chunk or full mobile backup archive (up to MaxTransferPackageBytes = 256 MiB).
 func (z *zaloTransferAPI) DownloadChunk(ctx context.Context, chunkURL string) ([]byte, error) {
+	return z.DownloadChunkProgress(ctx, chunkURL, nil)
+}
+
+func (z *zaloTransferAPI) DownloadChunkProgress(ctx context.Context, chunkURL string, progress func(int64, int64)) ([]byte, error) {
 	parsed, err := url.Parse(strings.TrimSpace(chunkURL))
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 		return nil, &TransferError{Code: TransferErrNetwork, Message: "chunk download requires a valid HTTPS URL", Err: err}
 	}
 	if z != nil && z.c != nil && z.c.Cloud != nil {
-		data, derr := z.c.Cloud.DownloadAuthenticated(ctx, parsed.String(), MaxTransferPackageBytes)
+		data, derr := z.c.Cloud.DownloadAuthenticatedProgress(ctx, parsed.String(), MaxTransferPackageBytes, progress)
 		if derr != nil {
 			if strings.Contains(strings.ToLower(derr.Error()), "exceed") || strings.Contains(strings.ToLower(derr.Error()), "limit") {
 				return nil, &TransferError{Code: TransferErrSizeLimit, Message: "chunk exceeds 256 MiB safety limit", Err: errors.Join(ErrTransferSizeLimit, derr)}
@@ -1484,6 +1469,9 @@ func (z *zaloTransferAPI) DownloadChunk(ctx context.Context, chunkURL string) ([
 	}
 	if len(data) > MaxTransferPackageBytes {
 		return nil, &TransferError{Code: TransferErrSizeLimit, Message: "chunk exceeds 256 MiB safety limit", Err: ErrTransferSizeLimit}
+	}
+	if progress != nil {
+		progress(int64(len(data)), max(0, resp.ContentLength))
 	}
 	return data, nil
 }
@@ -1602,36 +1590,38 @@ type PhoneTransferManager struct {
 	uiRequestedMode      TransferMode
 
 	// Active runtime session state
-	mode              TransferMode
-	domain            StorageDomain
-	state             TransferState
-	sessionID         string
-	backupID          string
-	pubKeyEncoded     string
-	privKey           *rsa.PrivateKey
-	sessionAESKey     []byte
-	sync2IK           ZProtoKeyPair
-	sync2EK           ZProtoKeyPair
-	sync2SessionRec   []byte
-	sync2DBType       string
-	sync2USSIdx       int
-	sync2Engine       *ZProtoSyncEngine
-	mobileStatus      int
-	mobileIdle        bool
-	bannerDismissed   bool
-	lastWakeAt        time.Time
-	totalChunks       int
-	receivedBytes     int64
-	seenChunks        map[int]string // chunkIndex -> verified checksum
-	duplicateChunks   int
-	uploadedChunks    int
-	importedMessages  int
-	deduplicatedMsgs  int
-	recallsApplied    int
-	importedCommitted bool
-	ackSent           bool
-	errCode           TransferErrorCode
-	errDetail         string
+	mode                  TransferMode
+	domain                StorageDomain
+	state                 TransferState
+	sessionID             string
+	backupID              string
+	pubKeyEncoded         string
+	privKey               *rsa.PrivateKey
+	sessionAESKey         []byte
+	sync2IK               ZProtoKeyPair
+	sync2EK               ZProtoKeyPair
+	sync2SessionRec       []byte
+	sync2DBType           string
+	sync2USSIdx           int
+	sync2Engine           *ZProtoSyncEngine
+	mobileStatus          int
+	mobileIdle            bool
+	bannerDismissed       bool
+	lastWakeAt            time.Time
+	totalChunks           int
+	receivedBytes         int64
+	chunkBytes, chunkSize int64
+	previousChunks        int
+	seenChunks            map[int]string // chunkIndex -> verified checksum
+	duplicateChunks       int
+	uploadedChunks        int
+	importedMessages      int
+	deduplicatedMsgs      int
+	recallsApplied        int
+	importedCommitted     bool
+	ackSent               bool
+	errCode               TransferErrorCode
+	errDetail             string
 
 	activeCancel     context.CancelFunc
 	workerActive     bool // includes preparation, terminal callbacks, and deferred cleanup
@@ -2032,6 +2022,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 	case isActiveTransferState(snap.State):
 		headline, detail, _ := transferActivityText(snap, mgr.IsMobileIdle())
 		d.add("icon-outline-sync", headline, detail, nil)
+		d.rows[0].progressPercent = transferBarPercent(snap)
 		addTransferCounters(d, snap)
 		d.add("Chevron_Down_24_Line", "Thu gọn", "Đồng bộ vẫn tiếp tục khi đóng cửa sổ này", func() {
 			transferStatusSheetRef = nil
@@ -2109,6 +2100,10 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 			errHeadline = "Sao lưu không thành công"
 			retryDetail = "Thử tạo lại bản sao lưu tin nhắn"
 			retryFn = func() { startBackgroundPCBackupUpload(mgr) }
+		} else if snap.ErrorCode == TransferErrV1Format {
+			retryAction = "Thử đồng bộ V2"
+			retryDetail = "Yêu cầu điện thoại gửi lại theo từng cuộc trò chuyện"
+			retryFn = func() { startBackgroundPhoneTransferFrom(mgr, ModePhoneTransferV2, phoneSyncManual) }
 		}
 		d.add("Warning_Circle_24_Line", errHeadline, snap.StatusLabel, nil)
 		addTransferCounters(d, snap)
@@ -2380,30 +2375,40 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 	switch m.state {
 	case TransferCompleted:
 		progress = 100
-	case TransferAcking:
-		progress = 95
 	case TransferUploading:
 		if m.totalChunks > 0 {
 			progress = min(99, (m.uploadedChunks*100)/m.totalChunks)
 		}
 	case TransferReceiving, TransferVerifying, TransferDecrypting, TransferImporting:
-		if m.totalChunks > 0 {
-			progress = min(90, (len(m.seenChunks)*90)/m.totalChunks)
+		// A V2 request covers only one set of conversations, not the entire run.
+		if m.mode != ModePhoneTransferV2 && m.totalChunks > 0 && len(m.seenChunks) < m.totalChunks {
+			progress = (len(m.seenChunks) * 100) / m.totalChunks
 		}
 	}
 	active := isActiveTransferState(m.state)
+	total := m.totalChunks
+	previous := 0
+	if m.mode == ModePhoneTransferV2 {
+		previous = m.previousChunks
+		if m.state == TransferCompleted {
+			total += previous
+		} else {
+			total = 0
+		}
+	}
 	return TransferSnapshot{
-		Mode:              m.mode,
-		Domain:            m.domain,
-		State:             m.state,
-		AccountID:         m.selfID,
-		SessionID:         m.sessionID,
-		BackupID:          m.backupID,
-		ProgressPercent:   progress,
-		ReceivedBytes:     m.receivedBytes,
-		ReceivedChunks:    len(m.seenChunks),
+		Mode:            m.mode,
+		Domain:          m.domain,
+		State:           m.state,
+		AccountID:       m.selfID,
+		SessionID:       m.sessionID,
+		BackupID:        m.backupID,
+		ProgressPercent: progress,
+		ReceivedBytes:   m.receivedBytes + m.chunkBytes,
+		ChunkBytes:      m.chunkBytes, ChunkSize: m.chunkSize,
+		ReceivedChunks:    previous + len(m.seenChunks),
 		DuplicateChunks:   m.duplicateChunks,
-		TotalChunks:       m.totalChunks,
+		TotalChunks:       total,
 		UploadedChunks:    m.uploadedChunks,
 		ImportedMessages:  m.importedMessages,
 		DeduplicatedMsgs:  m.deduplicatedMsgs,
@@ -2442,6 +2447,20 @@ func transferFriendlyError(code TransferErrorCode) string {
 		return "Tài khoản trên điện thoại đã đăng xuất trong quá trình đồng bộ"
 	case TransferErrNetwork:
 		return "Hãy kiểm tra kết nối mạng và thử lại"
+	case TransferErrConfirmTimeout:
+		return "Chưa nhận được xác nhận. Hãy mở Zalo trên điện thoại và thử lại."
+	case TransferErrReceiveTimeout:
+		return "Đã hết thời gian chờ dữ liệu. Hãy giữ Zalo mở trên điện thoại và thử lại."
+	case TransferErrV1Format:
+		return "Đã nhận gói V1 nhưng máy này chưa hỗ trợ định dạng đó. Hãy chọn V2."
+	case TransferErrDecryptFailed:
+		return "Không mở được gói tin nhắn. Hãy yêu cầu điện thoại gửi lại."
+	case TransferErrChecksumMismatch, TransferErrChunkConflict:
+		return "Dữ liệu nhận được bị lỗi hoặc không khớp. Hãy thử lại."
+	case TransferErrImportRollback:
+		return "Không lưu được tin nhắn. Hãy kiểm tra dung lượng trên máy."
+	case TransferErrPayloadInvalid:
+		return "Gói dữ liệu nhận được không hợp lệ. Hãy thử đồng bộ lại."
 	case TransferErrCancelled:
 		return "Bạn đã dừng đồng bộ tin nhắn"
 	case TransferErrAlreadyRunning:
@@ -2603,27 +2622,30 @@ func ParseBackupMsgInfo(raw json.RawMessage) (BackupMsgInfo, error) {
 		return info, nil
 	}
 	var wire struct {
-		UID            model.ID `json:"uid"`
-		UserID         model.ID `json:"userId"`
-		BackupID       string   `json:"bkid"`
-		SyncSession    string   `json:"sync_session"`
-		FileName       string   `json:"file_name"`
-		URL            string   `json:"url"`
-		Checksum       string   `json:"checksum"`
-		ChecksumCode   string   `json:"checksum_code"`
-		Size           int64    `json:"size"`
-		MsgCount       int      `json:"msg_count"`
-		ThreadCount    int      `json:"thread_count"`
-		Format         int      `json:"db_format"`
-		EncryptedKey   string   `json:"encrypted_key"`
-		UpdatedAt      int64    `json:"updated_time"`
-		CreatedAt      int64    `json:"created_time"`
-		ExpiredAt      int64    `json:"expired_time"`
-		PCDeviceName   string   `json:"pc_device_name"`
-		HasBackup      *bool    `json:"has_backup"`
-		Status         int      `json:"status"`
-		SupportsSyncV2 bool     `json:"supports_sync_v2"`
-		DBInfo         string   `json:"db_info"`
+		UID            model.ID        `json:"uid"`
+		UserID         model.ID        `json:"userId"`
+		BackupID       string          `json:"bkid"`
+		SyncSession    string          `json:"sync_session"`
+		SyncSessionAlt string          `json:"syncSession"`
+		FileName       string          `json:"file_name"`
+		FileNameAlt    string          `json:"fileName"`
+		URL            string          `json:"url"`
+		URLAlt         string          `json:"download_url"`
+		Checksum       string          `json:"checksum"`
+		ChecksumCode   string          `json:"checksum_code"`
+		Size           int64           `json:"size"`
+		MsgCount       int             `json:"msg_count"`
+		ThreadCount    int             `json:"thread_count"`
+		Format         int             `json:"db_format"`
+		EncryptedKey   string          `json:"encrypted_key"`
+		UpdatedAt      int64           `json:"updated_time"`
+		CreatedAt      int64           `json:"created_time"`
+		ExpiredAt      int64           `json:"expired_time"`
+		PCDeviceName   string          `json:"pc_device_name"`
+		HasBackup      *bool           `json:"has_backup"`
+		Status         int             `json:"status"`
+		SupportsSyncV2 bool            `json:"supports_sync_v2"`
+		DBInfo         json.RawMessage `json:"db_info"`
 	}
 	if err := json.Unmarshal(trimmed, &wire); err != nil {
 		return info, err
@@ -2634,8 +2656,17 @@ func ParseBackupMsgInfo(raw json.RawMessage) (BackupMsgInfo, error) {
 	}
 	info.BackupID = wire.BackupID
 	info.SyncSession = wire.SyncSession
+	if info.SyncSession == "" {
+		info.SyncSession = wire.SyncSessionAlt
+	}
 	info.FileName = wire.FileName
+	if info.FileName == "" {
+		info.FileName = wire.FileNameAlt
+	}
 	info.URL = wire.URL
+	if info.URL == "" {
+		info.URL = wire.URLAlt
+	}
 	info.Checksum = wire.ChecksumCode
 	if info.Checksum == "" {
 		info.Checksum = wire.Checksum
@@ -2652,7 +2683,7 @@ func ParseBackupMsgInfo(raw json.RawMessage) (BackupMsgInfo, error) {
 	info.ExpiredAtMS = wire.ExpiredAt
 	info.PCDeviceName = wire.PCDeviceName
 	info.SupportsSyncV2 = wire.SupportsSyncV2
-	if wire.DBInfo != "" {
+	if len(bytes.TrimSpace(wire.DBInfo)) > 0 && !bytes.Equal(bytes.TrimSpace(wire.DBInfo), []byte("null")) {
 		var dbInfo struct {
 			DBFormat int `json:"db_format"`
 			BackupDB *struct {
@@ -2664,7 +2695,14 @@ func ParseBackupMsgInfo(raw json.RawMessage) (BackupMsgInfo, error) {
 				MsgTotal  int `json:"msg_total"`
 			} `json:"origin_db"`
 		}
-		if json.Unmarshal([]byte(wire.DBInfo), &dbInfo) == nil {
+		rawDBInfo := bytes.TrimSpace(wire.DBInfo)
+		if len(rawDBInfo) > 0 && rawDBInfo[0] == '"' {
+			var encoded string
+			if json.Unmarshal(rawDBInfo, &encoded) == nil {
+				rawDBInfo = bytes.TrimSpace([]byte(encoded))
+			}
+		}
+		if json.Unmarshal(rawDBInfo, &dbInfo) == nil {
 			if info.Format == 0 {
 				info.Format = dbInfo.DBFormat
 			}
@@ -2891,6 +2929,11 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				cs = ev.ChecksumCode
 			}
 			chunkURL := firstTransferNonEmpty(ev.MsgURL, ev.URL)
+			if strings.TrimSpace(chunkURL) == "" {
+				m.sendBatchErrorLocked(&TransferError{Code: TransferErrPayloadInvalid, Message: "missing upload_batch URL"})
+				m.mu.Unlock()
+				return
+			}
 			queued := m.pushChunkLocked(TransferChunkDescriptor{
 				SessionID:    m.sessionID,
 				ChunkIndex:   ev.Idx,
@@ -2905,8 +2948,12 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				Checksum:     cs,
 				EncryptedKey: ev.EncryptedKey,
 			})
-			if queued && chunkURL != "" {
-				m.sendConfirmationLocked(MobileStatusConfirmed)
+			if queued {
+				m.mobileIdle = false
+				if m.state == TransferWaitingConfirm || m.state == TransferRequesting {
+					m.mobileStatus = MobileStatusConfirmed
+					m.sendConfirmationLocked(MobileStatusConfirmed)
+				}
 			}
 			m.mu.Unlock()
 			return
@@ -2950,9 +2997,9 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 		switch act {
 		case "user_confirm":
 			var ev struct {
-				PCName     string `json:"pc_name"`
-				PublicKey  string `json:"public_key"`
-				UserAction int    `json:"user_action"` // 0=reject, 1/3=confirm, 2=mobile busy restoring
+				PCName     string          `json:"pc_name"`
+				PublicKey  string          `json:"public_key"`
+				UserAction json.RawMessage `json:"user_action"` // 0=reject, 1/3=confirm, 2=mobile busy restoring
 			}
 			if json.Unmarshal(data, &ev) != nil {
 				return
@@ -2962,8 +3009,13 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				m.mu.Unlock()
 				return
 			}
+			action, ok := parseSyncFlexibleInt(ev.UserAction)
+			if !ok {
+				m.mu.Unlock()
+				return
+			}
 			mapped := MobileStatusUserReject
-			switch ev.UserAction {
+			switch action {
 			case 1, 3:
 				mapped = MobileStatusConfirmed
 			case 2:
@@ -2980,16 +3032,15 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 			m.emitSnapshot()
 		case "syncmsg_info":
 			var ev struct {
-				UID            model.ID        `json:"uid"`
-				FromSeqID      int64           `json:"from_seq_id"`
-				IsFullTransfer int             `json:"is_full_transfer"`
-				FileName       string          `json:"file_name"`
-				URL            string          `json:"url"`
-				Checksum       string          `json:"checksum"`
-				ChecksumCode   string          `json:"checksum_code"`
-				PublicKey      string          `json:"public_key"`
-				EncryptedKey   string          `json:"encrypted_key"`
-				DBInfo         json.RawMessage `json:"db_info"`
+				UID          model.ID        `json:"uid"`
+				FromSeqID    json.RawMessage `json:"from_seq_id"`
+				FileName     string          `json:"file_name"`
+				URL          string          `json:"url"`
+				Checksum     string          `json:"checksum"`
+				ChecksumCode string          `json:"checksum_code"`
+				PublicKey    string          `json:"public_key"`
+				EncryptedKey string          `json:"encrypted_key"`
+				DBInfo       json.RawMessage `json:"db_info"`
 			}
 			if json.Unmarshal(data, &ev) != nil {
 				return
@@ -3004,15 +3055,20 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				if len(rawDB) == 0 {
 					rawDB = ev.DBInfo
 				}
+				type dbStats struct {
+					MsgThread int `json:"msg_thread"`
+					MsgTotal  int `json:"msg_total"`
+				}
 				var parsedDB struct {
-					DBFormat int `json:"db_format"`
-					BackupDB *struct {
-						MsgThread int `json:"msg_thread"`
-						MsgTotal  int `json:"msg_total"`
-					} `json:"backup_db"`
+					DBFormat int      `json:"db_format"`
+					BackupDB *dbStats `json:"backup_db"`
+					OriginDB *dbStats `json:"origin_db"`
 				}
 				if json.Unmarshal(rawDB, &parsedDB) == nil {
 					dbFormat = parsedDB.DBFormat
+					if parsedDB.OriginDB != nil {
+						parsedDB.BackupDB = parsedDB.OriginDB
+					}
 					if parsedDB.BackupDB != nil {
 						dbThreads = parsedDB.BackupDB.MsgThread
 						dbTotal = parsedDB.BackupDB.MsgTotal
@@ -3024,6 +3080,12 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				m.mu.Unlock()
 				return
 			}
+			if strings.TrimSpace(ev.URL) == "" {
+				m.sendBatchErrorLocked(&TransferError{Code: TransferErrPayloadInvalid, Message: "missing syncmsg_info URL"})
+				m.mu.Unlock()
+				return
+			}
+			fromSeq, _ := strconv.ParseInt(parseSyncFlexibleString(ev.FromSeqID), 10, 64)
 			if !ev.UID.IsEmpty() {
 				m.rawUID = ev.UID
 			}
@@ -3045,11 +3107,15 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				DBMsgTotal:      dbTotal,
 				Checksum:        cs,
 				EncryptedKey:    ev.EncryptedKey,
-				FromSeq:         ev.FromSeqID,
+				FromSeq:         fromSeq,
 				FromSyncMsgInfo: true,
 			})
-			if queued && ev.URL != "" {
-				m.sendConfirmationLocked(MobileStatusConfirmed)
+			if queued {
+				m.mobileIdle = false
+				if m.state == TransferWaitingConfirm || m.state == TransferRequesting {
+					m.mobileStatus = MobileStatusConfirmed
+					m.sendConfirmationLocked(MobileStatusConfirmed)
+				}
 			}
 			m.mu.Unlock()
 		case "transfer_error":
@@ -3257,6 +3323,8 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 	m.sync2SessionRec = nil
 	m.sync2DBType = ""
 	m.sync2USSIdx = 0
+	m.previousChunks, m.chunkBytes, m.chunkSize = 0, 0, 0
+	m.lastWakeAt = time.Time{}
 	m.mobileStatus = 0
 	m.mobileIdle = false
 	m.bannerDismissed = false
@@ -3319,7 +3387,7 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 	} else {
 		// Step 2: Request transfer / download ticket
 		m.transition(TransferRequesting)
-		chunks, resolvedSessionID, err := m.requestTransferChunks(runCtx, mode, opts, info, sessionID, pubPEM)
+		chunks, resolvedSessionID, err := m.requestTransferChunks(runCtx, mode, &opts, info, sessionID, pubPEM)
 		if err != nil {
 			return m.abortWithError(ctx, err)
 		}
@@ -3336,23 +3404,39 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 			if err := m.waitForMobileConfirm(runCtx); err != nil {
 				return m.abortWithError(ctx, err)
 			}
-			// After V1 confirmation, if a sync_session was supplied and no chunk has
-			// arrived via syncmsg_info yet, query GetCrossDB (CORE-0148).
-			if mode == ModePhoneTransferV1 {
-				syncSess := firstTransferNonEmpty(opts.SyncSession, info.SyncSession)
-				if syncSess != "" && len(m.batchCh) == 0 {
-					isRetry := 0
-					if opts.IsRetry {
-						isRetry = 1
+		}
+		// pull_mobile_msg may supply sync_session only in its reply. Never
+		// submit the locally generated staging ID to get_crossdb. A pushed
+		// syncmsg_info for this run takes precedence over another download.
+		if mode == ModePhoneTransferV1 && opts.SyncSession != "" && len(chunks) == 0 && len(m.batchCh) == 0 {
+			m.transition(TransferReceiving)
+			retry := 0
+			if opts.IsRetry {
+				retry = 1
+			}
+			crossRaw, crossErr := m.api.GetCrossDB(runCtx, map[string]any{
+				"sync_session": opts.SyncSession, "pc_name": m.pcName, "nretry": retry,
+			})
+			if len(m.batchCh) == 0 {
+				if crossErr != nil {
+					// The mobile sender may publish syncmsg_info/upload_batch just
+					// after GetCrossDB rejects an early request. Give that push a
+					// bounded chance to win before surfacing a network failure.
+					pushCtx, stopPushWait := context.WithTimeout(runCtx, min(m.confirmTimeout, 2*time.Second))
+					defer stopPushWait()
+					if desc, ok, waitErr := m.waitForTransferBatch(pushCtx); waitErr == nil && ok {
+						chunks = []TransferChunkDescriptor{desc}
+					} else {
+						return m.abortWithError(ctx, &TransferError{Code: TransferErrNetwork, Message: "GetCrossDB failed", Err: crossErr})
 					}
-					if crossRaw, cerr := m.api.GetCrossDB(runCtx, map[string]any{
-						"sync_session": syncSess,
-						"pc_name":      m.pcName,
-						"nretry":       isRetry,
-					}); cerr == nil {
-						if crossChunks, _, perr := parseChunksFromResponse(crossRaw, sessionID, m.selfID, pubPEM); perr == nil && len(crossChunks) > 0 {
-							chunks = crossChunks
-						}
+				} else {
+					var returnedID string
+					chunks, returnedID, err = parseChunksFromResponse(crossRaw, sessionID, m.selfID, pubPEM)
+					if err != nil {
+						return m.abortWithError(ctx, err)
+					}
+					if returnedID != sessionID {
+						return m.abortWithError(ctx, &TransferError{Code: TransferErrPayloadInvalid, Message: "GetCrossDB returned a different session"})
 					}
 				}
 			}
@@ -4084,7 +4168,7 @@ func classifyBackupUploadRetry(err error, serverCode int) backupRetryKind {
 	return backupRetryNone
 }
 
-func (m *PhoneTransferManager) requestTransferChunks(ctx context.Context, mode TransferMode, opts PhoneTransferOptions, info BackupMsgInfo, sessionID, pubPEM string) ([]TransferChunkDescriptor, string, error) {
+func (m *PhoneTransferManager) requestTransferChunks(ctx context.Context, mode TransferMode, opts *PhoneTransferOptions, info BackupMsgInfo, sessionID, pubPEM string) ([]TransferChunkDescriptor, string, error) {
 	if len(opts.InitialChunks) > 0 {
 		return slices.Clone(opts.InitialChunks), sessionID, nil
 	}
@@ -4124,27 +4208,13 @@ func (m *PhoneTransferManager) requestTransferChunks(ctx context.Context, mode T
 		if err != nil {
 			return nil, sessionID, &TransferError{Code: TransferErrNetwork, Message: "PullMobileMsg failed", Err: err}
 		}
-		chunks, resolvedID, err := parseChunksFromResponse(raw, sessionID, m.selfID, pubPEM)
-		if err != nil {
-			return nil, resolvedID, err
+		var ticket struct {
+			Session string `json:"sync_session"`
 		}
-		if len(chunks) > 0 {
-			return chunks, resolvedID, nil
+		if json.Unmarshal(decodeObject(raw), &ticket) == nil && strings.TrimSpace(ticket.Session) != "" {
+			opts.SyncSession = strings.TrimSpace(ticket.Session)
 		}
-		// When confirmation is bypassed or already granted, pull GetCrossDB immediately.
-		syncSess := firstTransferNonEmpty(opts.SyncSession, info.SyncSession)
-		if opts.SkipConfirmWait && syncSess != "" {
-			crossRaw, cerr := m.api.GetCrossDB(ctx, map[string]any{
-				"sync_session": syncSess,
-				"pc_name":      m.pcName,
-				"nretry":       isRetry,
-			})
-			if cerr != nil {
-				return nil, resolvedID, &TransferError{Code: TransferErrNetwork, Message: "GetCrossDB failed", Err: cerr}
-			}
-			return parseChunksFromResponse(crossRaw, resolvedID, m.selfID, pubPEM)
-		}
-		return nil, resolvedID, nil
+		return parseChunksFromResponse(raw, sessionID, m.selfID, pubPEM)
 
 	case ModePCBackupRestore:
 		dlReq := map[string]any{
@@ -4265,23 +4335,13 @@ func (m *PhoneTransferManager) waitForMobileConfirm(ctx context.Context) error {
 		case <-ctx.Done():
 			return &TransferError{Code: TransferErrCancelled, Message: "cancelled while waiting for mobile confirm", Err: ErrTransferCancelled}
 		case <-timer.C:
-			return &TransferError{Code: TransferErrNetwork, Message: "timed out waiting for mobile confirmation"}
+			return &TransferError{Code: TransferErrConfirmTimeout, Message: "timed out waiting for mobile confirmation"}
 		case status := <-m.confirmCh:
-			switch status {
-			case MobileStatusConfirmed, MobileStatusBypassConfirmed:
+			if status == MobileStatusConfirmed || status == MobileStatusBypassConfirmed {
 				return nil
-			case MobileStatusActive, MobileStatusIdle, MobileStatusWaitingConfirm:
-				continue
-			case MobileStatusUserReject:
-				return &TransferError{Code: TransferErrMobileRejected, Message: "user rejected transfer on mobile"}
-			case MobileStatusUserCancel:
-				return &TransferError{Code: TransferErrCancelled, Message: "user cancelled transfer on mobile", Err: ErrTransferCancelled}
-			case MobileStatusMasterDeviceBusy:
-				return &TransferError{Code: TransferErrMobileBusy, Message: "mobile device is busy with another backup/restore"}
-			case MobileStatusMasterDeviceLowStorage:
-				return &TransferError{Code: TransferErrMobileLowStorage, Message: "mobile device has insufficient storage"}
-			case MobileStatusMasterDeviceLogout:
-				return &TransferError{Code: TransferErrMobileLogout, Message: "mobile account logged out during transfer"}
+			}
+			if err := mobileTransferError(status); err != nil {
+				return err
 			}
 		case err := <-m.batchErrCh:
 			return err
@@ -4324,25 +4384,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		if done {
 			return TransferChunkDescriptor{}, false, nil
 		}
-		select {
-		case <-ctx.Done():
-			return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrCancelled, Message: "cancelled during chunk receive", Err: ErrTransferCancelled}
-		case err := <-m.batchErrCh:
-			return TransferChunkDescriptor{}, false, err
-		case status := <-m.confirmCh:
-			switch status {
-			case MobileStatusUserCancel:
-				return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrCancelled, Message: "mobile cancelled transfer", Err: ErrTransferCancelled}
-			case MobileStatusMasterDeviceLogout:
-				return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrMobileLogout, Message: "mobile logged out mid-transfer"}
-			case MobileStatusMasterDeviceLowStorage:
-				return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrMobileLowStorage, Message: "mobile ran out of storage mid-transfer"}
-			default:
-				return TransferChunkDescriptor{}, true, nil
-			}
-		case c := <-m.batchCh:
-			return c, true, nil
-		}
+		return m.waitForTransferBatch(ctx)
 	}
 
 	for {
@@ -4411,7 +4453,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		m.transition(TransferReceiving)
 		cipherBytes := desc.InlineCipher
 		if len(cipherBytes) == 0 {
-			cipherBytes, err = m.api.DownloadChunk(ctx, desc.URL)
+			cipherBytes, err = m.downloadWithProgress(ctx, desc.URL)
 			if err != nil {
 				return &TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("download chunk %d failed", desc.ChunkIndex), Err: err}
 			}
@@ -4420,6 +4462,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 			return &TransferError{Code: TransferErrSizeLimit, Message: "chunk payload size out of bounds", Err: ErrTransferSizeLimit}
 		}
 		m.mu.Lock()
+		m.chunkBytes, m.chunkSize = 0, 0
 		m.receivedBytes += int64(len(cipherBytes))
 		m.mu.Unlock()
 		m.emitSnapshot()
@@ -4442,13 +4485,14 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		// Decrypt session key (if needed) and chunk payload.
 		m.transition(TransferDecrypting)
 		var aesKey []byte
+		kind := DetectSyncV1Container(cipherBytes)
 		if strings.TrimSpace(desc.EncryptedKey) != "" || len(m.sessionAESKey) > 0 {
 			aesKey, err = m.resolveSessionKey(desc.EncryptedKey)
 			if err != nil {
 				_ = os.Remove(stageFile)
 				return err
 			}
-		} else if !bytes.HasPrefix(cipherBytes, []byte("SQLite format 3\x00")) && !bytes.HasPrefix(cipherBytes, []byte("$zdb")) && !bytes.HasPrefix(cipherBytes, []byte("ZDB4")) {
+		} else if kind != SyncV1ContainerSQLite && kind != SyncV1ContainerZDB4 {
 			aesKey, err = m.resolveSessionKey(desc.EncryptedKey)
 			if err != nil {
 				_ = os.Remove(stageFile)
@@ -4458,7 +4502,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		chunkSessionID := firstTransferNonEmpty(desc.SessionID, sessionID)
 		decryptAcct := m.selfID
 		if (desc.FromSyncMsgInfo || !desc.RawUID.IsEmpty()) && !desc.RawUID.IsEmpty() &&
-			(bytes.HasPrefix(cipherBytes, []byte("SQLite format 3\x00")) || bytes.HasPrefix(cipherBytes, []byte("$zdb")) || bytes.HasPrefix(cipherBytes, []byte("ZDB4"))) {
+			(kind == SyncV1ContainerSQLite || kind == SyncV1ContainerZDB4) {
 			decryptAcct = desc.RawUID
 		}
 		payload, err := m.codec.DecryptChunk(aesKey, decryptAcct, chunkSessionID, desc.ChunkIndex, cipherBytes)
@@ -4849,7 +4893,14 @@ func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTran
 			nextSID := generateSync2SessionID()
 			m.mu.Lock()
 			m.sessionID = nextSID
+			m.previousChunks += len(m.seenChunks)
 			m.seenChunks = make(map[int]string)
+			// Late controls for the disposed session must not reject or
+			// satisfy the next partition's request.
+			m.confirmCh = make(chan int, 16)
+			m.batchCh = make(chan TransferChunkDescriptor, 512)
+			m.batchErrCh = make(chan error, 8)
+			m.mobileStatus, m.mobileIdle, m.lastWakeAt = 0, false, time.Time{}
 			m.totalChunks = 0
 			m.sync2USSIdx = ussIdx
 			m.sync2DBType = "message"
@@ -5112,25 +5163,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 		if total > 0 && received+len(pendingMsgs) >= total {
 			return TransferChunkDescriptor{}, false, nil
 		}
-		select {
-		case <-ctx.Done():
-			return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrCancelled, Message: "cancelled during Sync V2 receive", Err: ErrTransferCancelled}
-		case err := <-m.batchErrCh:
-			return TransferChunkDescriptor{}, false, err
-		case status := <-m.confirmCh:
-			switch status {
-			case MobileStatusUserCancel:
-				return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrCancelled, Message: "mobile cancelled transfer", Err: ErrTransferCancelled}
-			case MobileStatusMasterDeviceLogout:
-				return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrMobileLogout, Message: "mobile logged out mid-transfer"}
-			case MobileStatusMasterDeviceLowStorage:
-				return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrMobileLowStorage, Message: "mobile ran out of storage mid-transfer"}
-			default:
-				return TransferChunkDescriptor{}, true, nil
-			}
-		case c := <-m.batchCh:
-			return c, true, nil
-		}
+		return m.waitForTransferBatch(ctx)
 	}
 
 	for {
@@ -5210,7 +5243,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 		m.transition(TransferReceiving)
 		cipherBytes = desc.InlineCipher
 		if len(cipherBytes) == 0 {
-			cipherBytes, err = m.api.DownloadChunk(ctx, desc.URL)
+			cipherBytes, err = m.downloadWithProgress(ctx, desc.URL)
 			if err != nil {
 				return nil, &TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("download chunk %d failed", desc.ChunkIndex), Err: err}
 			}
@@ -5219,6 +5252,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 			return nil, &TransferError{Code: TransferErrSizeLimit, Message: "chunk payload size out of bounds", Err: ErrTransferSizeLimit}
 		}
 		m.mu.Lock()
+		m.chunkBytes, m.chunkSize = 0, 0
 		m.receivedBytes += int64(len(cipherBytes))
 		m.mu.Unlock()
 		m.emitSnapshot()
@@ -5515,7 +5549,7 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 	cp := m.buildCheckpointLocked()
 	m.mu.Unlock()
 
-	if !alreadyCancelled && m.api != nil && (code == TransferErrCancelled || code == TransferErrChecksumMismatch || code == TransferErrAccountMismatch || code == TransferErrChunkConflict || code == TransferErrDecryptFailed || code == TransferErrImportRollback) {
+	if !alreadyCancelled && m.api != nil && (code == TransferErrCancelled || code == TransferErrConfirmTimeout || code == TransferErrReceiveTimeout || code == TransferErrV1Format || code == TransferErrChecksumMismatch || code == TransferErrAccountMismatch || code == TransferErrChunkConflict || code == TransferErrDecryptFailed || code == TransferErrImportRollback) {
 		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		switch mode {

@@ -14,6 +14,7 @@ func (s *Store) applyMark(g *group, enabled bool) {
 		g.markOnly = false
 		g.MarkOnly = false
 		g.Unread = 0
+		g.UnreadReceipts = nil
 		s.stats.Unread--
 	}
 }
@@ -32,8 +33,9 @@ func (s *Store) ReplaceMarks(marks map[model.ID]bool) {
 }
 
 func (s *Store) ConfirmMark(id model.ID, enabled bool, received uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var badge UnreadCheckpoint
+	s.lockUnread()
+	defer s.unlockUnread(&badge)
 	if enabled {
 		if s.marks == nil {
 			s.marks = map[model.ID]bool{}
@@ -48,10 +50,14 @@ func (s *Store) ConfirmMark(id model.ID, enabled bool, received uint64) {
 		if !enabled && received == g.Received {
 			s.stats.Unread -= g.Unread
 			g.Unread = 0
+			g.temporaryUnread = 0
+			g.UnreadReceipts = nil
 			g.markOnly = false
 			g.MarkOnly = false
 			g.HasMention = false
 			g.LastUrgency = 0
+			s.rememberClear(id, g.LastID)
+			badge = s.checkpoint(g)
 		}
 		s.change()
 	}

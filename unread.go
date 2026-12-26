@@ -524,11 +524,11 @@ func fetchUnreadLastSeen(ctx context.Context, c *zalo.Client, threadIDs []model.
 			"oneone": uSlice,
 		})
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		batch, err := decodeUnreadLastSeen(raw)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		out = append(out, batch...)
 		gi, ui = gEnd, uEnd
@@ -746,26 +746,33 @@ func markFolderRead(other bool) int {
 
 // Check recent incoming previews as well as saved badges. A failure to load
 // read cursors must never turn into "all read" or discard a valid preview.
-func (n *network) reconcileStoredUnread(s *inbox.Store) {
-	rows, order, _ := s.Snapshot(nil, nil)
-	var ids []model.ID
+func (n *network) unreadReconcileIDs(rows []inbox.Row, order []int) []model.ID {
+	var ids, previews []model.ID
 	for _, i := range order {
 		r := rows[i]
-		if (r.Unread > 0 || (!r.LastSelf && r.LastClientID != "")) && !r.MarkOnly && !r.Left && !r.IsE2EE && !r.LastE2EE && !r.IsOA && !isCloudOfMeThread(n.c, r.ID) {
-			ids = append(ids, r.ID)
+		if r.MarkOnly || r.Left || r.Blocked || r.IsE2EE || r.LastE2EE || r.IsOA || isCloudOfMeThread(n.c, r.ID) {
+			continue
 		}
-		if len(ids) >= 200 {
-			break
+		if r.Unread > 0 {
+			ids = append(ids, r.ID)
+		} else if len(previews) < 200 && !r.LastSelf && r.LastClientID != "" && !r.LastSkipUnread && !r.LastRecalled {
+			previews = append(previews, r.ID)
 		}
 	}
+	return append(ids, previews...)
+}
+
+func (n *network) reconcileStoredUnread(s *inbox.Store) {
+	rows, order, _ := s.Snapshot(nil, nil)
+	ids := n.unreadReconcileIDs(rows, order)
 	if len(ids) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(n.ctx, 6*time.Second)
+	ctx, cancel := context.WithTimeout(n.ctx, 15*time.Second)
 	defer cancel()
-	if seen, err := fetchUnreadLastSeen(ctx, n.c, ids); err == nil {
-		for _, item := range seen {
-			s.ReconcileLastSeen(item.ThreadID, item.LastMsgID.String())
-		}
+	// A later batch can fail after the server acknowledged earlier batches.
+	seen, _ := fetchUnreadLastSeen(ctx, n.c, ids)
+	for _, item := range seen {
+		s.ReconcileLastSeen(item.ThreadID, item.LastMsgID.String())
 	}
 }

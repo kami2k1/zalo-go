@@ -127,25 +127,26 @@ func TestChooserLongLists(t *testing.T) {
 	}
 	m := inbox.Message{ID: "45", Text: "Chào cả nhà"}
 	forwardMenu(m, 400, 550)
-	if chooser == nil || len(chooser.matches) != 1999 || len(menuItems) > choiceRows+1 {
-		t.Fatal("unbounded or missing chooser")
+	p := requireForwardDialog(t)
+	if len(p.matches) != 1999 || p.layout().rows() > 12 || len(menuItems) != 0 {
+		t.Fatal("unbounded or missing forward dialog")
 	}
 	for range 16 {
 		keyDown(1073741905, false)
 	}
-	if menuItems[activeItem].label != people[17].name {
+	if p.recipients[p.matches[p.at]].name != people[17].name {
 		t.Fatal("keyboard scrolling")
 	}
 	slices.Reverse(groups.order)
 	appendInput("NHÓM THỬ 1999")
-	if len(menuItems) != 2 || menuItems[1].label != people[1999].name {
+	if len(p.matches) != 1 || p.recipients[p.matches[0]].name != people[1999].name {
 		t.Fatal("search failed")
 	}
 	keyDown(13, false)
-	if modalAction == nil || len(online.requests) != 0 || chooser != nil {
+	if len(p.picked) != 1 || len(online.requests) != 0 || chooser != nil {
 		t.Fatal("wrong confirmation state")
 	}
-	modalAction()
+	keyDown(13, true)
 	select {
 	case got := <-online.requests:
 		if got.id != "2000" || got.text != m.Text {

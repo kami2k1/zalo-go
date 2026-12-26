@@ -468,6 +468,10 @@ type callState struct {
 	preHoldMuted        bool
 	preHoldPaused       bool
 	screenSharing       bool
+	screenChange        *screenChange
+	screenAudioReady    <-chan bool
+	screenSource        screenShareSource
+	screenCheckAt       time.Time
 	remoteScreenShare   bool
 	pendingVideoUpgrade bool
 	remoteCamOff        bool
@@ -487,6 +491,8 @@ type callState struct {
 	pttAutoReleaseAt    time.Time
 	startCameraPaused   bool
 	activePopup         string // "", "cam", "mic", "more"
+	deviceFirst         int
+	cameras             cameraList
 	peerAvatarURL       string
 	signalQuality       int // 3 strong, 2 normal, 1 bad
 	lastStats           zalo.MediaCallStats
@@ -909,7 +915,7 @@ poll:
 		case s := <-n.callSignals:
 			switch s.Action {
 			case "request", "group_request":
-				if !receiveIncomingCallsEnabled() {
+				if !receiveIncomingCallsEnabled() || !receiveCallWithDevices(settingsUI.prefs, audioList) {
 					continue
 				}
 				offer, err := parseIncomingOfferSignal(s)
@@ -2403,6 +2409,8 @@ func (a *callState) handleSignal(s event.CallSignal) bool {
 		peer := a.peerID
 		a.mu.Unlock()
 		a.bridge.connected.Store(false)
+		a.stopSharingKeepCameraOff()
+		a.reconcileVideoGate()
 		if tr != nil && !a.sample && peer != "" {
 			go func() {
 				ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -2424,6 +2432,7 @@ func (a *callState) handleSignal(s event.CallSignal) bool {
 		tr := a.transport
 		peer := a.peerID
 		a.mu.Unlock()
+		a.reconcileVideoGate()
 		if tr != nil && !a.sample && peer != "" {
 			go func() {
 				ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -3059,28 +3068,19 @@ func (a *callState) setHold(hold bool) error {
 	}
 
 	a.mu.Lock()
+	if a.phase == callEnded || a.released.Load() {
+		a.mu.Unlock()
+		return ErrCallInvalidState
+	}
 	a.localHold = hold
 	if hold {
 		a.preHoldMuted = a.bridge.muted.Load()
-		a.preHoldPaused = a.bridge.paused.Load()
+		a.preHoldPaused = a.bridge.paused.Load() || a.screenSharing || a.screenChange != nil && a.screenChange.enable
 		a.bridge.muted.Store(true)
 		if a.video {
 			a.bridge.setCameraPaused(true)
 		}
 		a.bridge.connected.Store(false)
-		if a.screenSharing {
-			a.screenSharing = false
-			if a.bridge != nil {
-				a.bridge.screenMu.Lock()
-				a.preHoldPaused = a.bridge.preScreenCamPaused
-				a.bridge.preScreenCamPaused = true
-				a.bridge.screenMu.Unlock()
-				a.bridge.stopScreenCapture()
-			}
-			if p := a.findParticipantLocked(a.selfID); p != nil {
-				p.SharingScreen = false
-			}
-		}
 		a.phase = callHeld
 		a.status = "Đang giữ cuộc gọi"
 	} else {
@@ -3106,6 +3106,9 @@ func (a *callState) setHold(hold bool) error {
 		p.CamOff = !a.video || a.bridge.paused.Load()
 	}
 	a.mu.Unlock()
+	if hold {
+		a.stopSharingKeepCameraOff()
+	}
 	a.reconcileVideoGate()
 	a.sendLocalMediaState()
 	a.update()
@@ -3255,97 +3258,6 @@ func (a *callState) toggleScreenShare() error {
 	return a.setScreenShare(next)
 }
 
-func (a *callState) setScreenShare(enable bool) error {
-	if a == nil {
-		return ErrCallInvalidState
-	}
-	a.mu.Lock()
-	if enable && a.phase != callConnected {
-		a.mu.Unlock()
-		return ErrCallInvalidState
-	}
-	if a.screenSharing == enable {
-		a.mu.Unlock()
-		return nil
-	}
-	tr, peer, isGroup, cid, host, sample := a.transport, a.peerID, a.isGroup, a.callID, a.hostID, a.sample
-	needRealCapture := !sample && a.bridge != nil && a.bridge.preparedReal.Load()
-	a.mu.Unlock()
-
-	if enable && needRealCapture {
-		if err := a.bridge.startScreenCapture(); err != nil {
-			a.mu.Lock()
-			a.warning = "Chia sẻ màn hình không khả dụng trên thiết bị này"
-			a.mu.Unlock()
-			a.update()
-			return err
-		}
-	}
-	if !enable && a.bridge != nil {
-		a.bridge.stopScreenCapture()
-		// Stopping is local and final even when the signaling request fails.
-		a.mu.Lock()
-		a.screenSharing = false
-		if p := a.findParticipantLocked(a.selfID); p != nil {
-			p.SharingScreen = false
-		}
-		a.mu.Unlock()
-		a.reconcileVideoGate()
-		a.sendLocalMediaState()
-	}
-
-	if !sample && tr != nil {
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		var err error
-		if isGroup {
-			_, err = tr.GroupCallShareScreen(ctx, map[string]any{
-				"userId":     a.selfID.String(),
-				"callId":     cid,
-				"hostCall":   host.String(),
-				"status":     boolInt(enable),
-				"audiostate": boolInt(!a.bridge.muted.Load()),
-				"videostate": boolInt(a.video && !a.bridge.paused.Load()),
-				"data":       "",
-			})
-		} else {
-			_, err = tr.RequestShareScreen(ctx, map[string]any{
-				"uidTo":  peer.String(),
-				"callId": cid,
-				"status": boolInt(enable),
-			})
-		}
-		if err != nil {
-			if enable && a.bridge != nil {
-				a.bridge.stopScreenCapture()
-				a.reconcileVideoGate()
-			}
-			a.mu.Lock()
-			a.warning = "Không thể thay đổi chia sẻ màn hình"
-			a.mu.Unlock()
-			a.update()
-			return err
-		}
-	}
-
-	a.mu.Lock()
-	a.screenSharing = enable
-	if enable && a.warning == "Chia sẻ màn hình không khả dụng trên thiết bị này" {
-		a.warning = ""
-	}
-	if p := a.findParticipantLocked(a.selfID); p != nil {
-		p.SharingScreen = enable
-	}
-	a.mu.Unlock()
-	a.reconcileVideoGate()
-	if enable {
-		a.sendLocalMediaState()
-	}
-	a.update()
-	a.markDirty()
-	return nil
-}
-
 func (a *callState) sendLocalMediaState() {
 	a.queueLocalMediaState()
 }
@@ -3358,6 +3270,11 @@ func (a *callState) releaseResources() {
 		a.mu.Lock()
 		sess := a.session
 		a.session = nil
+		if a.screenChange != nil {
+			a.screenChange.cancel()
+			a.screenChange = nil
+		}
+		a.screenAudioReady = nil
 		a.screenSharing = false
 		a.localHold = false
 		a.remoteHold = false
@@ -3370,6 +3287,9 @@ func (a *callState) releaseResources() {
 		a.cancelLocalMediaState()
 		if a.bridge != nil {
 			a.bridge.connected.Store(false)
+			a.bridge.screenMu.Lock()
+			a.bridge.preScreenCamPaused = true
+			a.bridge.screenMu.Unlock()
 			a.bridge.stopScreenCapture()
 			a.bridge.setCameraPaused(true)
 			a.bridge.close()
@@ -3530,6 +3450,7 @@ func (a *callState) terminateWithOpts(reason callEndReason, msg string, showAfte
 	a.endReason = reason
 	a.pttActive = false
 	a.activePopup = ""
+	a.cameras.close()
 	if msg != "" {
 		a.status = msg
 	} else {
@@ -3674,6 +3595,7 @@ func (a *callState) minimize() {
 	a.mu.Lock()
 	a.minimized = true
 	a.activePopup = ""
+	a.cameras.close()
 	scr := a.screen
 	a.mu.Unlock()
 	if callSubWin != nil && !callSubWin.closing {
@@ -3910,6 +3832,15 @@ func tickCallInner() bool {
 	a := activeCall
 	if a == nil {
 		return false
+	}
+	if a.cameras.poll() {
+		return true
+	}
+	if a.pollScreenChange() {
+		return true
+	}
+	if a.checkScreenSource(time.Now()) {
+		return true
 	}
 	if a.tickPTT(time.Now()) {
 		return true

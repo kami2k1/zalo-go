@@ -520,13 +520,15 @@ func TestHiddenNoLeakInListSearchForwardAndAlerts(t *testing.T) {
 			t.Fatalf("expected 2 ordinary chats visible, got %d", len(groups.visible()))
 		}
 
-		// Forward menu (small list -> menuItems) must include ordinary friend and exclude hidden chats.
+		// Even a short list uses the share dialog. Hidden chats must stay
+		// absent from both the recent list and the searchable index.
 		selected = 1 // group 43
 		forwardMenu(inbox.Message{ID: "2", Text: "chuyển tiếp"}, 300, 300)
-		if len(menuItems) != 1 || menuItems[0].label != "Bạn công khai" {
-			t.Fatalf("forward menu leaked hidden chats or missed ordinary chat (unlocked=%v): %+v", unlocked, menuItems)
+		p := requireForwardDialog(t)
+		if len(p.matches) != 1 || len(p.recipients) != 1 || p.recipients[p.matches[0]].name != "Bạn công khai" {
+			t.Fatalf("forward dialog leaked hidden chats or missed ordinary chat (unlocked=%v): %+v", unlocked, p.matches)
 		}
-		closeMenu()
+		dismissSheet()
 
 		// Unread nav summary and desktop alerts must exclude hidden chats.
 		var u unreadState

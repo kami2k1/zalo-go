@@ -61,6 +61,7 @@ type record struct {
 	msg    inbox.Message
 	recall bool
 	status inbox.DeliveryStatus
+	unread *inbox.UnreadCheckpoint
 }
 
 type pendingPrefOp struct {
@@ -109,11 +110,12 @@ PRAGMA journal_size_limit=4194304;
 PRAGMA temp_store=MEMORY;
 CREATE TABLE IF NOT EXISTS history(
  seq INTEGER PRIMARY KEY, thread BLOB NOT NULL, mid BLOB NOT NULL, ts INTEGER NOT NULL,
- hidden INTEGER NOT NULL, kind INTEGER NOT NULL DEFAULT 0, body BLOB, UNIQUE(thread,mid)
+ hidden INTEGER NOT NULL, kind INTEGER NOT NULL DEFAULT 0, body BLOB, global_mid BLOB, UNIQUE(thread,mid)
 );
 CREATE INDEX IF NOT EXISTS hist_page ON history(thread,ts DESC);
 CREATE TABLE IF NOT EXISTS preferences(k TEXT PRIMARY KEY, v BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS thread_keys(thread BLOB PRIMARY KEY,identity BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS thread_unread(thread BLOB PRIMARY KEY,body BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS cloud_segments(
  thread BLOB NOT NULL,
  start_mid TEXT NOT NULL,
@@ -162,7 +164,7 @@ func migrateArchiveSchema(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	hasKind := false
+	hasKind, hasGlobal := false, false
 	for rows.Next() {
 		var cid int
 		var name, typ string
@@ -176,6 +178,9 @@ func migrateArchiveSchema(db *sql.DB) error {
 		if name == "kind" {
 			hasKind = true
 		}
+		if name == "global_mid" {
+			hasGlobal = true
+		}
 	}
 	if err = rows.Err(); err != nil {
 		rows.Close()
@@ -187,7 +192,24 @@ func migrateArchiveSchema(db *sql.DB) error {
 			return err
 		}
 	}
-	return nil
+	if !hasGlobal {
+		if _, err = db.Exec("ALTER TABLE history ADD COLUMN global_mid BLOB"); err != nil {
+			return err
+		}
+	}
+	// The optional cloud alias uses the same keyed tag as mid, scoped by
+	// thread. A late cloud page or phone import cannot revive a recalled row.
+	_, err = db.Exec(`
+CREATE INDEX IF NOT EXISTS hist_global ON history(thread,global_mid) WHERE global_mid IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS hist_prevent_replay BEFORE INSERT ON history
+WHEN NEW.hidden=0 AND NEW.global_mid IS NOT NULL AND EXISTS(
+ SELECT 1 FROM history WHERE thread=NEW.thread AND mid=NEW.global_mid AND hidden=1
+) BEGIN SELECT RAISE(IGNORE); END;
+CREATE TRIGGER IF NOT EXISTS hist_recall_alias AFTER INSERT ON history
+WHEN NEW.hidden=1 BEGIN
+ UPDATE history SET hidden=1,body=NULL WHERE thread=NEW.thread AND global_mid=NEW.mid AND hidden=0;
+END;`)
+	return err
 }
 
 func openArchive(root string, self model.ID) (*archive, error) {
@@ -442,6 +464,16 @@ func (a *archive) Put(id model.ID, m inbox.Message) {
 		}
 		a.enqueue(record{id: id, msg: m, recall: m.Recalled})
 	}
+}
+
+func (a *archive) PutWithUnread(id model.ID, m inbox.Message, state inbox.UnreadCheckpoint) {
+	if id == "" || state.ID != id || m.Transient || len(m.Text) > inbox.MaxBody || len(m.Extra) > inbox.MaxExtra {
+		return
+	}
+	if m.ThreadID == "" {
+		m.ThreadID = id.String()
+	}
+	a.enqueue(record{id: id, msg: m, recall: m.Recalled, unread: &state})
 }
 func (a *archive) Forget(id model.ID, mid string) {
 	if mid != "" {
@@ -833,13 +865,13 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 		return err
 	}
 	defer tx.Rollback()
-	const prefix = "INSERT OR IGNORE INTO history(thread,mid,ts,hidden,kind,body) VALUES"
-	args := make([]any, 0, 5*64)
+	const prefix = "INSERT OR IGNORE INTO history(thread,mid,ts,hidden,kind,body,global_mid) VALUES"
+	args := make([]any, 0, 6*64)
 	write := func() error {
 		if len(args) == 0 {
 			return nil
 		}
-		_, err := tx.Exec(prefix+strings.TrimSuffix(strings.Repeat("(?,?,?,0,?,?),", len(args)/5), ","), args...)
+		_, err := tx.Exec(prefix+strings.TrimSuffix(strings.Repeat("(?,?,?,0,?,?,?),", len(args)/6), ","), args...)
 		clear(args)
 		args = args[:0]
 		return err
@@ -854,7 +886,17 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 		copy(dst, h.Sum(sum[:0]))
 	}
 	indexed := map[model.ID]bool{}
+	var badges map[model.ID]*inbox.UnreadCheckpoint
 	for _, r := range batch {
+		if r.unread != nil {
+			if badges == nil {
+				badges = make(map[model.ID]*inbox.UnreadCheckpoint)
+			}
+			badges[r.id] = r.unread
+			if r.msg.ID == "" {
+				continue // a read/clear without a new history row
+			}
+		}
 		aad := make([]byte, 28)
 		thread, mid := aad[:12:12], aad[12:]
 		tag(r.id.String(), thread)
@@ -923,7 +965,7 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 		}
 		enc := a.aead.Seal(nil, nil, body, aad)
 		clear(body)
-		args = append(args, thread, mid, r.msg.At, kind, enc)
+		args = append(args, thread, mid, r.msg.At, kind, enc, a.globalTag(r.msg))
 		if len(args) == cap(args) {
 			if err := write(); err != nil {
 				return err
@@ -932,6 +974,18 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 	}
 	if err := write(); err != nil {
 		return err
+	}
+	for id, state := range badges {
+		raw, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		thread := a.tag(id.String())[:12:12]
+		enc := a.aead.Seal(nil, nil, raw, unreadAAD(thread))
+		clear(raw)
+		if _, err := tx.Exec("INSERT OR REPLACE INTO thread_unread(thread,body) VALUES(?,?)", thread, enc); err != nil {
+			return err
+		}
 	}
 	if checkpoint != nil {
 		if err := a.writeCheckpoint(tx, *checkpoint); err != nil {
@@ -1059,6 +1113,10 @@ func (a *archive) pruneHistoryTx(tx *sql.Tx, limit int) error {
 		"DELETE FROM history WHERE seq IN (SELECT seq FROM history WHERE hidden=0 AND kind=? ORDER BY seq ASC LIMIT ?)",
 		threadKindGroup, excess,
 	)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("DELETE FROM thread_unread WHERE NOT EXISTS (SELECT 1 FROM history WHERE history.thread=thread_unread.thread AND hidden=0)")
 	return err
 }
 
@@ -1112,6 +1170,10 @@ func (a *archive) page(ctx context.Context, id model.ID, before inbox.Message) (
 // A timestamp and the indexed message tag are a unique, stable page boundary,
 // even when hundreds of messages arrived in the same millisecond.
 func (a *archive) window(ctx context.Context, id model.ID, before inbox.Message, newer bool) ([]inbox.Message, error) {
+	return a.windowLimit(ctx, id, before, newer, 32)
+}
+
+func (a *archive) windowLimit(ctx context.Context, id model.ID, before inbox.Message, newer bool, limit int) ([]inbox.Message, error) {
 	thread := a.tag(id.String())[:12:12]
 	q := "SELECT mid,body FROM history WHERE thread=? AND hidden=0"
 	args := []any{thread}
@@ -1123,12 +1185,13 @@ func (a *archive) window(ctx context.Context, id model.ID, before inbox.Message,
 		q += " AND (ts,mid)" + op + "(?,?)"
 		args = append(args, before.At, a.tag(before.ID))
 	}
-	rows, err := a.reader().QueryContext(ctx, q+" ORDER BY ts "+order+",mid "+order+" LIMIT 32", args...)
+	args = append(args, limit)
+	rows, err := a.reader().QueryContext(ctx, q+" ORDER BY ts "+order+",mid "+order+" LIMIT ?", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := make([]inbox.Message, 0, 32)
+	out := make([]inbox.Message, 0, limit)
 	for rows.Next() {
 		var mid, enc []byte
 		if err = rows.Scan(&mid, &enc); err != nil {
@@ -1156,21 +1219,33 @@ func (a *archive) window(ctx context.Context, id model.ID, before inbox.Message,
 }
 
 // A tombstone wins even if an old history response arrives after a recall.
+func (a *archive) globalTag(m inbox.Message) []byte {
+	if m.GlobalID == "" || m.GlobalID == m.ID || m.GlobalID == "0" || len(m.GlobalID) > 128 {
+		return nil
+	}
+	return a.tag(m.GlobalID)
+}
+
 func (a *archive) redact(ctx context.Context, id model.ID, list []inbox.Message) error {
 	if len(list) == 0 {
 		return nil
 	}
 	args := []any{a.tag(id.String())[:12:12]}
-	lookup := make(map[string]int, len(list))
+	lookup := make(map[string][]int, len(list))
 	q := "SELECT mid FROM history WHERE thread=? AND hidden=1 AND mid IN ("
-	for i, m := range list {
-		if i > 0 {
+	add := func(tag []byte, i int) {
+		if len(args) > 1 {
 			q += ","
 		}
 		q += "?"
-		mid := a.tag(m.ID)
-		args = append(args, mid)
-		lookup[string(mid)] = i
+		args = append(args, tag)
+		lookup[string(tag)] = append(lookup[string(tag)], i)
+	}
+	for i, m := range list {
+		add(a.tag(m.ID), i)
+		if tag := a.globalTag(m); tag != nil {
+			add(tag, i)
+		}
 	}
 	rows, e := a.reader().QueryContext(ctx, q+")", args...)
 	if e != nil {
@@ -1182,8 +1257,9 @@ func (a *archive) redact(ctx context.Context, id model.ID, list []inbox.Message)
 		if e = rows.Scan(&mid); e != nil {
 			return e
 		}
-		i := lookup[string(mid)]
-		list[i].Recall()
+		for _, i := range lookup[string(mid)] {
+			list[i].Recall()
+		}
 	}
 	return rows.Err()
 }

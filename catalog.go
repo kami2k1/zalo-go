@@ -905,173 +905,6 @@ func sendProductCard(ctx context.Context, c *zalo.Client, store *inbox.Store, ta
 	return res, nil
 }
 
-func shareTargetIndices() []int {
-	if groups == nil || len(groups.rows) == 0 {
-		return nil
-	}
-	order := make([]int, 0, len(groups.rows))
-	added := make(map[int]bool, len(groups.rows))
-	add := func(i int) {
-		if i < 0 || i >= len(groups.rows) || added[i] {
-			return
-		}
-		r := groups.rows[i]
-		if r.Left || hiddenChat(r.ID) {
-			return
-		}
-		added[i] = true
-		order = append(order, i)
-	}
-	if selected >= 0 && selected < len(groups.rows) {
-		add(selected)
-	}
-	if len(groups.order) > 0 {
-		for _, i := range groups.order {
-			add(i)
-		}
-	} else {
-		for i := range groups.rows {
-			add(i)
-		}
-	}
-	return order
-}
-
-func shareProductToChat(req zalo.ProductReq, sharePath string, back func()) {
-	d := newSheet("Gửi đến bạn bè", back)
-	d.hint, d.search = "Tìm cuộc trò chuyện", true
-	targets := shareTargetIndices()
-	if len(targets) == 0 {
-		d.add("outline-info", "Chưa có cuộc trò chuyện khả dụng", "", nil)
-		return
-	}
-	shareURL := productShareLink(req.ProductID, sharePath)
-	priceLine := formatProductPrice(req.Price, req.CurrencyUnit)
-	for _, idx := range targets {
-		idx := idx
-		row := groups.rows[idx]
-		name := row.Name
-		if idx < len(people) && people[idx].name != "" {
-			name = people[idx].name
-		}
-		sub := "Nhóm"
-		if row.Direct {
-			sub = "Trò chuyện cá nhân"
-		}
-		if idx == selected {
-			sub += " · Đang mở"
-		}
-		d.add("tab-msg-act", name, sub, func() {
-			body := fmt.Sprintf("Gửi thẻ sản phẩm tới %s?\n%s\n%s\n%s", name, req.ProductName, priceLine, shareURL)
-			confirm("Gửi thẻ sản phẩm", body, func() {
-				if sheet != d {
-					return
-				}
-				store := groups.store
-				d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-					if _, err := sendProductCard(ctx, c, store, row, req, sharePath); err != nil {
-						msg := businessErrorMessage(err, "Không gửi được thẻ sản phẩm.")
-						return func() { d.status = msg }, nil
-					}
-					return func() {
-						dismissSheet()
-						if groups != nil && idx >= 0 && idx < len(groups.rows) && groups.rows[idx].ID == row.ID {
-							focusConversation(idx)
-							groups.latest()
-						}
-						notice("Đã gửi thẻ sản phẩm")
-					}, nil
-				})
-			})
-		})
-	}
-}
-
-func shareCatalogToChat(v catalogItem, link string, back func()) {
-	d := newSheet("Chia sẻ danh mục", back)
-	d.hint, d.search = "Tìm cuộc trò chuyện", true
-	targets := shareTargetIndices()
-	if len(targets) == 0 {
-		d.add("outline-info", "Chưa có cuộc trò chuyện khả dụng", "", nil)
-		return
-	}
-	for _, idx := range targets {
-		idx := idx
-		row := groups.rows[idx]
-		name := row.Name
-		if idx < len(people) && people[idx].name != "" {
-			name = people[idx].name
-		}
-		d.add("tab-msg-act", name, v.name, func() {
-			confirm("Chia sẻ danh mục", fmt.Sprintf("Gửi danh mục %s tới %s?\n%s", v.name, name, link), func() {
-				if sheet != d {
-					return
-				}
-				store := groups.store
-				d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-					var (
-						res *model.SendResult
-						err error
-					)
-					if row.Direct {
-						res, err = c.Message.SendLink(ctx, zalo.SendLinkReq{
-							ToUID:     model.ID(strings.TrimPrefix(row.ID.String(), "u")),
-							URL:       link,
-							Title:     v.name,
-							Thumbnail: v.photo,
-							Text:      link,
-							Source:    catalogShareSource,
-						})
-					} else {
-						if store != nil && store.Left(row.ID) {
-							return func() { d.status = "Bạn đã rời khỏi nhóm này." }, nil
-						}
-						res, err = c.Group.SendLink(ctx, zalo.GroupLinkReq{
-							GroupID:   row.ID,
-							URL:       link,
-							Title:     v.name,
-							Thumbnail: v.photo,
-							Text:      link,
-							Source:    catalogShareSource,
-						})
-					}
-					if err != nil {
-						msg := businessErrorMessage(err, "Không chia sẻ được danh mục.")
-						return func() { d.status = msg }, nil
-					}
-					if res == nil || res.MsgID.IsEmpty() {
-						return func() { d.status = "Chưa nhận được xác nhận gửi danh mục." }, nil
-					}
-					if store != nil {
-						store.Echo(event.GroupMessage{
-							GroupID: row.ID,
-							IsSelf:  true,
-							Message: model.Message{
-								MsgID:       res.MsgID,
-								CliMsgID:    res.ClientID,
-								UIDFrom:     c.SelfID(),
-								SenderName:  "Bạn",
-								MsgType:     model.MsgTypeLink,
-								Content:     v.name,
-								Link:        &model.LinkCard{URL: link, Title: v.name, ThumbURL: v.photo, Src: catalogShareSource},
-								TimestampMS: time.Now().UnixMilli(),
-							},
-						})
-					}
-					return func() {
-						dismissSheet()
-						if groups != nil && idx >= 0 && idx < len(groups.rows) && groups.rows[idx].ID == row.ID {
-							focusConversation(idx)
-							groups.latest()
-						}
-						notice("Đã chia sẻ danh mục")
-					}, nil
-				})
-			})
-		})
-	}
-}
-
 func (p *productDraft) addPhoto(pic catalogPicture) error {
 	if len(p.photos) >= productMaxPhotos {
 		return fmt.Errorf("tối đa %d ảnh cho mỗi sản phẩm", productMaxPhotos)
@@ -1461,7 +1294,7 @@ func uploadCatalogPicture(ctx context.Context, c *zalo.Client, f *attachment) (s
 // Wave 5C: 2-Pane Product Catalog Workspace (CATALOG_TAB 344px +
 // SHOW_CATALOG_VIEW 5-Col Sortable Table + Sticky Bulk Bar),
 // CREATE_PRODUCT_POPUP Unified Form, 500x660 Composer CATALOG_LIST Picker &
-// Unified Share-to-Conversation Modal
+// Product and catalog sharing use the common conversation picker.
 // ============================================================================
 
 const (
@@ -1470,8 +1303,6 @@ const (
 	catalogPickerModalH = 660
 	createProductModalW = 500
 	createProductModalH = 560
-	catalogShareModalW  = 440
-	catalogShareModalH  = 500
 	catalogEditorModalW = 420
 	catalogEditorModalH = 220
 )
@@ -1570,7 +1401,6 @@ const (
 	catModalCreateCatalog
 	catModalProductForm
 	catModalComposerPicker
-	catModalShareConv
 )
 
 type catalogModalState struct {
@@ -1601,15 +1431,6 @@ type catalogModalState struct {
 	pickerSearch  string
 	pickerPicked  map[string]bool
 	pickerCh      chan catalogProductsAsyncResult
-
-	// Share-to-Conversation Modal
-	shareTitle   string
-	shareIsCat   bool
-	shareCat     catalogItem
-	shareCatLink string
-	shareProdReq zalo.ProductReq
-	shareProdPth string
-	shareSearch  string
 }
 
 var (
@@ -1884,6 +1705,9 @@ func (ws *catalogWorkspaceState) filteredSortedProducts() []catalogProductRow {
 		out = append(out, it)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		if !ws.sortAsc {
+			i, j = j, i
+		}
 		var less bool
 		switch ws.sortCol {
 		case catalogSortName:
@@ -1895,10 +1719,7 @@ func (ws *catalogWorkspaceState) filteredSortedProducts() []catalogProductRow {
 		default: // catalogSortDate
 			less = out[i].createTime < out[j].createTime
 		}
-		if ws.sortAsc {
-			return less
-		}
-		return !less
+		return less
 	})
 	return out
 }
@@ -2119,7 +1940,7 @@ func drawCatalogWorkspace(x, y, w, h int) {
 	colDateW := 104
 	colProdW := max(140, cardW-colChkW-colDateW-colPriceW-colActW)
 
-	allChecked := len(prods) > 0 && len(ws.pickedIDs) >= len(prods)
+	allChecked := len(prods) > 0 && !slices.ContainsFunc(prods, func(pr catalogProductRow) bool { return !ws.pickedIDs[pr.id] })
 	chkHdrR := shellRect{X: cardX + 8, Y: tblHdrY + 8, W: 28, H: 24}
 	chkIc, chkClr := "sq-checkbox-unchecked", p.sub
 	if allChecked {
@@ -2128,7 +1949,9 @@ func drawCatalogWorkspace(x, y, w, h int) {
 	tdIco(chkIc, chkHdrR.cx(), chkHdrR.cy(), 16, chkClr)
 	ws.addHit(chkHdrR, "cat:selAll", func(int, int) {
 		if allChecked {
-			ws.pickedIDs = map[string]bool{}
+			for _, pr := range prods {
+				delete(ws.pickedIDs, pr.id)
+			}
 		} else {
 			for _, pr := range prods {
 				ws.pickedIDs[pr.id] = true
@@ -2284,7 +2107,7 @@ func drawCatalogWorkspace(x, y, w, h int) {
 					if pr.photo != "" {
 						req.Photos = []string{pr.photo}
 					}
-					openShareProductModal(req, pr.path)
+					shareProductToChat(req, pr.path, nil)
 				})
 				ws.addHit(clipRectY(edR, rowsY, rowsY+rowsH), id+":edit", func(int, int) {
 					req := zalo.ProductReq{
@@ -2319,14 +2142,22 @@ func drawCatalogWorkspace(x, y, w, h int) {
 		by := y + h - bulkBarH
 		tdFill(mainX, by, mainW, bulkBarH, p.bg)
 		tdFill(mainX, by, mainW, 1, p.line)
-		tdStr(mainX+20, by+bulkBarH/2, pcFontBody, fmt.Sprintf("Đã chọn %d sản phẩm", len(ws.pickedIDs)), p.fg, 1)
-		clrR := shellRect{X: mainX + mainW - 224, Y: by + 11, W: 84, H: 32}
-		delR := shellRect{X: mainX + mainW - 132, Y: by + 11, W: 112, H: 32}
+		gap := 8
+		bw := min(94, max(63, (mainW-46)/3))
+		delR := shellRect{X: mainX + mainW - bw - 12, Y: by + 11, W: bw, H: 32}
+		shareR := shellRect{X: delR.X - bw - gap, Y: by + 11, W: bw, H: 32}
+		clrR := shellRect{X: shareR.X - bw - gap, Y: by + 11, W: bw, H: 32}
+		if available := clrR.X - mainX - 24; available > 24 {
+			tdStr(mainX+12, by+bulkBarH/2, pcFontBody, tdTrim(fmt.Sprintf("Đã chọn %d sản phẩm", len(ws.pickedIDs)), available, pcFontBody, 1), p.fg, 1)
+		}
 		tdBox(clrR.X, clrR.Y, clrR.W, clrR.H, 6, p.tile)
 		tdCenter(clrR.cx(), clrR.cy(), pcFontSmall, "Bỏ chọn", p.fg, 1)
+		tdBox(shareR.X, shareR.Y, shareR.W, shareR.H, 6, p.btnTonal)
+		tdCenter(shareR.cx(), shareR.cy(), pcFontSmall, "Chia sẻ", p.btnTonalFG, 1)
 		tdBox(delR.X, delR.Y, delR.W, delR.H, 6, p.btnDanger)
 		tdCenter(delR.cx(), delR.cy(), pcFontSmall, fmt.Sprintf("Xóa (%d)", len(ws.pickedIDs)), p.btnDangerFG, 1)
 		ws.addHit(clrR, "cat:bulkClr", func(int, int) { ws.pickedIDs = map[string]bool{} })
+		ws.addHit(shareR, "cat:bulkShare", func(int, int) { ws.sharePickedProducts(activeCat.id) })
 		ws.addHit(delR, "cat:bulkDel", func(int, int) { ws.multiDeletePickedConfirmed(activeCat.id) })
 	}
 
@@ -2361,7 +2192,7 @@ func drawCatalogWorkspace(x, y, w, h int) {
 			}},
 			catalogHit{r: r2, id: "cat:shSend", onClick: func(int, int) {
 				ws.shareDropOpen = false
-				openShareCatalogModal(activeCat, link)
+				shareCatalogToChat(activeCat, link, nil)
 			}},
 		)
 	}
@@ -2615,38 +2446,6 @@ func openCreateProductModal(draft *productDraft) {
 	wakeUI()
 }
 
-func openShareProductModal(req zalo.ProductReq, path string) {
-	bizModals.kind = bizModalNone
-	m := catalogMod
-	m.kind = catModalShareConv
-	m.shareTitle = "Chia sẻ sản phẩm"
-	m.shareIsCat = false
-	m.shareProdReq = req
-	m.shareProdPth = path
-	m.shareSearch = ""
-	m.activeFld = "shareSearch"
-	m.preedit = ""
-	m.errMsg = ""
-	m.scrollY = 0
-	wakeUI()
-}
-
-func openShareCatalogModal(cat catalogItem, link string) {
-	bizModals.kind = bizModalNone
-	m := catalogMod
-	m.kind = catModalShareConv
-	m.shareTitle = "Chia sẻ danh mục"
-	m.shareIsCat = true
-	m.shareCat = cat
-	m.shareCatLink = link
-	m.shareSearch = ""
-	m.activeFld = "shareSearch"
-	m.preedit = ""
-	m.errMsg = ""
-	m.scrollY = 0
-	wakeUI()
-}
-
 func (m *catalogModalState) addHit(r shellRect, id string, fn func(mx, my int)) {
 	m.hits = append(m.hits, catalogHit{r: r, id: id, onClick: fn})
 }
@@ -2662,8 +2461,6 @@ func drawCatalogModals() {
 		drawCreateProductModal()
 	case catModalComposerPicker:
 		drawComposerCatalogPickerModal()
-	case catModalShareConv:
-		drawCatalogShareModal()
 	}
 }
 
@@ -3325,129 +3122,6 @@ func (m *catalogModalState) sendPickedProductsToActiveChat() {
 	}()
 }
 
-// Unified Share-to-Conversation Modal (P5C-17)
-func drawCatalogShareModal() {
-	p := theme
-	m := catalogMod
-	mw := min(catalogShareModalW, max(340, W-32))
-	mh := min(catalogShareModalH, max(360, H-32))
-	mx, my := (W-mw)/2, (H-mh)/2
-	m.bounds = shellRect{X: mx, Y: my, W: mw, H: mh}
-	tdCurtain()
-	tdShadow(mx, my, mw, mh, 6, shadowOverlay)
-	tdBox(mx, my, mw, mh, 6, p.bg)
-	tdStroke(mx, my, mw, mh, 6, p.border)
-
-	hdrH := 48
-	tdStr(mx+16, my+hdrH/2, pcFont16, m.shareTitle, p.fg, 1)
-	closeR := shellRect{X: mx + mw - 38, Y: my + 10, W: 28, H: 28}
-	tdIco("Close_24_Line", closeR.cx(), closeR.cy(), 18, p.sub)
-	m.addHit(closeR, "sh:close", func(int, int) { closeCatalogModals() })
-	tdFill(mx, my+hdrH-1, mw, 1, p.line)
-
-	sr := shellRect{X: mx + 16, Y: my + hdrH + 10, W: mw - 32, H: 34}
-	m.fieldRects["shareSearch"] = sr
-	tdBox(sr.X, sr.Y, sr.W, sr.H, 17, p.field)
-	tdIco("Search_24_Line", sr.X+16, sr.cy(), 15, p.sub)
-	sDisp := m.shareSearch + m.preedit
-	if sDisp == "" {
-		tdStr(sr.X+32, sr.cy(), pcFontSmall, "Tìm cuộc trò chuyện...", p.soft, 0)
-	} else {
-		tdStr(sr.X+32, sr.cy(), pcFontSmall, sDisp, p.fg, 0)
-	}
-	m.addHit(sr, "sh:search", func(int, int) { m.activeFld = "shareSearch" })
-
-	listY := sr.bottom() + 10
-	listH := max(60, my+mh-listY-12)
-	m.viewH = listH
-	q := strings.ToLower(strings.TrimSpace(m.shareSearch))
-	targets := shareTargetIndices()
-
-	tdClipPush(mx, listY, mw, listH)
-	iy := listY - m.scrollY
-	shown := 0
-	for _, idx := range targets {
-		idx := idx
-		row := groups.rows[idx]
-		name := row.Name
-		if idx < len(people) && people[idx].name != "" {
-			name = people[idx].name
-		}
-		if q != "" && !strings.Contains(strings.ToLower(name), q) {
-			continue
-		}
-		shown++
-		rrItem := shellRect{X: mx + 12, Y: iy, W: mw - 24, H: 52}
-		id := fmt.Sprintf("sh:t:%d", idx)
-		if rrItem.bottom() >= listY && rrItem.Y < listY+listH {
-			if m.hoverID == id {
-				tdBox(rrItem.X, rrItem.Y, rrItem.W, rrItem.H, 6, p.hover)
-			}
-			if todoCanDraw() {
-				drawMemberAvatar(idx, row.ID.String(), name, row.Avatar, rrItem.X+8, rrItem.Y+8, 36)
-			}
-			tdStr(rrItem.X+52, rrItem.cy(), pcFontBody, tdTrim(name, rrItem.W-128, pcFontBody, 0), p.fg, 0)
-			sendBtn := shellRect{X: rrItem.right() - 64, Y: rrItem.Y + 12, W: 56, H: 28}
-			tdBox(sendBtn.X, sendBtn.Y, sendBtn.W, sendBtn.H, 4, p.btnTonal)
-			tdCenter(sendBtn.cx(), sendBtn.cy(), pcFont12, "Gửi", p.btnTonalFG, 1)
-			m.addHit(clipRectY(sendBtn, listY, listY+listH), id, func(int, int) {
-				m.shareToThread(idx, row)
-			})
-		}
-		iy += 56
-	}
-	if shown == 0 {
-		tdCenter(mx+mw/2, listY+48, pcFontSmall, "Chưa có cuộc trò chuyện khả dụng", p.sub, 0)
-	}
-	m.contentH = shown*56 + 12
-	tdClipPop()
-}
-
-func (m *catalogModalState) shareToThread(slot int, row inbox.Row) {
-	if local != nil {
-		txt := m.shareCat.name + " " + m.shareCatLink
-		if !m.shareIsCat {
-			txt = fmt.Sprintf("[Sản phẩm] %s · %s", m.shareProdReq.ProductName, formatProductPrice(m.shareProdReq.Price, m.shareProdReq.CurrencyUnit))
-		}
-		local.post(slot, txt, "", -1)
-		closeCatalogModals()
-		notice("Đã chia sẻ")
-		return
-	}
-	if online == nil || online.c == nil {
-		return
-	}
-	m.busy = true
-	ch := make(chan catalogActionResult, 1)
-	catalogWS.actionCh = ch
-	ctx := todoAsyncCtx()
-	c := online.c
-	store := groups.store
-	isCat := m.shareIsCat
-	cat := m.shareCat
-	link := m.shareCatLink
-	prodReq := m.shareProdReq
-	prodPath := m.shareProdPth
-	go func() {
-		var err error
-		if isCat {
-			if row.Direct {
-				_, err = c.Message.SendLink(ctx, zalo.SendLinkReq{ToUID: model.ID(strings.TrimPrefix(row.ID.String(), "u")), URL: link, Title: cat.name, Thumbnail: cat.photo, Text: link, Source: catalogShareSource})
-			} else {
-				_, err = c.Group.SendLink(ctx, zalo.GroupLinkReq{GroupID: row.ID, URL: link, Title: cat.name, Thumbnail: cat.photo, Text: link, Source: catalogShareSource})
-			}
-		} else {
-			_, err = sendProductCard(ctx, c, store, row, prodReq, prodPath)
-		}
-		if err != nil {
-			ch <- catalogActionResult{errMsg: businessErrorMessage(err, "Không chia sẻ được.")}
-		} else {
-			ch <- catalogActionResult{notice: "Đã chia sẻ", closeModal: true}
-		}
-		wakeUI()
-	}()
-}
-
 // --- Catalog Modal Input Handlers (invoked by biz_popovers.go) ---
 
 func catalogModalClick(x, y int) bool {
@@ -3515,8 +3189,6 @@ func (m *catalogModalState) activeFieldPtr() (*string, bool) {
 		}
 	case "pkSearch":
 		return &m.pickerSearch, false
-	case "shareSearch":
-		return &m.shareSearch, false
 	}
 	return nil, false
 }

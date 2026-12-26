@@ -114,7 +114,7 @@ func soundSettingsWithBack(back func()) {
 		checked: recvOn,
 		pick: func() {
 			next := !receiveIncomingCallsEnabled()
-			setReceiveIncomingCalls(next)
+			saveReceiveIncomingCalls(next)
 			reopen()
 			if next {
 				notice("Đã bật thông báo cuộc gọi đến")
@@ -162,23 +162,9 @@ func soundSettingsWithBack(back func()) {
 					mark = "Đang chọn"
 				}
 				x.add(icon, label, mark, func() {
-					cur := selectedAudio()
-					if isInput {
-						cur.Microphone = device
-					} else {
-						cur.Speaker = device
-					}
-					applyAudio(cur)
-					swapped := false
-					if activeCall != nil && activeCall.bridge != nil && !activeCall.sample {
-						swapped = activeCall.bridge.hotSwapAudio(isInput)
-					}
+					status := chooseCallAudio(activeCall, isInput, device)
 					reopen()
-					if swapped {
-						notice("Đã chuyển thiết bị âm thanh trực tiếp")
-					} else {
-						notice("Áp dụng từ lần ghi hoặc phát tiếp theo")
-					}
+					notice(status)
 				})
 			}
 		})

@@ -395,7 +395,7 @@ func TestR3ScreensOAGatingAndShareContactPicker(t *testing.T) {
 		}
 	}
 
-	// 5. Peer Profile "Chia sẻ danh thiếp" opens recipient picker ("shareContact") EXCLUDING peer's own chat!
+	// Profile shares one card through SHARE_MSG, excluding the peer's own chat.
 	selected = 1
 	openPeerProfile(1)
 	if social == nil || social.profileIsOA {
@@ -413,18 +413,17 @@ func TestR3ScreensOAGatingAndShareContactPicker(t *testing.T) {
 		t.Fatal("missing Chia sẻ danh thiếp action on friend profile")
 	}
 	shareAct()
-	if social == nil || social.mode != "shareContact" || social.shareContactID != "1001" {
-		t.Fatalf("Chia sẻ danh thiếp must open shareContact recipient picker for 1001, got %+v", social)
+	picker := requireForwardDialog(t)
+	if social != nil || picker.kind != shareProfile || picker.card == nil || picker.card.uid != "1001" {
+		t.Fatal("profile did not open the SHARE_MSG recipient picker")
 	}
-	for _, ch := range social.choices {
-		if ch.slot == 1 || ch.id == "u1001" {
-			t.Fatalf("shareContact recipient picker must NOT include peer's own chat: %+v", ch)
-		}
+	if _, ok := picker.recipients["u1001"]; ok {
+		t.Fatal("cannot share the profile back to its own chat")
 	}
-	if len(social.choices) < 2 {
-		t.Fatalf("expected other friend + group in shareContact recipient picker, got %+v", social.choices)
+	if len(picker.recipients) < 2 {
+		t.Fatal("missing the other friend or group in the recipient picker")
 	}
-	social.close()
+	dismissSheet()
 }
 
 // (d) My Documents composer "..." menu hides Todo/Important/Urgent & placeholder omits '@'.

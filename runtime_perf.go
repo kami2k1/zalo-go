@@ -7,7 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
 
@@ -235,34 +234,32 @@ func (n *network) hasPendingActivity() bool {
 // receipts while the window is unfocused/minimized/hidden/occluded or while
 // queued for non-selected / off-screen messages so idle loops never spin.
 func (n *network) hasDrainableActivity() bool {
-	if n == nil || groups == nil || !windowActiveForSeen() || connectionDown.Load() || n.c == nil || n.wg == nil || n.ctx == nil {
+	if n == nil || groups == nil || connectionDown.Load() || n.c == nil || n.wg == nil || n.ctx == nil {
 		return false
 	}
 	a := &n.sharing
 	if a.incoming == nil || a.sending != nil || !a.enabled.Load() {
 		return false
 	}
-	if len(a.incoming) > 0 {
-		return true
-	}
 	opt := personal().Sharing
-	if opt.Delivered && len(a.delivered) > 0 {
+	if opt.Delivered && (len(a.delivered) > 0 || len(a.incoming) > 0) {
 		return true
 	}
-	if opt.Seen && len(a.pending) > 0 &&
-		selected >= 0 && selected < len(groups.rows) &&
-		!groups.rows[selected].Left && groups.rows[selected].ID == n.current {
-		low := top
-		if len(groups.board) > 0 {
-			low += 58
+	if opt.Seen && (len(a.pending) > 0 || len(a.incoming) > 0) {
+		view, ok := n.focusedSeenView()
+		if !ok {
+			return false
 		}
-		compTop := H - composerHeight()
-		for _, h := range hits {
-			if h.m.Self || h.m.Recalled || h.y+h.h <= low || h.y >= compTop {
-				continue
+		if len(a.incoming) > 0 {
+			return true
+		}
+		for k, v := range a.pending {
+			if k.thread == view.row.ID && v.opened {
+				return true
 			}
-			k := receiptKey{n.current, model.ID(h.m.ID)}
-			if v, ok := a.pending[k]; ok && h.m.ClientID == v.msg.Client {
+		}
+		for _, h := range view.hits {
+			if _, _, ok := view.visibleSeen(a, h); ok {
 				return true
 			}
 		}

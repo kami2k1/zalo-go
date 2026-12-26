@@ -47,11 +47,11 @@ func DetectSyncV1Container(raw []byte) SyncV1ContainerKind {
 
 // ErrV1NativeZDBUnsupported builds a structured TransferError explaining the
 // exact upstream db-cross-v4-native.node barrier (logged internally; UI maps
-// TransferErrDecryptFailed to clean localized Vietnamese without jargon).
+// TransferErrV1Format to clean localized Vietnamese without jargon).
 func ErrV1NativeZDBUnsupported(raw []byte) error {
 	hdrLen := min(len(raw), 8)
 	return &TransferError{
-		Code: TransferErrDecryptFailed,
+		Code: TransferErrV1Format,
 		Message: fmt.Sprintf(
 			"V1 ZDB4/$zdb archive (%x, %d bytes) requires closed-source 32-bit x86 C++ addon db-cross-v4-native.node (decompressAndDecryptDb/parseBinNet); use Sync V2 instead",
 			raw[:hdrLen], len(raw),

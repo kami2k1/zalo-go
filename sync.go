@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -154,15 +155,6 @@ func isOfflineMessageWSCmd(cmd uint16) bool {
 	}
 }
 
-func isLivePushWSCmd(cmd uint16) bool {
-	switch cmd {
-	case 501, 521, 551, 552, 534, 570:
-		return true
-	default:
-		return false
-	}
-}
-
 func extractOfflineFrameMsgIDs(payload json.RawMessage) []model.ID {
 	raw := decodeObject(payload)
 	if len(raw) == 0 {
@@ -193,6 +185,7 @@ func extractOfflineFrameMsgIDs(payload json.RawMessage) []model.ID {
 }
 
 type network struct {
+	broadcastUsage    *broadcastUsage
 	outbox            []pendingSend
 	outboxClock       int64
 	labels            accountLabelState
@@ -284,16 +277,12 @@ type network struct {
 	isE2EEThread    func(model.ID) bool
 
 	// Wave 2C cloud V2 pagination state, WS overflow, and offline-alert suppression.
-	cloudStateMu       sync.Mutex
-	cloudCursors       map[model.ID]cloudThreadCursor
-	queueOverflows     chan event.QueueOverflow
-	connectedAtMS      atomic.Int64
-	offlineFrameActive atomic.Bool
-	offlineReceived    atomic.Uint64
-	offlineDisplayed   uint64
-	offlineAlertMu     sync.Mutex
-	offlineAlertIDs    map[model.ID]struct{}
-	offlineAlertOrder  []model.ID
+	cloudStateMu     sync.Mutex
+	cloudCursors     map[model.ID]cloudThreadCursor
+	queueOverflows   chan event.QueueOverflow
+	connectedAtMS    atomic.Int64
+	offlineReceived  atomic.Uint64
+	offlineDisplayed uint64
 
 	// Round 2: monotonic receipt watermarks, throttled thread-open status hydration,
 	// one-time OA type probing, and monotonic optimistic reaction clientId generator.
@@ -336,6 +325,8 @@ type operation struct {
 	forwardMsgType   int
 	forwardMsgInfo   string
 	forwardTargets   []model.ID
+	forwardDone      chan<- error
+	forwardEcho      *model.Message
 }
 type result struct {
 	op  operation
@@ -347,6 +338,7 @@ var online *network
 
 func decodeObject(data json.RawMessage) json.RawMessage {
 	for i := 0; i < 3; i++ {
+		data = bytes.TrimSpace(data)
 		if len(data) == 0 {
 			return nil
 		}
@@ -388,9 +380,9 @@ func decodeHistory(raw json.RawMessage, self, group model.ID) ([]inbox.Message, 
 	page := make([]inbox.Message, 0, min(64, len(batch)))
 	recalled := map[model.ID]bool{}
 	for _, m := range batch {
-		if m.MsgType == model.MsgTypeUndo {
+		if m.MsgType == model.MsgTypeUndo && !m.IsE2EE && (m.IDTo == "" || m.IDTo.StripGroupPrefix() == group.StripGroupPrefix()) {
 			var u struct{ GlobalMsgID model.ID }
-			if json.Unmarshal(m.RawContent, &u) == nil {
+			if json.Unmarshal(m.RawContent, &u) == nil && !u.GlobalMsgID.IsEmpty() && u.GlobalMsgID != "0" {
 				recalled[u.GlobalMsgID] = true
 			}
 		}
@@ -399,38 +391,18 @@ func decodeHistory(raw json.RawMessage, self, group model.ID) ([]inbox.Message, 
 		if m.IsE2EE || m.MsgType == model.MsgTypeUndo || m.MsgID == "" || m.IDTo != "" && m.IDTo.StripGroupPrefix() != group.StripGroupPrefix() {
 			continue
 		}
-		body, thumb := inbox.Content(m)
-		if len(body) > inbox.MaxBody {
+		isSelf := m.UIDFrom == "0" || self != "" && m.UIDFrom == self
+		if m.UIDFrom == "0" && self != "" {
+			m.UIDFrom = self
+		}
+		v := inbox.FromModel(m, model.ID(group.StripGroupPrefix()), isSelf)
+		if len(v.Text) > inbox.MaxBody {
 			continue
 		}
-		isSelf := m.UIDFrom == "0" || self != "" && m.UIDFrom == self
-		uid := m.UIDFrom
-		if uid == "0" && self != "" {
-			uid = self
-		}
-		v := inbox.Message{
-			Extra:     inbox.Metadata(m),
-			ID:        m.MsgID.String(),
-			GlobalID:  m.MsgID.String(),
-			ThreadID:  group.StripGroupPrefix(),
-			Status:    inbox.StatusFromWire(m.Status, isSelf),
-			UID:       uid.String(),
-			Sender:    m.SenderName,
-			ClientID:  m.CliMsgID,
-			Self:      isSelf,
-			At:        m.TimestampMS,
-			Text:      body,
-			Thumb:     thumb,
-			Plain:     m.MsgType == model.MsgTypeText,
-			Transient: m.TTL != 0,
-		}
-		if m.Quote != nil {
-			v.Quote = m.Quote.Msg
-		}
-		if recalled[m.MsgID] {
+		v.GlobalID = v.GlobalMsgID()
+		if recalled[m.MsgID] || recalled[model.ID(v.GlobalID)] {
 			v.Recall()
 		}
-		v.Expires = inbox.Expiry(v.At, m.TTL)
 		v.Expire(time.Now().UnixMilli())
 		page = append(page, v)
 		if len(page) == 64 {
@@ -668,55 +640,6 @@ func (n *network) resetCloudCursors() {
 	clear(n.cloudCursors)
 	n.cloudStateMu.Unlock()
 }
-func (n *network) markOfflineAlertIDs(ids []model.ID) {
-	if n == nil || len(ids) == 0 {
-		return
-	}
-	n.offlineAlertMu.Lock()
-	if n.offlineAlertIDs == nil {
-		n.offlineAlertIDs = make(map[model.ID]struct{}, 64)
-	}
-	for _, mid := range ids {
-		if mid.IsEmpty() {
-			continue
-		}
-		if _, dup := n.offlineAlertIDs[mid]; dup {
-			continue
-		}
-		if len(n.offlineAlertOrder) >= maxEchoHistory {
-			delete(n.offlineAlertIDs, n.offlineAlertOrder[0])
-			copy(n.offlineAlertOrder, n.offlineAlertOrder[1:])
-			n.offlineAlertOrder[len(n.offlineAlertOrder)-1] = mid
-		} else {
-			n.offlineAlertOrder = append(n.offlineAlertOrder, mid)
-		}
-		n.offlineAlertIDs[mid] = struct{}{}
-	}
-	n.offlineAlertMu.Unlock()
-}
-func (n *network) isOfflineAlertMessage(m model.Message) bool {
-	if n == nil {
-		return false
-	}
-	if !m.MsgID.IsEmpty() {
-		n.offlineAlertMu.Lock()
-		_, found := n.offlineAlertIDs[m.MsgID]
-		if found {
-			delete(n.offlineAlertIDs, m.MsgID)
-		}
-		n.offlineAlertMu.Unlock()
-		if found {
-			return true
-		}
-	}
-	if n.offlineFrameActive.Load() {
-		return true
-	}
-	if connAt := n.connectedAtMS.Load(); connAt > 0 && m.TimestampMS > 1_000_000_000_000 && m.TimestampMS < connAt-60_000 {
-		return true
-	}
-	return false
-}
 func (n *network) listenLiveAlerts(addSub func(func())) {
 	n.alerts.incoming = make(chan model.ID, 128)
 	n.listenMutes()
@@ -728,16 +651,24 @@ func (n *network) listenLiveAlerts(addSub func(func())) {
 		if n.closed.Load() || self || (selfID != "" && m.UIDFrom == selfID) ||
 			m.TTL != 0 && (m.TimestampMS <= 0 || m.TTL <= 0 || m.TimestampMS <= time.Now().UnixMilli()-m.TTL) ||
 			m.MsgID.IsEmpty() || id.IsEmpty() || m.MsgType == model.MsgTypeUndo || m.UIDFrom == "0" || len(id) > 128 ||
-			isCloudOfMeThread(n.c, id) || n.isOfflineAlertMessage(m) {
+			isCloudOfMeThread(n.c, id) {
+			return
+		}
+		if at := n.connectedAtMS.Load(); at > 0 && m.TimestampMS > 1_000_000_000_000 && m.TimestampMS < at-60_000 {
 			return
 		}
 		n.queueReceipt(id, m)
 		n.alerts.queueIncoming(id, m, direct)
 	}
 	addSub(n.c.Handle.OnGroupMessage(func(_ context.Context, m event.GroupMessage) {
-		queue(model.ID(m.GroupID.StripGroupPrefix()), m.Message, m.IsSelf, false)
+		if !m.Offline {
+			queue(model.ID(m.GroupID.StripGroupPrefix()), m.Message, m.IsSelf, false)
+		}
 	}))
 	addSub(n.c.Handle.OnMessage(func(_ context.Context, m event.Message) {
+		if m.Offline {
+			return
+		}
 		peer := m.UIDFrom
 		if m.IsSelf {
 			peer = m.IDTo
@@ -920,17 +851,9 @@ func (n *network) drainActivitySafely(now time.Time) {
 	if !n.hasPendingActivity() {
 		return
 	}
-	if windowActiveForSeen() {
-		n.drainActivity(now)
-		n.scrubDisallowedReceipts()
-		return
-	}
-	// Preserve hits for UI interaction while preventing Seen receipts whenever
-	// the window is unfocused, minimized, hidden, occluded, locked, or on E2EE/Cloud.
-	savedHits := hits
-	hits = nil
+	// drainActivity gates all seen candidates, including restored ones. Delivery
+	// acknowledgements and completed sends can still progress in the background.
 	n.drainActivity(now)
-	hits = savedHits
 	n.scrubDisallowedReceipts()
 }
 func (n *network) signalUpdate(id model.ID) {
@@ -1255,17 +1178,11 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 				return
 			}
 			if isOfflineMessageWSCmd(frame.Cmd) {
-				n.offlineFrameActive.Store(true)
 				ids := extractOfflineFrameMsgIDs(frame.Payload)
 				if len(ids) > 0 {
 					n.offlineReceived.Add(uint64(len(ids)))
-					n.markOfflineAlertIDs(ids)
 					wakeUI()
 				}
-				return
-			}
-			if isLivePushWSCmd(frame.Cmd) {
-				n.offlineFrameActive.Store(false)
 				return
 			}
 			if frame.Cmd < 600 || frame.Cmd > 603 {
@@ -2139,7 +2056,16 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 		res.err = nil
 		res.id = echoedID
 	}
+	if op.forwardDone != nil && res.err == nil && (res.id == "" || res.id == "0") {
+		res.err = errors.New("missing send receipt")
+	}
 	n.finishPending(res)
+	if op.forwardDone != nil {
+		select {
+		case op.forwardDone <- res.err:
+		default:
+		}
+	}
 	if res.err != nil {
 		if op.action == "react" && op.optimisticReact && groups != nil && groups.store != nil {
 			if op.reactClientID != 0 {
@@ -2156,7 +2082,7 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 			}
 			groups.refresh()
 		}
-		if op.action == "send" {
+		if op.action == "send" && op.forwardDone == nil {
 			if hasRow && op.id == row.ID {
 				wasEmpty := draft == ""
 				text, raw := failedDraft(op, draft, draftMetadata(draft))
@@ -2194,7 +2120,12 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 					SenderName:  "Bạn",
 					TTL:         op.ttl,
 				}
-				if op.action == "send" {
+				if op.action == "forward" && op.forwardEcho != nil {
+					msg.MsgType, msg.Content = op.forwardEcho.MsgType, op.forwardEcho.Content
+					msg.Attachment, msg.RawContent = op.forwardEcho.Attachment, op.forwardEcho.RawContent
+					msg.Link = op.forwardEcho.Link
+				}
+				if op.action == "send" || op.action == "forward" && op.forwardMsgType == 0 {
 					msg.Mentions = op.mentions
 					if len(op.styles) > 0 || op.urgency != 0 {
 						msg.Raw, _ = json.Marshal(map[string]any{"textProperties": inbox.Extra{Styles: op.styles, Urgency: op.urgency}})
@@ -2295,8 +2226,12 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 		if op.action == "contact" {
 			notice("Đã gửi danh thiếp")
 		}
-		if op.action == "forward" {
-			notice("Đã chuyển tiếp tin nhắn")
+		if op.action == "forward" && op.forwardDone == nil {
+			if op.direct && isCloudOfMeThread(n.c, op.id) {
+				notice("Đã lưu vào Cloud của tôi")
+			} else {
+				notice("Đã chuyển tiếp tin nhắn")
+			}
 		}
 		if op.action == "upload" {
 			notice("Đã gửi tệp")
@@ -2589,6 +2524,10 @@ drainReady:
 	return changed
 }
 func (n *network) submit(op operation) bool {
+	if op.action == "forward" && !n.forwardDestinationsAllowed(op) {
+		notice("Có hội thoại không còn nhận được tin chuyển tiếp")
+		return false
+	}
 	if !chatAccess(op.id) {
 		notice("Mở khóa hội thoại trước khi thao tác")
 		return false
@@ -2604,10 +2543,10 @@ func (n *network) submit(op operation) bool {
 			return false
 		}
 	}
-	if op.action == "send" || op.action == "forward" {
+	if op.action == "send" || op.action == "forward" && len(op.forwardTargets) <= 1 {
 		if op.localID == "" {
 			for _, p := range n.outbox {
-				if p.failed && p.op.id == op.id && p.op.text == op.text && p.op.m.ID == op.m.ID && p.op.urgency == op.urgency && slices.Equal(p.op.styles, op.styles) && slices.Equal(p.op.mentions, op.mentions) {
+				if p.failed && p.op.id == op.id && p.op.action == op.action && p.op.forwardMsgInfo == op.forwardMsgInfo && p.op.forwardMsgType == op.forwardMsgType && p.op.text == op.text && p.op.m.ID == op.m.ID && p.op.urgency == op.urgency && slices.Equal(p.op.styles, op.styles) && slices.Equal(p.op.mentions, op.mentions) {
 					op.localID, op.clientID = p.op.localID, p.op.clientID
 					break
 				}
@@ -2625,6 +2564,7 @@ func (n *network) submit(op operation) bool {
 	}
 	select {
 	case n.requests <- op:
+		op.forwardDone = nil
 		n.trackPending(op)
 		switch op.action {
 		case "send", "forward", "upload", "contact", "sticker", "voice", "gif":
@@ -2644,20 +2584,6 @@ func resolveDirectPeer(c *zalo.Client, id model.ID) model.ID {
 		}
 	}
 	return to
-}
-func extractForwardReceipt(raw json.RawMessage, fallbackClientID string) (model.ID, string) {
-	var env struct {
-		MsgID    model.ID `json:"msgId"`
-		ClientID model.ID `json:"clientId"`
-	}
-	if json.Unmarshal(decodeObject(raw), &env) == nil {
-		cid := env.ClientID.String()
-		if cid == "" {
-			cid = fallbackClientID
-		}
-		return env.MsgID, cid
-	}
-	return "", fallbackClientID
 }
 func (n *network) queryMessageStatus(ctx context.Context, id model.ID, direct bool, msgID model.ID, cliMsgID string) (*model.MsgStatus, error) {
 	if n == nil || n.c == nil {
@@ -2798,7 +2724,7 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		if err != nil {
 			return "", err
 		}
-		if sent == nil {
+		if sent == nil || sent.MsgID == "" || sent.MsgID == "0" {
 			return "", errors.New("missing contact receipt")
 		}
 		op.clientID = sent.ClientID
@@ -2832,36 +2758,8 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		_, err := c.Board.UnpinMessageTopic(ctx, op.id, model.ID(m.TopicID), op.version)
 		return "", err
 	case "send", "forward":
-		if op.action == "forward" && (op.forwardMsgInfo != "" || len(op.forwardTargets) > 0) {
-			var raw json.RawMessage
-			var err error
-			if op.direct {
-				if len(op.forwardTargets) > 1 {
-					targets := make([]any, 0, len(op.forwardTargets))
-					for _, t := range op.forwardTargets {
-						targets = append(targets, resolveDirectPeer(c, t).String())
-					}
-					raw, err = c.Message.MultiForward(ctx, zalo.MultiForwardReq{ToUIDs: targets, MsgType: strconv.Itoa(max(1, op.forwardMsgType)), MsgInfo: op.forwardMsgInfo, TTL: op.ttl})
-				} else {
-					raw, err = c.Message.Forward(ctx, zalo.ForwardReq{ToUID: resolveDirectPeer(c, op.id), MsgType: op.forwardMsgType, MsgInfo: op.forwardMsgInfo, TTL: op.ttl, ClientID: op.clientID})
-				}
-			} else {
-				if len(op.forwardTargets) > 1 {
-					targets := make([]any, 0, len(op.forwardTargets))
-					for _, t := range op.forwardTargets {
-						targets = append(targets, t.StripGroupPrefix())
-					}
-					raw, err = c.Group.MultiForward(ctx, zalo.GroupMultiForwardReq{Grids: targets, MsgType: strconv.Itoa(max(1, op.forwardMsgType)), MsgInfo: op.forwardMsgInfo, TTL: op.ttl})
-				} else {
-					raw, err = c.Group.Forward(ctx, zalo.GroupForwardReq{GroupID: op.id, MsgType: op.forwardMsgType, MsgInfo: op.forwardMsgInfo, TTL: op.ttl, ClientID: op.clientID})
-				}
-			}
-			if err != nil {
-				return "", err
-			}
-			mid, cid := extractForwardReceipt(raw, op.clientID)
-			op.clientID = cid
-			return mid, nil
+		if op.action == "forward" && (op.forwardMsgType != 0 || op.forwardMsgInfo != "" || len(op.forwardTargets) > 0) {
+			return performTypedForward(ctx, c, op)
 		}
 		var result *model.SendResult
 		var err error
@@ -2883,7 +2781,7 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		if err != nil {
 			return "", err
 		}
-		if result != nil && result.MsgID != "" {
+		if result != nil && !result.MsgID.IsEmpty() && result.MsgID != "0" {
 			op.clientID = result.ClientID
 			return result.MsgID, nil
 		}

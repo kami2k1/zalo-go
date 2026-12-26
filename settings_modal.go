@@ -80,7 +80,9 @@ type settingsModalPrefs struct {
 	InlineMediaEmbeds       bool   `json:"inlineMediaEmbeds"`
 	AutoplayVideo           bool   `json:"autoplayVideo"`
 	MuteAutoplayVideo       bool   `json:"muteAutoplayVideo"`
-	AutoGainMic             bool   `json:"autoGainMic"`
+	CallsDisabled           bool   `json:"callsDisabled,omitempty"`
+	SkipCallsWithoutMic     bool   `json:"skipCallsWithoutMic,omitempty"`
+	SkipCallsWithoutSpeaker bool   `json:"skipCallsWithoutSpeaker,omitempty"`
 	HotkeyScreenshotWithWin string `json:"hotkeyScreenshotWithWin"`
 	HotkeyScreenshotNoWin   string `json:"hotkeyScreenshotNoWin"`
 	MentionSuggest          bool   `json:"mentionSuggest"`
@@ -103,7 +105,6 @@ func defaultSettingsModalPrefs() settingsModalPrefs {
 		InlineMediaEmbeds:       true,
 		AutoplayVideo:           true,
 		MuteAutoplayVideo:       true,
-		AutoGainMic:             true,
 		HotkeyScreenshotWithWin: "Ctrl + Alt + S",
 		HotkeyScreenshotNoWin:   "Ctrl + Alt + A",
 		MentionSuggest:          true,
@@ -164,6 +165,7 @@ type settingsDropdownState struct {
 	options []settingsDropdownOption
 	current string
 	hover   int
+	first   int
 	onPick  func(value string)
 }
 
@@ -225,10 +227,9 @@ type settingsModalState struct {
 	storageErr    string
 
 	// Audio devices cache
-	micsLoaded     bool
-	speakersLoaded bool
-	mics           []string
-	speakers       []string
+	mics     []string
+	speakers []string
+	cameras  cameraList
 
 	// Inline text input & hotkey capture
 	activeField   string // "", "pwdCurrent", "pwdNew", "pwdConfirm", "otpPhone", "otpCode", "proxyURL", "lock1", "lock2"
@@ -332,6 +333,7 @@ func loadSettingsModalPrefs() {
 		}
 	}
 	settingsUI.prefs = def
+	setReceiveIncomingCalls(!def.CallsDisabled)
 	settingsUI.prefsLoaded = true
 	if loaded && def.ThemeMode != "" {
 		theme = resolveThemeMode(def.ThemeMode)
@@ -355,6 +357,12 @@ func mergeSettingsDefaults(p, def settingsModalPrefs) settingsModalPrefs {
 		p.HotkeyScreenshotNoWin = def.HotkeyScreenshotNoWin
 	}
 	return p
+}
+
+func saveReceiveIncomingCalls(enabled bool) {
+	setReceiveIncomingCalls(enabled)
+	settingsUI.prefs.CallsDisabled = !enabled
+	saveSettingsModalPrefs()
 }
 
 func saveSettingsModalPrefs() {
@@ -1136,6 +1144,7 @@ func closeSettingsModal() {
 		return
 	}
 	settingsUI.open = false
+	settingsUI.cameras.close()
 	settingsUI.dropdown.open = false
 	settingsUI.activeField = ""
 	settingsUI.preedit = ""
@@ -1162,7 +1171,7 @@ func settingsModalPoll() bool {
 	if settingsUI.results == nil {
 		return false
 	}
-	dirty := false
+	dirty := settingsUI.cameras.poll()
 	for range 16 {
 		select {
 		case fn := <-settingsUI.results:
@@ -1193,6 +1202,7 @@ func (s *settingsModalState) selectTab(tab int) {
 }
 
 func (s *settingsModalState) hydrateTab(tab int) {
+	s.cameras.close()
 	switch tab {
 	case settingsTabGeneral:
 		if !s.autoStartLoad {
@@ -1249,18 +1259,16 @@ func (s *settingsModalState) hydrateTab(tab int) {
 	case settingsTabStorage:
 		s.hydrateStorage()
 	case settingsTabCall:
-		if !s.micsLoaded {
-			s.micsLoaded = true
-			if list, err := audioList(true); err == nil {
-				s.mics = list
-			}
+		s.mics, s.speakers = nil, nil
+		var ctx context.Context
+		if online != nil {
+			ctx = online.ctx
 		}
-		if !s.speakersLoaded {
-			s.speakersLoaded = true
-			if list, err := audioList(false); err == nil {
-				s.speakers = list
-			}
+		if local == nil {
+			s.mics, _ = audioList(true)
+			s.speakers, _ = audioList(false)
 		}
+		s.cameras.refresh(ctx, local != nil)
 	}
 }
 
@@ -1379,8 +1387,10 @@ func (s *settingsModalState) applyAccountSettingsSnapshot(snap accountSettingsSn
 		}
 		if !s.privacy.DisplaySeenStatus && o.Sharing.Seen {
 			o.Sharing.Seen = false
-		}
-		if online != nil {
+			if online != nil {
+				online.sharing.updateSharing(o.Sharing)
+			}
+		} else if online != nil {
 			online.sharing.enabled.Store(o.Sharing.Seen || o.Sharing.Delivered)
 		}
 	}
@@ -1708,11 +1718,12 @@ func (s *settingsModalState) subpageTitle() string {
 	}
 }
 
-func (s *settingsModalState) drawFloatingDropdown() {
-	p := theme
-	dd := &s.dropdown
-	itemH := 34
-	mh := len(dd.options)*itemH + 8
+const settingsOptionHeight = 34
+
+func (dd *settingsDropdownState) bounds() (region rect, visible int) {
+	visible = min(len(dd.options), max(1, (H-32)/settingsOptionHeight))
+	dd.first = max(0, min(dd.first, len(dd.options)-visible))
+	mh := visible*settingsOptionHeight + 8
 	mw := max(int(dd.anchor.W), 170)
 	mx := int(dd.anchor.X + dd.anchor.W - int32(mw))
 	my := int(dd.anchor.Y + dd.anchor.H + 4)
@@ -1720,12 +1731,30 @@ func (s *settingsModalState) drawFloatingDropdown() {
 		my = max(12, int(dd.anchor.Y)-mh-4)
 	}
 	mx = max(12, min(mx, W-mw-12))
+	return rr(mx, my, mw, mh), visible
+}
+
+func (dd *settingsDropdownState) indexAt(x, y int) int {
+	r, count := dd.bounds()
+	if !rectHas(r, x, y) || y < int(r.Y)+4 || y >= int(r.Y)+4+count*settingsOptionHeight {
+		return -1
+	}
+	return dd.first + (y-int(r.Y)-4)/settingsOptionHeight
+}
+
+func (s *settingsModalState) drawFloatingDropdown() {
+	p := theme
+	dd := &s.dropdown
+	r, count := dd.bounds()
+	mx, my, mw, mh := int(r.X), int(r.Y), int(r.W), int(r.H)
+	const itemH = settingsOptionHeight
 
 	drawOverlayShadow(mx, my, mw, mh, 6)
 	box(mx-1, my-1, mw+2, mh+2, 7, p.border)
 	box(mx, my, mw, mh, 6, p.bg)
-	for i, opt := range dd.options {
-		ry := my + 4 + i*itemH
+	for i := dd.first; i < dd.first+count; i++ {
+		opt := dd.options[i]
+		ry := my + 4 + (i-dd.first)*itemH
 		rrItem := rr(mx+4, ry, mw-8, itemH)
 		if dd.hover == i || rectHas(rrItem, pointerX, pointerY) {
 			box(int(rrItem.X), int(rrItem.Y), int(rrItem.W), int(rrItem.H), 4, p.hover)
@@ -1735,6 +1764,11 @@ func (s *settingsModalState) drawFloatingDropdown() {
 		if opt.value == dd.current {
 			ico("Check_24_Line", mx+mw-18, cy, 15, p.accent)
 		}
+	}
+	if count < len(dd.options) {
+		track := mh - 8
+		thumb := max(14, track*count/len(dd.options))
+		box(mx+mw-5, my+4+dd.first*(track-thumb)/(len(dd.options)-count), 3, thumb, 1, p.soft)
 	}
 }
 
@@ -2491,7 +2525,7 @@ func (s *settingsModalState) drawTabPrivacy(x, y, w, clipTop, clipBot int) int {
 				o.Sharing.DefaultsApplied = true
 				_ = o.save()
 				if online != nil {
-					online.sharing.enabled.Store(o.Sharing.Seen || o.Sharing.Delivered)
+					online.sharing.updateSharing(o.Sharing)
 				}
 			}
 		})
@@ -3354,15 +3388,17 @@ func (s *settingsModalState) drawTabCall(x, y, w, clipTop, clipBot int) int {
 	s.drawCardBox(x, y, w, 46)
 	recvOn := receiveIncomingCallsEnabled()
 	y = s.drawToggleRow(x, y, w, "call:receive", "Nhận cuộc gọi đến trên máy tính", "", recvOn, false, clipTop, clipBot, func() {
-		setReceiveIncomingCalls(!recvOn)
+		saveReceiveIncomingCalls(!recvOn)
 		s.statusMsg = "Đã cập nhật trạng thái nhận cuộc gọi"
 		s.statusErr = false
 	})
 	y += 18
 
 	choices := selectedAudio()
-	y = s.drawCardHeader(x, y, w, "Thiết bị âm thanh & Camera", "")
-	s.drawCardBox(x, y, w, 240)
+	// compact-app-pc.pretty.js:726178-726395. The desktop IPC branch uses
+	// device selectors and two opt-in checks for missing audio hardware.
+	y = s.drawCardHeader(x, y, w, "Micrô", "")
+	s.drawCardBox(x, y, w, 92)
 
 	// Microphone dropdown
 	micOpts := []settingsDropdownOption{{value: "", label: "Mặc định của hệ thống"}}
@@ -3370,29 +3406,28 @@ func (s *settingsModalState) drawTabCall(x, y, w, clipTop, clipBot int) int {
 		micOpts = append(micOpts, settingsDropdownOption{value: m, label: m})
 	}
 	y = s.drawDropdownRow(x, y, w, "call:mic", "Micrô", 200, choices.Microphone, micOpts, clipTop, clipBot, func(val string) {
-		c := selectedAudio()
-		c.Microphone = val
-		applyAudio(c)
-		s.statusMsg = "Đã chọn micrô (áp dụng cho cuộc gọi tiếp theo)"
+		s.statusMsg = chooseCallAudio(activeCall, true, val)
 		s.statusErr = false
 	})
-	y = s.drawCheckboxRow(x, y, w, "call:agc", "Tự động điều chỉnh âm lượng micrô", s.prefs.AutoGainMic, clipTop, clipBot, func() {
-		s.prefs.AutoGainMic = !s.prefs.AutoGainMic
+	y = s.drawCheckboxRow(x, y, w, "call:noMic", "Không nhận cuộc gọi khi thiếu micrô", s.prefs.SkipCallsWithoutMic, clipTop, clipBot, func() {
+		s.prefs.SkipCallsWithoutMic = !s.prefs.SkipCallsWithoutMic
 		saveSettingsModalPrefs()
 	})
-	fill(x+16, y, w-32, 1, p.lightLine)
+	y = s.drawCardHeader(x, y+16, w, "Loa và tai nghe", "")
+	s.drawCardBox(x, y, w, 138)
 
 	// Speaker dropdown + Test sound
 	spkOpts := []settingsDropdownOption{{value: "", label: "Mặc định của hệ thống"}}
 	for _, sp := range s.speakers {
 		spkOpts = append(spkOpts, settingsDropdownOption{value: sp, label: sp})
 	}
-	y = s.drawDropdownRow(x, y, w, "call:spk", "Loa và tai nghe", 200, choices.Speaker, spkOpts, clipTop, clipBot, func(val string) {
-		c := selectedAudio()
-		c.Speaker = val
-		applyAudio(c)
-		s.statusMsg = "Đã chọn loa (áp dụng cho lần phát tiếp theo)"
+	y = s.drawDropdownRow(x, y, w, "call:spk", "Thiết bị phát", 200, choices.Speaker, spkOpts, clipTop, clipBot, func(val string) {
+		s.statusMsg = chooseCallAudio(activeCall, false, val)
 		s.statusErr = false
+	})
+	y = s.drawCheckboxRow(x, y, w, "call:noSpeaker", "Không nhận cuộc gọi khi thiếu loa", s.prefs.SkipCallsWithoutSpeaker, clipTop, clipBot, func() {
+		s.prefs.SkipCallsWithoutSpeaker = !s.prefs.SkipCallsWithoutSpeaker
+		saveSettingsModalPrefs()
 	})
 	testR := rr(x+16, y+6, 138, 30)
 	tbg := p.btnTonal
@@ -3413,15 +3448,30 @@ func (s *settingsModalState) drawTabCall(x, y, w, clipTop, clipBot int) int {
 		})
 	}
 	y += 46
-	fill(x+16, y, w-32, 1, p.lightLine)
-
-	camLabel := choices.Camera
-	if camLabel == "" {
-		camLabel = "Mặc định của hệ thống"
+	y = s.drawCardHeader(x, y+16, w, "Camera", "")
+	s.drawCardBox(x, y, w, 96)
+	names := s.cameras.names
+	if len(names) > 0 {
+		opts := []settingsDropdownOption{{value: "", label: "Mặc định của hệ thống"}}
+		for _, name := range names {
+			opts = append(opts, settingsDropdownOption{value: name, label: name})
+		}
+		y = s.drawDropdownRow(x, y, w, "call:cam", "Camera", 200, choices.Camera, opts, clipTop, clipBot, func(val string) {
+			s.statusMsg = chooseCallCamera(activeCall, names, val)
+			s.statusErr = false
+		})
+	} else {
+		str(x+16, y+25, 14, "Camera", p.fg, 0)
+		str(x+112, y+25, 13, trim(s.cameras.status, w-128, 13, 0), p.sub, 0)
+		y += 50
 	}
-	y = s.drawNextPageRow(x, y, w, "call:cam", "Camera", trim(camLabel, 160, 13, 0), false, clipTop, clipBot, func() {
+	y = s.drawNextPageRow(x, y, w, "call:camPreview", "Xem trước và cài đặt camera", "", false, clipTop, clipBot, func() {
+		if local != nil {
+			s.statusMsg = "Chế độ dữ liệu mẫu không mở camera"
+			return
+		}
 		closeSettingsModal()
-		cameraSettings()
+		cameraSettingsWithBack(func() { openSettingsModal(settingsTabCall) })
 	})
 	return y + 16
 }
@@ -3537,21 +3587,7 @@ func settingsModalHover(mx, my int) bool {
 	settingsUI.hoverX, settingsUI.hoverY = mx, my
 	if settingsUI.dropdown.open {
 		dd := &settingsUI.dropdown
-		itemH := 34
-		mh := len(dd.options)*itemH + 8
-		mw := max(int(dd.anchor.W), 170)
-		dx := max(12, min(int(dd.anchor.X+dd.anchor.W)-mw, W-mw-12))
-		dy := int(dd.anchor.Y + dd.anchor.H + 4)
-		if dy+mh > H-12 {
-			dy = max(12, int(dd.anchor.Y)-mh-4)
-		}
-		next := -1
-		if mx >= dx && mx < dx+mw && my >= dy+4 && my < dy+mh-4 {
-			idx := (my - (dy + 4)) / itemH
-			if idx >= 0 && idx < len(dd.options) {
-				next = idx
-			}
-		}
+		next := dd.indexAt(mx, my)
 		if next != dd.hover {
 			dd.hover = next
 			return true
@@ -3589,25 +3625,14 @@ func settingsModalClick(mx, my int) bool {
 	// Handle floating dropdown click first
 	if settingsUI.dropdown.open {
 		dd := &settingsUI.dropdown
-		itemH := 34
-		mh := len(dd.options)*itemH + 8
-		mw := max(int(dd.anchor.W), 170)
-		dx := max(12, min(int(dd.anchor.X+dd.anchor.W)-mw, W-mw-12))
-		dy := int(dd.anchor.Y + dd.anchor.H + 4)
-		if dy+mh > H-12 {
-			dy = max(12, int(dd.anchor.Y)-mh-4)
-		}
-		if mx >= dx && mx < dx+mw && my >= dy+4 && my < dy+mh-4 {
-			idx := (my - (dy + 4)) / itemH
-			if idx >= 0 && idx < len(dd.options) {
-				picked := dd.options[idx].value
-				onPick := dd.onPick
-				dd.open = false
-				if onPick != nil {
-					onPick(picked)
-				}
-				return true
+		if idx := dd.indexAt(mx, my); idx >= 0 {
+			picked := dd.options[idx].value
+			onPick := dd.onPick
+			dd.open = false
+			if onPick != nil {
+				onPick(picked)
 			}
+			return true
 		}
 		dd.open = false
 		return true
@@ -3641,6 +3666,13 @@ func settingsModalWheel(mx, my, dy int) bool {
 	}
 	if dy == 0 {
 		return true
+	}
+	if dd := &settingsUI.dropdown; dd.open {
+		if r, count := dd.bounds(); rectHas(r, mx, my) && count < len(dd.options) {
+			dd.first = max(0, min(dd.first-dy*3, len(dd.options)-count))
+			dd.hover = dd.indexAt(mx, my)
+			return true
+		}
 	}
 	settingsUI.dropdown.open = false
 	settingsUI.scroll = max(0, min(settingsUI.maxScroll, settingsUI.scroll-dy*36))

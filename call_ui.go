@@ -853,14 +853,24 @@ func (a *callState) pauseCamera() {
 	a.mu.Lock()
 	isVideo := a.video
 	sharing := a.screenSharing
+	starting := a.screenChange != nil && a.screenChange.enable
 	a.mu.Unlock()
 	if !isVideo {
+		return
+	}
+	if starting {
+		a.stopSharingKeepCameraOff()
+		a.bridge.paused.Store(true)
+		a.reconcileVideoGate()
+		a.bridge.setCameraPaused(true)
+		a.sendLocalMediaState()
+		a.markDirty()
 		return
 	}
 	// If screen sharing is active and user explicitly turns camera ON, stop
 	// screen share first so camera and screen capture never collide on b.videoOut.
 	if sharing && a.bridge.paused.Load() {
-		_ = a.setScreenShare(false)
+		_ = a.changeScreenShare(false, false, true)
 		if !a.bridge.paused.Load() {
 			a.markDirty()
 			return
@@ -1289,6 +1299,7 @@ func (a *callState) closeActivePopup() bool {
 	a.mu.Lock()
 	was := a.activePopup != ""
 	a.activePopup = ""
+	a.cameras.close()
 	a.mu.Unlock()
 	if was {
 		a.markDirty()
@@ -1306,9 +1317,18 @@ func (a *callState) togglePopup(kind string) {
 	} else {
 		a.activePopup = kind
 	}
+	opened := a.activePopup
+	a.deviceFirst = 0
 	a.mu.Unlock()
-	if kind == "mic" {
+	a.cameras.close()
+	if opened == "mic" {
 		refreshCallMicPopupList()
+	} else if opened == "cam" {
+		var ctx context.Context
+		if a.bridge != nil {
+			ctx = a.bridge.ctx
+		}
+		a.cameras.refresh(ctx, a.sample || local != nil)
 	}
 	a.markDirty()
 }
@@ -1376,6 +1396,7 @@ func (a *callState) controls() []callControl {
 	video := a.video
 	isGroup := a.isGroup
 	sharing := a.screenSharing
+	changing := a.screenChange
 	connected := a.phase == callConnected
 	splitOn := a.splitScreen
 	spotOn := a.spotlightMode
@@ -1393,6 +1414,9 @@ func (a *callState) controls() []callControl {
 		}
 		if sharing {
 			share.label, share.tooltip, share.activeColor = "Dừng chia sẻ màn hình", "Dừng chia sẻ màn hình", callWinGreen
+		} else if changing != nil {
+			share.label, share.tooltip = changing.label(), changing.label()
+			share.disabled = !changing.enable
 		}
 		out = append(out, share)
 	}
@@ -1508,6 +1532,7 @@ func (a *callState) barLayout(x, y, w, h int) callBarLayout {
 	video := a.video
 	isGroup := a.isGroup
 	sharing := a.screenSharing
+	changing := a.screenChange
 	connected := a.phase == callConnected
 	splitOn := a.splitScreen
 	spotOn := a.spotlightMode
@@ -1529,6 +1554,8 @@ func (a *callState) barLayout(x, y, w, h int) callBarLayout {
 		tip := "Chia sẻ màn hình"
 		if sharing {
 			tip = "Dừng chia sẻ màn hình"
+		} else if changing != nil {
+			tip = changing.label()
 		}
 		layout.buttons = append(layout.buttons, callBarBtn{
 			id:       "share",
@@ -1537,7 +1564,7 @@ func (a *callState) barLayout(x, y, w, h int) callBarLayout {
 			cy:       cy,
 			icon:     "Window_24_Line",
 			tooltip:  tip,
-			disabled: !connected,
+			disabled: !connected || changing != nil && !changing.enable,
 			active:   sharing,
 			action:   func() { a.screenShareAction() },
 		})
@@ -2003,8 +2030,8 @@ var (
 )
 
 func refreshCallMicPopupList() {
+	callMicPopupCache = nil
 	if local != nil {
-		callMicPopupCache = nil
 		return
 	}
 	if list, err := audioList(true); err == nil {
@@ -2914,6 +2941,7 @@ func (a *callState) popupMenuSpec(x, y, w, h int) (menuRect rect, title string, 
 	spotOn := a.spotlightMode
 	maxed := a.maximized
 	sharing := a.screenSharing
+	changing := a.screenChange
 	connected := a.phase == callConnected
 	a.mu.Unlock()
 	if kind == "" {
@@ -2935,14 +2963,11 @@ func (a *callState) popupMenuSpec(x, y, w, h int) (menuRect rect, title string, 
 				label:   label,
 				checked: cur == id,
 				action: func() {
-					cfg := selectedAudio()
-					cfg.Microphone = id
-					applyAudio(cfg)
-					if a.bridge != nil && !a.sample {
-						_ = a.bridge.hotSwapAudio(true)
+					if a != activeCall || a.released.Load() {
+						return
 					}
 					a.closeActivePopup()
-					notice("Đã đổi micro")
+					notice(chooseCallAudio(a, true, id))
 				},
 			})
 		}
@@ -2960,35 +2985,7 @@ func (a *callState) popupMenuSpec(x, y, w, h int) (menuRect rect, title string, 
 	case "cam":
 		title = "Chọn camera"
 		anchorCX = int(bl.camCapsule.X + bl.camCapsule.W/2)
-		cur := selectedAudio().Camera
-		items = append(items, callPopupItem{
-			label:   "Mặc định của hệ thống",
-			checked: cur == "",
-			action: func() {
-				cfg := selectedAudio()
-				cfg.Camera = ""
-				applyAudio(cfg)
-				if a.bridge != nil && !a.sample {
-					_ = a.bridge.hotSwapCamera()
-				}
-				a.closeActivePopup()
-			},
-		})
-		if cur != "" {
-			items = append(items, callPopupItem{
-				label:   cur,
-				checked: true,
-				action:  func() { a.closeActivePopup() },
-			})
-		} else if a.bridge != nil {
-			if activeCam, _ := a.bridge.getActiveCamera(); activeCam != "" {
-				items = append(items, callPopupItem{
-					label:   activeCam,
-					checked: true,
-					action:  func() { a.closeActivePopup() },
-				})
-			}
-		}
+		items = a.cameraPopupItems()
 		items = append(items, callPopupItem{
 			label: "Cài đặt camera...",
 			action: func() {
@@ -3042,7 +3039,9 @@ func (a *callState) popupMenuSpec(x, y, w, h int) (menuRect rect, title string, 
 			})
 			if connected {
 				shLabel := "Chia sẻ màn hình"
-				if sharing {
+				if changing != nil {
+					shLabel = changing.label()
+				} else if sharing {
 					shLabel = "Dừng chia sẻ màn hình"
 				}
 				items = append(items, callPopupItem{
@@ -3087,6 +3086,16 @@ func (a *callState) popupMenuSpec(x, y, w, h int) (menuRect rect, title string, 
 	hdrH := 0
 	if title != "" {
 		hdrH = 30
+		// Pin the settings entry while scrolling through long device lists.
+		limit := max(3, (h-callBottomBarH-hdrH-28)/rowH)
+		if len(items) > limit {
+			a.deviceFirst = min(a.deviceFirst, len(items)-limit)
+			last := items[len(items)-1]
+			items = items[a.deviceFirst : a.deviceFirst+limit]
+			items[limit-1] = last
+		} else {
+			a.deviceFirst = 0
+		}
 	}
 	mw := min(244, max(180, w-24))
 	mh := hdrH + len(items)*rowH + 12
@@ -3099,6 +3108,19 @@ func (a *callState) popupMenuSpec(x, y, w, h int) (menuRect rect, title string, 
 	}
 	my := max(y+8, int(bl.barRect.Y)-mh-6)
 	return rr(mx, my, mw, mh), title, items
+}
+
+func (a *callState) scrollDevices(delta int) bool {
+	if a == nil || delta == 0 {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.activePopup != "cam" && a.activePopup != "mic" {
+		return false
+	}
+	a.deviceFirst = max(0, a.deviceFirst-delta)
+	return true
 }
 
 func (a *callState) drawActivePopup(x, y, w, h int) {
@@ -3153,6 +3175,8 @@ func (a *callState) draw() {
 	since := a.since
 	phase := a.phase
 	sharing := a.screenSharing
+	changing := a.screenChange
+	waitingForAudio := a.screenAudioReady != nil
 	remoteSharing := a.remoteScreenShare
 	remoteCamOff := a.remoteCamOff
 	splitScreen := a.splitScreen
@@ -3281,9 +3305,24 @@ func (a *callState) draw() {
 
 	// Screen-share / remote hold status badge (top-center when active).
 	pillY := timerY + 10
-	if sharing {
+	if changing != nil {
+		txt := "Đang dừng chia sẻ màn hình…"
+		if changing.enable {
+			txt = "Đang chuẩn bị chia sẻ · Nhấn nút chia sẻ để hủy"
+			if changing.ctx.Err() != nil {
+				txt = "Đang hủy chia sẻ màn hình…"
+			}
+		}
+		pw := min(w-24, width(txt, 13, 1)+42)
+		boxAlpha(centerX-pw/2, pillY, pw, 28, 14, callWinBlue, 230)
+		ico("Window_24_Line", centerX-pw/2+16, pillY+14, 15, white)
+		str(centerX-pw/2+30, pillY+14, 13, trim(txt, pw-40, 13, 1), white, 1)
+		pillY += 34
+	} else if sharing {
 		txt := "Đang chia sẻ màn hình · Không có âm thanh hệ thống"
-		if a.bridge != nil && a.bridge.systemAudio.Load() != nil {
+		if waitingForAudio {
+			txt = "Đang chia sẻ màn hình · Đang mở âm thanh hệ thống…"
+		} else if a.bridge != nil && a.bridge.systemAudio.Load() != nil {
 			txt = "Đang chia sẻ màn hình và âm thanh hệ thống"
 		}
 		pw := min(w-24, width(txt, 13, 1)+42)

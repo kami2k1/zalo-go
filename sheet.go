@@ -201,6 +201,7 @@ type sheetRow struct {
 	checked                    bool
 	disabled                   bool
 	badge                      string
+	progressPercent            int
 }
 type recordMeter struct {
 	started time.Time
@@ -239,6 +240,7 @@ type deskSheet struct {
 	hoverBtn                       int // 0=none, 1=primary, 2=cancel, 3=close, 4=back
 	hoverTab                       int
 	goBack                         func()
+	backOnDismiss                  bool
 	accept                         func(string)
 	pending                        <-chan sheetReply
 	progress                       <-chan string
@@ -307,13 +309,17 @@ func (d *deskSheet) close(back bool) {
 		return
 	}
 	dismissSheet()
-	if back && d.goBack != nil {
+	if (back || d.backOnDismiss) && d.goBack != nil {
 		d.goBack()
 	}
 }
 
 func (d *deskSheet) add(icon, title, detail string, fn func()) {
 	d.rows = append(d.rows, sheetRow{title: title, detail: detail, icon: icon, pick: fn})
+}
+
+func (d *deskSheet) addDisabled(icon, title, detail string) {
+	d.rows = append(d.rows, sheetRow{title: title, detail: detail, icon: icon, disabled: true})
 }
 
 func (d *deskSheet) remove(title string, fn func()) {
@@ -471,6 +477,10 @@ func (d *deskSheet) tabsY() int {
 }
 
 func (d *deskSheet) bounds() sheetBounds {
+	if p, ok := d.panel.(*forwardDialog); ok {
+		l := p.layout()
+		return sheetBounds{l.x, l.y, l.w, l.h, int(l.list.Y) - l.y, l.rows()}
+	}
 	w := min(520, max(280, W-36))
 	start := sheetHeaderH + 8
 	if d.hint != "" {
@@ -777,83 +787,7 @@ func (d *deskSheet) draw() {
 
 	// Input / Search field (.zl-group-input / .zl-group-input__search).
 	if d.hint != "" {
-		in := d.inputRect(b)
-		ix, iy, iw, ih := x+int(in.X), y+int(in.Y), int(in.W), int(in.H)
-		inCY := iy + ih/2
-		radius := 4
-		fieldBG := c.inputOutlineBG
-		if d.search {
-			radius = ih / 2
-			fieldBG = p.field
-		}
-		focused := d.inputFocused()
-		if focused {
-			ringRGB, ringA := c.inputFocusRingRGB, c.inputFocusRingA
-			if d.status != "" && !d.search {
-				ringRGB, ringA = p.err, 56
-			}
-			boxAlpha(ix-2, iy-2, iw+4, ih+4, radius+2, ringRGB, ringA)
-		}
-		box(ix, iy, iw, ih, radius, fieldBG)
-		if focused {
-			bCol := c.inputFocusBorder
-			if d.status != "" && !d.search {
-				bCol = p.err
-			}
-			strokeBox(ix, iy, iw, ih, radius, bCol)
-		} else {
-			strokeBoxAlpha(ix, iy, iw, ih, radius, c.borderSubtleRGB, c.borderSubtleA)
-		}
-		left := ix + 12
-		if d.search {
-			ico("outline-search", ix+18, inCY, 16, p.sub)
-			left = ix + 34
-		}
-		rightPad := 12
-		if d.search && d.input != "" && focused {
-			clr := d.inputClearRect(b)
-			ico("circleX-icon", x+int(clr.X)+int(clr.W)/2, inCY, 15, p.soft)
-			rightPad = 34
-		}
-		length := max(16, ix+iw-rightPad-left)
-		e := d.entryEditor()
-		composing := !d.secret && e.composing()
-		if d.input == "" && !composing {
-			str(left, inCY, 14, truncateText(d.hint, length, 14, 0), p.soft, 0)
-		}
-		clipPush(left, iy+3, length+3, ih-6)
-		head := width(d.entryPart(0, e.head), 14, 0)
-		preW := 0
-		if composing {
-			preW = width(e.preedit, 14, 0)
-		}
-		totalW := width(d.entryPart(0, e.end()), 14, 0) + preW
-		d.entryOffset = min(max(0, totalW-length), max(head+preW-length, min(d.entryOffset, head)))
-		dx := left - d.entryOffset
-		if a, endPos := e.span(); a != endPos {
-			l, r := width(d.entryPart(0, a), 14, 0), width(d.entryPart(0, endPos), 14, 0)
-			fill(dx+l, inCY-10, max(1, r-l), 20, c.selectionBG)
-		}
-		if composing {
-			prefix := d.entryPart(0, e.head)
-			suffix := d.entryPart(e.head, e.end())
-			str(dx, inCY, 14, prefix, p.fg, 0)
-			px := dx + head
-			str(px, inCY, 14, e.preedit, p.fg, 0)
-			fill(px, inCY+8, max(1, preW), 1, p.accent)
-			if suffix != "" {
-				str(px+preW, inCY, 14, suffix, p.fg, 0)
-			}
-			if focused {
-				fill(px+preW, inCY-9, 1, 18, p.fg)
-			}
-		} else {
-			str(dx, inCY, 14, d.entryPart(0, e.end()), p.fg, 0)
-			if focused {
-				fill(dx+head, inCY-9, 1, 18, p.fg)
-			}
-		}
-		clipPop()
+		d.drawEntry(b)
 	}
 
 	// Tabs: either chatLibrary's built-in tabs or native Zalo PC .tab-main tabs.
@@ -956,6 +890,11 @@ func (d *deskSheet) draw() {
 			str(left, cy+10, 13, truncateText(r.detail, availW, 13, 0), p.sub, 0)
 		}
 		str(left, yy, 14, truncateText(r.title, availW, 14, 0), col, 0)
+		if r.progressPercent > 0 {
+			py := rowTop + sheetRowH - 5
+			fill(left, py, availW, 3, p.line)
+			fill(left, py, max(1, availW*min(100, r.progressPercent)/100), 3, p.accent)
+		}
 		if j+1 < min(d.scroll+b.shown, len(a)) && !isHot {
 			fill(x+18, rowTop+sheetRowH-1, w-36, 1, p.lightLine)
 		}
@@ -1097,6 +1036,88 @@ func (d *deskSheet) click(x, y int) {
 	}
 }
 
+func (d *deskSheet) drawEntry(b sheetBounds) {
+	p, c := theme, chromeTokens()
+	x, y := b.x, b.y
+	in := d.inputRect(b)
+	ix, iy, iw, ih := x+int(in.X), y+int(in.Y), int(in.W), int(in.H)
+	inCY := iy + ih/2
+	radius := 4
+	fieldBG := c.inputOutlineBG
+	if d.search {
+		radius = ih / 2
+		fieldBG = p.field
+	}
+	focused := d.inputFocused()
+	if focused {
+		ringRGB, ringA := c.inputFocusRingRGB, c.inputFocusRingA
+		if d.status != "" && !d.search {
+			ringRGB, ringA = p.err, 56
+		}
+		boxAlpha(ix-2, iy-2, iw+4, ih+4, radius+2, ringRGB, ringA)
+	}
+	box(ix, iy, iw, ih, radius, fieldBG)
+	if focused {
+		bCol := c.inputFocusBorder
+		if d.status != "" && !d.search {
+			bCol = p.err
+		}
+		strokeBox(ix, iy, iw, ih, radius, bCol)
+	} else {
+		strokeBoxAlpha(ix, iy, iw, ih, radius, c.borderSubtleRGB, c.borderSubtleA)
+	}
+	left := ix + 12
+	if d.search {
+		ico("outline-search", ix+18, inCY, 16, p.sub)
+		left = ix + 34
+	}
+	rightPad := 12
+	if d.search && d.input != "" && focused {
+		clr := d.inputClearRect(b)
+		ico("circleX-icon", x+int(clr.X)+int(clr.W)/2, inCY, 15, p.soft)
+		rightPad = 34
+	}
+	length := max(16, ix+iw-rightPad-left)
+	e := d.entryEditor()
+	composing := !d.secret && e.composing()
+	if d.input == "" && !composing {
+		str(left, inCY, 14, truncateText(d.hint, length, 14, 0), p.soft, 0)
+	}
+	clipPush(left, iy+3, length+3, ih-6)
+	head := width(d.entryPart(0, e.head), 14, 0)
+	preW := 0
+	if composing {
+		preW = width(e.preedit, 14, 0)
+	}
+	totalW := width(d.entryPart(0, e.end()), 14, 0) + preW
+	d.entryOffset = min(max(0, totalW-length), max(head+preW-length, min(d.entryOffset, head)))
+	dx := left - d.entryOffset
+	if a, endPos := e.span(); a != endPos {
+		l, r := width(d.entryPart(0, a), 14, 0), width(d.entryPart(0, endPos), 14, 0)
+		fill(dx+l, inCY-10, max(1, r-l), 20, c.selectionBG)
+	}
+	if composing {
+		prefix := d.entryPart(0, e.head)
+		suffix := d.entryPart(e.head, e.end())
+		str(dx, inCY, 14, prefix, p.fg, 0)
+		px := dx + head
+		str(px, inCY, 14, e.preedit, p.fg, 0)
+		fill(px, inCY+8, max(1, preW), 1, p.accent)
+		if suffix != "" {
+			str(px+preW, inCY, 14, suffix, p.fg, 0)
+		}
+		if focused {
+			fill(px+preW, inCY-9, 1, 18, p.fg)
+		}
+	} else {
+		str(dx, inCY, 14, d.entryPart(0, e.end()), p.fg, 0)
+		if focused {
+			fill(dx+head, inCY-9, 1, 18, p.fg)
+		}
+	}
+	clipPop()
+}
+
 func (d *deskSheet) entryPart(a, b int) string {
 	if d.secret {
 		return strings.Repeat("●", b-a)
@@ -1158,6 +1179,9 @@ func (d *deskSheet) applyEntry() {
 }
 
 func (d *deskSheet) typeText(t string) {
+	if p, ok := d.panel.(*forwardDialog); ok && p.busy() {
+		return
+	}
 	if d.emojis != nil && !d.emojis.acceptsSearchInput() {
 		return
 	}
@@ -1197,6 +1221,9 @@ func (d *deskSheet) typeText(t string) {
 }
 
 func (d *deskSheet) setComposition(text string, start, length int) bool {
+	if p, ok := d.panel.(*forwardDialog); ok && p.busy() {
+		return false
+	}
 	if d.emojis != nil && !d.emojis.acceptsSearchInput() {
 		return false
 	}

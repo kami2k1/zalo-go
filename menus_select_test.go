@@ -864,6 +864,12 @@ func TestMessageSelectMultiTypedForwardOrder(t *testing.T) {
 	c := newMenusMockClient(t, func(r *http.Request) (*http.Response, error) {
 		routes = append(routes, r.Method+" "+r.URL.Path)
 		nextID++
+		switch r.URL.Path {
+		case "/api/group/mforward":
+			return menusJSONResp(r, `{"error_code":0,"data":{"success":[{"grid":"201","msgId":"801"},{"grid":"200","msgId":"800"}]}}`), nil
+		case "/api/message/mforward":
+			return menusJSONResp(r, `{"error_code":0,"data":{"success":[{"toUid":"301","msgId":"901"},{"toUid":"300","msgId":"900"}]}}`), nil
+		}
 		return menusJSONResp(r, `{"error_code":0,"data":{"msgId":"`+strconv.Itoa(nextID)+`","clientId":"901"}}`), nil
 	})
 
@@ -928,7 +934,7 @@ func TestMessageSelectMultiTypedForwardOrder(t *testing.T) {
 		"POST /api/group/forward",  // photo (msgType 2)
 		"POST /api/group/forward",  // video (msgType 5)
 		"POST /api/group/forward",  // file (msgType 1)
-		"POST /api/group/mforward", // link (msgType 10 -> mforward "3")
+		"POST /api/group/sendlink", // single-recipient link card, as in sendLinkMessage
 		"POST /api/group/forward",  // contact (msgType 6)
 	}
 	if !slices.Equal(routes, wantRoutes) {
@@ -978,34 +984,32 @@ func TestChooserFilterKeyboardAndPinJump(t *testing.T) {
 	}
 	msg := inbox.Message{ID: "88", Plain: true, Text: "Nội dung chuyển tiếp"}
 	forwardMenu(msg, 400, 460)
-	if chooser == nil {
-		t.Fatal("expected listChooser for >12 recipients")
-	}
+	p := requireForwardDialog(t)
 	// Excludes self (0) and left group (5) => 148 targets
-	if len(chooser.matches) != 148 {
-		t.Fatalf("expected 148 targets (excluding self & left group), got %d", len(chooser.matches))
+	if len(p.matches) != 148 {
+		t.Fatalf("expected 148 targets (excluding self & left group), got %d", len(p.matches))
 	}
 	// Mutate sidebar order while chooser is open — chooser must keep its frozen order
 	slices.Reverse(groups.order)
 
 	// Navigate End -> Home -> PgDn -> Backspace/filter without accents
 	keyDown(keyEnd, false)
-	if menuItems[activeItem].label != "Nhóm thử 149" {
-		t.Fatalf("End landed on %q, want Nhóm thử 149", menuItems[activeItem].label)
+	if name := p.recipients[p.matches[p.at]].name; name != "Nhóm thử 149" {
+		t.Fatalf("End landed on %q, want Nhóm thử 149", name)
 	}
 	keyDown(keyHome, false)
-	if menuItems[activeItem].label != "Nhóm thử 1" {
-		t.Fatalf("Home landed on %q, want Nhóm thử 1", menuItems[activeItem].label)
+	if name := p.recipients[p.matches[p.at]].name; name != "Nhóm thử 1" {
+		t.Fatalf("Home landed on %q, want Nhóm thử 1", name)
 	}
 	appendInput("nhom thu 142")
-	if len(chooser.matches) != 1 || menuItems[1].label != "Nhóm thử 142" {
-		t.Fatalf("Vietnamese accent-folded filter failed: matches=%d items=%v", len(chooser.matches), menusLabels())
+	if len(p.matches) != 1 || p.recipients[p.matches[0]].name != "Nhóm thử 142" {
+		t.Fatalf("Vietnamese accent-folded filter failed: matches=%v", p.matches)
 	}
 	keyDown(13, false)
-	if modalAction == nil || chooser != nil {
-		t.Fatal("Enter on chooser did not open forward confirmation")
+	if len(p.picked) != 1 || len(online.requests) != 0 || chooser != nil {
+		t.Fatal("Enter must select the recipient and wait for confirmation")
 	}
-	modalAction()
+	keyDown(13, true)
 	select {
 	case op := <-online.requests:
 		if op.id != "143" || op.text != msg.Text {

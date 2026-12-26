@@ -178,6 +178,8 @@ func (d *socialDialog) bounds() dialogBounds {
 	switch d.mode {
 	case "create":
 		start = 209
+	case "contact":
+		w, h = min(520, max(280, W-24)), min(626, max(310, H-28))
 	case "newSample", "rename":
 		w, h = 410, 225
 	case "lookup":
@@ -205,6 +207,9 @@ func (d *socialDialog) bounds() dialogBounds {
 		w, h, start = 480, min(560, H-40), 116
 	}
 	count := max(0, (h-start-83)/50)
+	if d.mode == "contact" {
+		count = max(1, (h-start-102)/50)
+	}
 	if d.mode == "multiInviteResult" {
 		count = max(1, (h-start-80)/54)
 	}
@@ -212,11 +217,20 @@ func (d *socialDialog) bounds() dialogBounds {
 }
 
 func (d *socialDialog) listMode() bool {
-	return d.mode == "create" || d.mode == "invite" || d.mode == "contact" || d.mode == "shareContact" || d.mode == "members" || d.mode == "mutualGroups" || d.mode == "multiInvite"
+	return d.mode == "create" || d.mode == "invite" || d.mode == "contact" || d.mode == "members" || d.mode == "mutualGroups" || d.mode == "multiInvite"
 }
 
 func (d *socialDialog) scroll(steps int) {
 	switch d.mode {
+	case "contact":
+		if d.contacts != nil && steps != 0 {
+			l := d.contactLayout()
+			x, y := d.cursorInDialog(d.bounds())
+			if l.selected.has(x, y) {
+				d.contacts.first = max(0, min(d.contacts.first+steps, len(d.contacts.selected)-l.visible))
+				return
+			}
+		}
 	case "profile":
 		b := d.bounds()
 		lay := d.computeProfileLayout(b)
@@ -305,7 +319,7 @@ func (d *socialDialog) key(code int, ctrl bool) {
 		}
 		return
 	}
-	if d.done != nil {
+	if d.done != nil || d.contactBusy() {
 		return
 	}
 	switch d.mode {
@@ -693,10 +707,8 @@ func (d *socialDialog) computeProfileLayout(b dialogBounds) profileLayout {
 					return
 				}
 				slot := d.slot
-				peerUID := p.UID
-				peerName := p.bestName()
 				d.close()
-				openShareContactPicker(peerUID, peerName, slot)
+				openShareContactPicker(p, slot)
 			})
 			blockLabel := "Chặn tin nhắn và cuộc gọi"
 			if p.IsBlocked {
@@ -859,6 +871,10 @@ func (d *socialDialog) click(x, y int) {
 	}
 
 	switch d.mode {
+	case "contact":
+		if d.clickContacts(b, x, y) {
+			return
+		}
 	case "profile":
 		d.clickProfile(b, x, y)
 		return
@@ -893,7 +909,7 @@ func (d *socialDialog) click(x, y int) {
 
 	if y >= b.h-52 && y <= b.h-14 {
 		if x >= b.w-139 && x < b.w-16 {
-			if d.mode == "members" || d.mode == "contact" || d.mode == "mutualGroups" {
+			if d.mode == "members" || d.mode == "mutualGroups" {
 				d.close()
 			} else {
 				d.commit()
@@ -1267,9 +1283,7 @@ func (d *socialDialog) draw() {
 	case "invite":
 		title, ok = "Thêm thành viên", "Xác nhận"
 	case "contact":
-		title, ok = "Gửi danh thiếp", "Đóng"
-	case "shareContact":
-		title, ok = "Chia sẻ danh thiếp", "Đóng"
+		title, ok = "Gửi danh thiếp", "Gửi danh thiếp"
 	case "members":
 		title, ok = "Thành viên nhóm", "Đóng"
 	case "mutualGroups":
@@ -1353,14 +1367,15 @@ func (d *socialDialog) draw() {
 			searchHint = "Tìm nhóm chung"
 		} else if d.mode == "multiInvite" {
 			searchHint = "Tìm theo tên nhóm"
-		} else if d.mode == "shareContact" {
-			searchHint = "Tìm người nhận hoặc nhóm"
+		} else if d.mode == "contact" {
+			searchHint = "Tìm kiếm bạn bè"
 		}
 		input(x+17, y+b.list-60, w-34, "search", d.query, searchHint, true)
-		subtitle := "Danh bạ"
-		if d.mode == "shareContact" {
-			subtitle = "Gửi danh thiếp của " + d.shareContactNm
+		if d.mode == "contact" {
+			d.drawContacts(b)
+			return
 		}
+		subtitle := "Danh bạ"
 		if d.mode == "members" {
 			subtitle = d.targetName
 			if d.done == nil {
@@ -1480,7 +1495,7 @@ func (d *socialDialog) draw() {
 	}
 	if d.mode != "members" {
 		fill(x, y+h-65, w, 1, p.line)
-		if d.mode != "contact" && d.mode != "mutualGroups" && !(d.person != nil && d.person.IsFr != 0) {
+		if d.mode != "mutualGroups" && !(d.person != nil && d.person.IsFr != 0) {
 			caption := "Hủy"
 			if d.person != nil {
 				caption = "Nhắn tin"

@@ -67,6 +67,7 @@ type popoutChatTimelineState struct {
 
 type popoutChatHitsState struct {
 	hits              []messageHit
+	visibleBottom     int
 	quotedHits        []quoteHit
 	reactionHits      []messageHit
 	quoteBoxes        []timelineQuoteBox
@@ -1489,6 +1490,7 @@ func drawPopoutChatSubWindow(sub *sdlSubWindow) {
 	withChildChatContext(pc, func() {
 		drawPopoutTitleBar(pc)
 		chat()
+		pc.hits.visibleBottom = H - composerHeight()
 		drawDragDropOverlays()
 		drawComposerInlinePopovers()
 		if sheet != nil {
@@ -1799,13 +1801,6 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 				withChildChatContext(pc, func() {
 					if online != nil {
 						online.onPresenceForeground(time.Now())
-					}
-					if pc.atLatest() && groups != nil && groups.store != nil && pc.slot >= 0 && pc.slot < len(groups.rows) {
-						row := groups.rows[pc.slot]
-						if row.Unread > 0 && row.LastID != "" && !screenLock.open() {
-							groups.store.ClearUnreadUpTo(pc.threadID, row.LastID)
-							popoutMainDirty = true
-						}
 					}
 					syncTextInputRect()
 				})
@@ -2537,7 +2532,7 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 				pc.sub.dirty = true
 			}
 
-			if pc.sub.focused && !pc.sub.hidden && !pc.sub.minimized && !screenLock.open() &&
+			if online == nil && pc.sub.focused && !pc.sub.hidden && !pc.sub.minimized && !screenLock.open() &&
 				pc.atLatest() && groups.store != nil && row.Unread > 0 && row.LastID != "" {
 				groups.store.ClearUnreadUpTo(pc.threadID, row.LastID)
 				if mainDirty != nil {

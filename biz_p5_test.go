@@ -286,17 +286,25 @@ func TestWave5CStarredSidebarAndBroadcastModal(t *testing.T) {
 
 	// Open BROADCAST_COMPOSE modal, pick target, type message, and send in sample mode
 	openBroadcastModal()
-	if !todoModalOpen() || !todoModals.broadcast.open {
-		t.Fatal("openBroadcastModal did not open")
+	p := requireForwardDialog(t)
+	if p.broadcast == nil || len(p.matches) == 0 {
+		t.Fatal("missing broadcast friend list")
 	}
-	drawTodoModals()
-	clickTodoModalHit(t, "bc:t:"+tid.String())
-	clickTodoModalHit(t, "bc:msg")
-	todoModalTextInput("Thông báo lịch nghỉ lễ")
-	drawTodoModals()
-	clickTodoModalHit(t, "bc:send")
-	if todoModals.broadcast.open {
-		t.Fatalf("broadcast modal did not close after sample send: err=%q", todoModals.broadcast.errMsg)
+	p.toggle(tid)
+	if len(p.picked) != 0 {
+		t.Fatal("broadcast included a group")
+	}
+	dst := p.recipients[p.matches[0]].slot
+	p.toggle(p.matches[0])
+	p.focusInput(true)
+	sheet.typeText("Thông báo lịch nghỉ lễ")
+	p.confirm()
+	if sheet != nil {
+		t.Fatalf("broadcast modal did not close after sample send: err=%q", sheet.status)
+	}
+	var target, count int
+	if err := local.QueryRow("SELECT cid,count(*) FROM messages WHERE body=?", "Thông báo lịch nghỉ lễ").Scan(&target, &count); err != nil || target != dst || count != 1 {
+		t.Fatalf("broadcast row %d count %d error %v", target, count, err)
 	}
 }
 

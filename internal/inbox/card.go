@@ -647,7 +647,10 @@ func (x Extra) Card(m Message) Card {
 	if c.Thumbnail == "" {
 		c.Thumbnail = text("thumb", "thumbUrl", "thumbnail", "previewUrl", "poster", "mapThumb", "avatar")
 	}
-	c.HDURL = text("hd", "hdUrl", "hd_url", "oriUrl", "originalUrl")
+	c.HDURL = text("hd", "hdUrl", "hd_url")
+	if c.HDURL == "" {
+		c.HDURL = text("oriUrl", "originalUrl")
+	}
 	c.AnimURL = text("stickerWebpUrl", "stickerSpriteUrl", "stickerGifUrl", "animUrl", "webpUrl", "gifUrl")
 	c.FileName = text("fileName", "filename", "file_name", "title")
 	c.MIME = text("mimeType", "mime", "fileType", "contentType")
@@ -656,8 +659,8 @@ func (x Extra) Card(m Message) Card {
 		c.FileExt = strings.TrimPrefix(strings.ToLower(filepath.Ext(c.FileName)), ".")
 	}
 	c.Checksum = text("checksum", "oriCheckSum", "md5", "sha256")
-	c.Width, c.Height = int(number("width", "w")), int(number("height", "h"))
-	c.Size = number("fileSize", "totalSize", "size", "fSize")
+	c.Width, c.Height = int(number("width", "w", "video_width")), int(number("height", "h", "video_height"))
+	c.Size = number("fileSize", "file_size", "totalSize", "size", "fSize")
 	c.DurationMS = number("durationMs", "durationMS", "duration_ms", "duration")
 	c.StartMS = number("startTime", "start_time", "startDate", "dueDate")
 	c.AlbumID = extractAlbumID(a, p)
@@ -1089,7 +1092,7 @@ func parseStickerCard(a, p map[string]json.RawMessage, fallbackURL, fallbackThum
 	sc := &StickerCard{
 		PackID:          packID,
 		CateID:          cateID,
-		StickerID:       model.ID(get("stickerId", "sticker_id", "id")),
+		StickerID:       model.ID(get("stickerId", "sticker_id", "id", "emoId")),
 		Type:            int(num("stickerType", "type")),
 		URL:             normalizeStickerCardURL(get("stickerUrl", "href", "url")),
 		AnimURL:         normalizeStickerCardURL(get("stickerWebpUrl", "animUrl", "webpUrl")),

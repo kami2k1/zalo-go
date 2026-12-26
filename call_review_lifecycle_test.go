@@ -156,6 +156,7 @@ func TestReviewScreenStopDrainsOldFramesBeforeCameraResume(t *testing.T) {
 			b.connected.Store(true)
 			b.paused.Store(true)
 			b.screenRunning.Store(true)
+			b.screenAuthorized.Store(true)
 			b.offerScreenPacket(oldCmd, frames, []byte("old desktop frame"))
 			if len(frames) != 1 {
 				t.Fatal("screen fixture did not enqueue a frame")
@@ -196,6 +197,7 @@ func TestReviewScreenStopDrainsOldFramesBeforeCameraResume(t *testing.T) {
 			b.screenMu.Lock()
 			b.screenCmd = newCmd
 			b.screenRunning.Store(true)
+			b.screenAuthorized.Store(true)
 			b.screenMu.Unlock()
 			b.offerScreenPacket(oldCmd, frames, []byte("previous screen session"))
 			if len(frames) != 0 {

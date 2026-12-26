@@ -924,8 +924,13 @@ func TestPTVAndCropP6CSDLRenderLive(t *testing.T) {
 	closePhoto()
 
 	// Render interactive crop.go with 8 handles and live annotations on SDL2!
+	oldCapture := captureDesktopScreenFn
+	defer func() { captureDesktopScreenFn = oldCapture }()
+	captureDesktopScreenFn = func(bool) (*image.NRGBA, error) {
+		return image.NewNRGBA(image.Rect(0, 0, W, H)), nil
+	}
 	startCrop()
-	if crop == nil {
+	if crop == nil || !crop.osCaptured {
 		t.Fatal("startCrop failed in SDL2")
 	}
 	crop.start = image.Pt(120, 100)

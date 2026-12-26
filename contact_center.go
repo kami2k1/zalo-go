@@ -2375,7 +2375,7 @@ func fetchContactQRs(ctx context.Context, c *zalo.Client, uids []model.ID) (map[
 			if json.Unmarshal(v, &s) == nil && s != "" {
 				out[uid] = s
 			} else if obj := boardObject(v); obj != nil {
-				if link := field(obj, "qrUrl", "url", "qr", "link"); link != "" {
+				if link := field(obj, "qrCodeUrl", "qr_code_url", "qrUrl", "url", "qr", "link"); link != "" {
 					out[uid] = link
 				}
 			}

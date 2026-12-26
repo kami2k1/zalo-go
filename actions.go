@@ -2534,8 +2534,7 @@ func openContactsSearchContextMenu(x, y int) bool {
 }
 
 // openFilterLabelContextMenu opens upstream FILTER_LABEL right-click menu for a
-// filter label chip (cross-wave contract for 6B-1, P1):
-// Thêm hội thoại vào phân loại / Đặt lại tên phân loại / SEP / Xoá phân loại này (danger).
+// filter label chip, including the account-gated broadcast shortcut.
 func openFilterLabelContextMenu(labelID string, x, y int) {
 	key := strings.TrimSpace(labelID)
 	if key == "" {
@@ -2571,6 +2570,9 @@ func openFilterLabelContextMenu(labelID string, x, y int) {
 		}
 		labelMenu(-1)
 	})
+	if hasAcct && broadcastLabelAllowed(currentBroadcastConfig(), labelName) {
+		b.add("Broadcast_24_Line", "Gửi tin đồng thời", func() { openBroadcastForLabel(acctLabel.ID) })
+	}
 	b.add("", "Đặt lại tên phân loại", func() {
 		if online != nil && hasAcct {
 			lid := acctLabel.ID
@@ -3480,7 +3482,7 @@ func canSaveMedia(m inbox.Message, blockShare bool, now int64) bool {
 }
 
 func canForwardMessage(m inbox.Message, blockShare bool, now int64) bool {
-	if blockShare || m.Recalled || isMessageExpired(m, now) || m.Transient || isCallMessage(m) || isSystemOrSpecialCard(m) {
+	if blockShare || m.LocalID != "" || m.Recalled || isMessageExpired(m, now) || m.Transient || isCallMessage(m) || isSystemOrSpecialCard(m) {
 		return false
 	}
 	c := m.Card()
@@ -3748,13 +3750,26 @@ func openPhotoEditAction(m inbox.Message) {
 	openPhoto(m)
 }
 
-func saveMessageToCloudAction(m inbox.Message, x, y int) {
+func saveMessageToCloudAction(src model.ID, m inbox.Message) {
+	if !chatAccess(src) || blockSharingActive(src) || !canForwardMessage(m, false, time.Now().UnixMilli()) {
+		notice("Tin nhắn không còn khả dụng để lưu")
+		return
+	}
+	if groups != nil && groups.store != nil {
+		list := []inbox.Message{m}
+		groups.store.ApplyChanges(callSlot(src), list)
+		if !canForwardMessage(list[0], false, time.Now().UnixMilli()) {
+			notice("Tin nhắn không còn khả dụng để lưu")
+			return
+		}
+		m = list[0]
+	}
 	if online != nil && online.c != nil {
 		if uid := cloudOfMeUID(online.c); uid != "" {
 			cloudRow := inbox.Row{ID: "u" + uid, Direct: true, Name: cloudOfMeTitle}
 			if op, _, err := buildForwardOperation(cloudRow, m); err == nil {
 				if online.submit(op) {
-					notice("Đã lưu vào Cloud của tôi")
+					notice("Đang lưu vào Cloud của tôi…")
 					return
 				}
 			}
@@ -3810,9 +3825,9 @@ func buildMessageMoreSubmenu(m inbox.Message, row inbox.Row, slot, x, y int) []s
 	b.add("AddTodo_24_Line", "Giao việc", func() {
 		openTodoEditorForThread(slot, m)
 	})
-	if !isCloudThread(row.ID) {
+	if !isCloudThread(row.ID) && canForwardMessage(m, blockSharingActive(row.ID), time.Now().UnixMilli()) {
 		b.add("Cloud_24_Line", "Lưu vào Cloud của tôi", func() {
-			saveMessageToCloudAction(m, x, y)
+			saveMessageToCloudAction(row.ID, m)
 		})
 	}
 	b.add("Reminder_24_Line", "Tạo nhắc hẹn", func() {
@@ -4179,7 +4194,7 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int) {
 					notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
 					return
 				}
-				forwardMenu(m, x, y)
+				openForwardMessageSheet(m, tid)
 			})
 		}
 
