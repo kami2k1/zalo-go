@@ -6,7 +6,7 @@ require (
 	github.com/ebitengine/purego v0.9.1
 	github.com/go-ole/go-ole v1.2.6
 	github.com/hajimehoshi/go-mp3 v0.3.4
-	github.com/kami2k1/zalo-api v0.0.0-20261226225821-6bcb061b54fd
+	github.com/kami2k1/zalo-api v0.0.0-20261226231146-672a05a1ce1a
 	github.com/moutend/go-wca v0.3.0
 	github.com/rivo/uniseg v0.4.7
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
