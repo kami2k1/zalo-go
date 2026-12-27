@@ -2704,7 +2704,11 @@ func decodeGroupInvites(raw json.RawMessage) (items []groupInviteEntry, hasMore 
 			cloudFlag(info["isCommunity"]) || boardNumber(r, "type", 0) == 2 || cloudFlag(r["isCommunity"])
 		inviterUID := normalizeUserID(model.ID(field(r, "inviterId", "inviterUid", "creatorId", "fromUid", "senderId", "uid")))
 		inviterName := strings.TrimSpace(field(r, "inviterName", "creatorName", "fromName", "senderName"))
-		if invObj := boardObject(r["inviter"]); invObj != nil {
+		invObj := boardObject(r["inviterInfo"])
+		if invObj == nil {
+			invObj = boardObject(r["inviter"])
+		}
+		if invObj != nil {
 			if inviterUID == "" {
 				inviterUID = normalizeUserID(model.ID(field(invObj, "userId", "uid", "id")))
 			}
@@ -2712,15 +2716,15 @@ func decodeGroupInvites(raw json.RawMessage) (items []groupInviteEntry, hasMore 
 				inviterName = strings.TrimSpace(field(invObj, "displayName", "dName", "zaloName", "name"))
 			}
 		}
-		if inviterName == "" && inviterUID != "" {
-			inviterName = resolveContactDisplayName(inviterUID)
-		}
 		expTS := boardNumber(r, "expiredTime", boardNumber(r, "expireTime", boardNumber(r, "expiredTs", boardNumber(info, "expiredTime", 0))))
 		if expTS > 0 && expTS < 1e11 {
 			expTS *= 1000
 		}
+		if expTS > 0 && expTS <= time.Now().UnixMilli() {
+			continue
+		}
 		statusStr := strings.ToUpper(strings.TrimSpace(field(r, "status", "state", "inviteStatus")))
-		pendingReview := cloudFlag(r["pendingReview"]) || cloudFlag(r["isPending"]) || cloudFlag(r["waitApprove"]) ||
+		pendingReview := boardNumber(r, "type", 0) == 1 || boardNumber(r, "invitationType", 0) == 1 || cloudFlag(r["pendingReview"]) || cloudFlag(r["isPending"]) || cloudFlag(r["waitApprove"]) ||
 			statusStr == "PENDING_REVIEW" || statusStr == "WAITING_APPROVAL" || boardNumber(r, "status", 0) == 2
 		memberCount := int(boardNumber(info, "totalMember", boardNumber(info, "memberCount", boardNumber(r, "totalMember", 0))))
 		out = append(out, groupInviteEntry{
@@ -2987,6 +2991,17 @@ func (p *contactCenterPanel) loadRequestsAsync(markRead bool) {
 	}()
 }
 
+// PC starts at page zero. The continuation uses the number of displayed
+// invitations and the last raw group ID, including after an item is removed.
+func (p *contactCenterPanel) groupInvitePage(loadMore bool) zalo.GroupInviteBoxListReq {
+	req := zalo.GroupInviteBoxListReq{InvPerPage: 12, MPage: 1, MCount: 10}
+	if loadMore {
+		req.Page = len(p.groupInvites) / req.InvPerPage
+		req.LastGroup = strings.TrimPrefix(p.groupInvsLastID, "g")
+	}
+	return req
+}
+
 func (p *contactCenterPanel) loadGroupInvitesAsync(loadMore bool) {
 	if p == nil || online == nil || online.c == nil || online.ctx == nil {
 		return
@@ -3001,11 +3016,8 @@ func (p *contactCenterPanel) loadGroupInvitesAsync(loadMore bool) {
 
 	c := online.c
 	baseCtx := online.ctx
-	req := zalo.GroupInviteBoxListReq{InvPerPage: 50, Page: 1, MPage: 1}
-	if loadMore {
-		req.Page = max(2, p.groupInvsPage+1)
-		req.LastGroup = p.groupInvsLastID
-	}
+	req := p.groupInvitePage(loadMore)
+	owner := online
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
 		raw, err := c.Group.ListInviteBox(ctx, req)
@@ -3023,6 +3035,17 @@ func (p *contactCenterPanel) loadGroupInvitesAsync(loadMore bool) {
 			p.mu.Lock()
 			p.groupInvsLoading = false
 			p.mu.Unlock()
+			if online != owner || baseCtx.Err() != nil {
+				return
+			}
+			// Aliases and contacts are UI-owned. Resolve them only after posting.
+			for i, inv := range items {
+				if inv.InviterUID != "" {
+					if localName := resolveContactDisplayName(inv.InviterUID); localName != "" && localName != inv.InviterUID.String() {
+						items[i].InviterName = localName
+					}
+				}
+			}
 			wasLoaded := p.groupInvsLoaded
 			p.groupInvsLoaded = true
 			p.groupInvsLast = time.Now()
@@ -3041,7 +3064,7 @@ func (p *contactCenterPanel) loadGroupInvitesAsync(loadMore bool) {
 					}
 				}
 			} else {
-				p.groupInvsPage = 1
+				p.groupInvsPage = req.Page
 				prevCount := len(p.groupInvites)
 				p.groupInvites = items
 				if p.section == contactSectionGroupInvs {
@@ -4649,7 +4672,39 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 	drawScrollbar(x+w-6, y+4, max(0, h-8), totalH, h, p.scrollY)
 }
 
+func (p *contactCenterPanel) joinInvitationError(id model.ID, err error) string {
+	var api *zalo.APIError
+	if errors.As(err, &api) {
+		switch api.ErrorCode {
+		case 240:
+			for i := range p.groupInvites {
+				if p.groupInvites[i].GroupID == id {
+					p.groupInvites[i].PendingReview = true
+				}
+			}
+			return "Đang chờ trưởng/phó nhóm duyệt"
+		case 178, 212, 228:
+			p.removeGroupInviteID(id)
+			if api.ErrorCode == 178 {
+				return "Bạn đã là thành viên của nhóm"
+			}
+			if api.ErrorCode == 228 {
+				return "Lời mời đã hết hạn"
+			}
+			return "Lời mời không còn tồn tại"
+		}
+	}
+	return "Không thể tham gia nhóm"
+}
+
 func (p *contactCenterPanel) inlineJoinGroupInvite(inv groupInviteEntry) {
+	if inv.PendingReview {
+		return
+	}
+	if inv.ExpiredTS > 0 && inv.ExpiredTS <= time.Now().UnixMilli() {
+		p.removeGroupInviteID(inv.GroupID)
+		return
+	}
 	if online == nil || online.c == nil || online.ctx == nil {
 		p.removeGroupInviteID(inv.GroupID)
 		showConversation(inv.GroupID, inv.Name, inv.MemberCount, inv.Avatar)
@@ -4662,8 +4717,11 @@ func (p *contactCenterPanel) inlineJoinGroupInvite(inv groupInviteEntry) {
 		_, err := c.Group.JoinInviteBox(ctx, inv.GroupID)
 		cancel()
 		p.postUI(func() {
+			if online == nil || online.c != c || baseCtx.Err() != nil {
+				return
+			}
 			if err != nil {
-				notice("Không thể tham gia nhóm")
+				notice(p.joinInvitationError(inv.GroupID, err))
 				return
 			}
 			p.removeGroupInviteID(inv.GroupID)
@@ -4675,7 +4733,18 @@ func (p *contactCenterPanel) inlineJoinGroupInvite(inv groupInviteEntry) {
 }
 
 func (p *contactCenterPanel) inlineDeclineGroupInvite(inv groupInviteEntry) {
+	if online != nil && inv.PendingReview {
+		return
+	}
+	if inv.ExpiredTS > 0 && inv.ExpiredTS <= time.Now().UnixMilli() {
+		p.removeGroupInviteID(inv.GroupID)
+		return
+	}
+	owner := online
 	confirm("Từ chối lời mời vào nhóm", "Bạn có chắc muốn từ chối lời mời vào "+inv.Name+"?", func() {
+		if owner != online {
+			return
+		}
 		if online == nil || online.c == nil || online.ctx == nil {
 			p.removeGroupInviteID(inv.GroupID)
 			notice("Đã từ chối lời mời vào nhóm")
@@ -4687,6 +4756,9 @@ func (p *contactCenterPanel) inlineDeclineGroupInvite(inv groupInviteEntry) {
 			_, err := c.Group.DeleteInviteBox(ctx, []model.ID{inv.GroupID})
 			cancel()
 			p.postUI(func() {
+				if owner != online || baseCtx.Err() != nil {
+					return
+				}
 				if err != nil {
 					notice("Không thể từ chối lời mời vào nhóm")
 					return
@@ -4706,6 +4778,8 @@ func showGroupInviteInfoDialog() {
 
 // drawGroupInvitationsPage renders Page 4: "Lời mời vào nhóm và cộng đồng" (P5A-04).
 func (p *contactCenterPanel) drawGroupInvitationsPage(x, y, w, h int) {
+	now := time.Now()
+	p.groupInvites = slices.DeleteFunc(p.groupInvites, func(e groupInviteEntry) bool { return e.ExpiredTS > 0 && e.ExpiredTS <= now.UnixMilli() })
 	pal := theme
 	if len(p.groupInvites) == 0 {
 		p.maxScroll = 0
@@ -4771,7 +4845,6 @@ func (p *contactCenterPanel) drawGroupInvitationsPage(x, y, w, h int) {
 	cy += hdrBlockH
 	totalH += hdrBlockH
 
-	now := time.Now()
 	rows := (len(p.groupInvites) + cols - 1) / cols
 	for i, item := range p.groupInvites {
 		inv := item

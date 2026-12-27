@@ -41,7 +41,7 @@ const (
 
 type recentSearchEntry struct {
 	ID        model.ID        `json:"id"`
-	Type      int             `json:"type"` // 0 = direct user, 1 = group
+	Type      int             `json:"type"` // 0 = direct user, 1 = group, 2 = official account
 	Name      string          `json:"name"`
 	Avatar    string          `json:"avatar,omitempty"`
 	UpdatedAt int64           `json:"updatedAt,omitempty"`
@@ -62,6 +62,9 @@ type recentSearchStore struct {
 	loaded   bool
 	err      error
 	snapshot searchRecentSnapshot
+	// Session state and network callbacks are owned by the SDL thread.
+	session *recentSearchSession
+	cache   *archive
 }
 
 func cloneRecentSnapshot(snap searchRecentSnapshot) searchRecentSnapshot {
@@ -91,6 +94,7 @@ func (s *recentSearchStore) reset() {
 	}
 	s.mu.Lock()
 	s.snapshot = searchRecentSnapshot{}
+	s.session, s.cache = nil, nil
 	s.loaded = false
 	s.err = nil
 	s.mu.Unlock()
@@ -122,10 +126,15 @@ func (s *recentSearchStore) loadCache(a *archive) error {
 	if a == nil {
 		return nil
 	}
+	if s.cache == a {
+		return nil
+	}
+	s.reset()
 	var snap searchRecentSnapshot
 	if err := a.readSetting(recentSearchKey, &snap); err != nil {
 		return err
 	}
+	s.cache = a
 	if snap.Version != 0 || len(snap.ListRecent) > 0 || len(snap.ListKeyword) > 0 {
 		s.mu.Lock()
 		if !s.loaded || snap.Version >= s.snapshot.Version {
@@ -280,10 +289,11 @@ func decodeRecentSearchEntry(raw json.RawMessage) (recentSearchEntry, bool) {
 	}
 	entryType := 0
 	if v, ok := obj["type"]; ok {
-		var n int
-		if json.Unmarshal(v, &n) == nil {
-			entryType = n
+		n, valid := desktopJSONInt64(v)
+		if !valid || n < 0 || n > 2 {
+			return recentSearchEntry{}, false
 		}
+		entryType = int(n)
 	} else if v, ok := obj["isGroup"]; ok {
 		var b bool
 		if json.Unmarshal(v, &b) == nil && b {
@@ -301,7 +311,7 @@ func decodeRecentSearchEntry(raw json.RawMessage) (recentSearchEntry, bool) {
 	name := getStr("name", "displayName", "dName", "zaloName", "title")
 	avatar := getStr("avatar", "avt", "fullAvt")
 	var updatedAt int64
-	for _, k := range []string{"updatedAt", "ts", "time"} {
+	for _, k := range []string{"last_update_time", "updatedAt", "ts", "time"} {
 		if v, ok := obj[k]; ok {
 			if n, ok2 := desktopJSONInt64(v); ok2 {
 				updatedAt = n
@@ -321,7 +331,7 @@ func decodeRecentSearchEntry(raw json.RawMessage) (recentSearchEntry, bool) {
 
 func encodeRecentSearchEntry(entry recentSearchEntry) json.RawMessage {
 	rawID := entry.ID.String()
-	if entry.Type == 0 {
+	if entry.Type != 1 {
 		rawID = strings.TrimPrefix(rawID, "u")
 	} else {
 		rawID = entry.ID.StripGroupPrefix()
@@ -353,7 +363,7 @@ func (s *recentSearchStore) recentEntries() []recentSearchEntry {
 		}
 		seen[e.ID] = true
 		out = append(out, e)
-		if len(out) >= maxRecentSearchEntries {
+		if len(out) >= 1000 { // same upper bound as the account configuration
 			break
 		}
 	}
@@ -361,6 +371,11 @@ func (s *recentSearchStore) recentEntries() []recentSearchEntry {
 }
 
 func (s *recentSearchStore) recordLocalKeyword(keyword string) {
+	// The PC client keeps enable_kw off independently of enable_sync.
+	// The offline preview has no account or hidden-chat credentials.
+	if online != nil {
+		return
+	}
 	kw := strings.TrimSpace(keyword)
 	if normalizeSearchQuery(kw) == "" {
 		return
@@ -369,26 +384,13 @@ func (s *recentSearchStore) recordLocalKeyword(keyword string) {
 	s.snapshot.ListKeyword = prependRecentKeyword(s.snapshot.ListKeyword, kw)
 	s.snapshot.Version = max(1, s.snapshot.Version+1)
 	s.loaded = true
-	snap := cloneRecentSnapshot(s.snapshot)
 	s.mu.Unlock()
-	if online != nil && online.archive != nil {
-		_ = online.archive.writeSetting(recentSearchKey, snap)
-	}
-	if online != nil && online.c != nil && online.c.Setting != nil && online.wg != nil {
-		c, a := online.c, online.archive
-		parent := online.ctx
-		if parent == nil {
-			parent = context.Background()
-		}
-		online.wg.Go(func() {
-			ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-			defer cancel()
-			_, _ = syncRecentSearchKeyword(ctx, c, a, kw)
-		})
-	}
 }
 
 func (s *recentSearchStore) removeLocalKeyword(keyword string) {
+	if online != nil {
+		return
+	}
 	folded := normalizeSearchQuery(keyword)
 	s.mu.Lock()
 	filtered := make([]string, 0, len(s.snapshot.ListKeyword))
@@ -400,124 +402,84 @@ func (s *recentSearchStore) removeLocalKeyword(keyword string) {
 	s.snapshot.ListKeyword = filtered
 	s.snapshot.Version = max(1, s.snapshot.Version+1)
 	s.loaded = true
-	snap := cloneRecentSnapshot(s.snapshot)
 	s.mu.Unlock()
-	if online != nil && online.archive != nil {
-		_ = online.archive.writeSetting(recentSearchKey, snap)
+}
+
+// recentEntryVisible is evaluated both before drawing and on activation.
+// A chat may have been hidden or a group left since the last frame.
+func recentEntryVisible(id model.ID) bool {
+	if id.IsEmpty() || hiddenChat(id) {
+		return false
 	}
-	if online != nil && online.c != nil && online.c.Setting != nil && online.wg != nil {
-		c, a := online.c, online.archive
-		parent := online.ctx
-		if parent == nil {
-			parent = context.Background()
+	direct := strings.HasPrefix(id.String(), "u")
+	if direct && online != nil && online.c != nil && strings.TrimPrefix(id.String(), "u") == online.c.SelfID().String() {
+		return false
+	}
+	if groups != nil {
+		for _, row := range groups.rows {
+			if row.ID == id {
+				return !row.Left && (!row.Removed || row.Direct && row.Friend)
+			}
 		}
-		online.wg.Go(func() {
-			ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-			defer cancel()
-			_ = s.removeKeyword(ctx, c, a, keyword)
-		})
 	}
+	return direct || online == nil
+}
+
+func recentContactLimit() int {
+	if online != nil && online.c != nil {
+		return online.c.ChatDisplayConfig().RecentSearchContactLimit
+	}
+	return maxRecentSearchEntries
+}
+
+func (s *recentSearchStore) visibleEntries() []recentSearchEntry {
+	entries := slices.DeleteFunc(s.recentEntries(), func(e recentSearchEntry) bool { return !recentEntryVisible(e.ID) })
+	return entries[:min(len(entries), recentContactLimit())]
 }
 
 func (s *recentSearchStore) recordLocalRecent(entry recentSearchEntry) {
-	if entry.ID.IsEmpty() {
+	if !recentEntryVisible(entry.ID) || recentContactLimit() == 0 {
 		return
 	}
 	if entry.UpdatedAt == 0 {
 		entry.UpdatedAt = time.Now().UnixMilli()
 	}
-	encoded := encodeRecentSearchEntry(entry)
-	s.mu.Lock()
-	nextList := make([]json.RawMessage, 0, min(len(s.snapshot.ListRecent)+1, maxRecentSearchEntries))
-	nextList = append(nextList, encoded)
-	for _, raw := range s.snapshot.ListRecent {
-		if existing, ok := decodeRecentSearchEntry(raw); ok && existing.ID == entry.ID {
-			continue
-		}
-		nextList = append(nextList, bytes.Clone(raw))
-		if len(nextList) >= maxRecentSearchEntries {
-			break
-		}
-	}
-	s.snapshot.ListRecent = nextList
-	s.snapshot.Version = max(1, s.snapshot.Version+1)
-	s.loaded = true
-	snap := cloneRecentSnapshot(s.snapshot)
-	s.mu.Unlock()
-	if online != nil && online.archive != nil {
-		_ = online.archive.writeSetting(recentSearchKey, snap)
-	}
-	if online != nil && online.c != nil && online.c.Setting != nil && online.wg != nil {
-		c, a := online.c, online.archive
-		parent := online.ctx
-		if parent == nil {
-			parent = context.Background()
-		}
-		online.wg.Go(func() {
-			ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-			defer cancel()
-			_, _ = updateRecentSearchWith(ctx, c, a, func(cur *searchRecentSnapshot) bool {
-				list := make([]json.RawMessage, 0, min(len(cur.ListRecent)+1, maxRecentSearchEntries))
-				list = append(list, encoded)
-				for _, raw := range cur.ListRecent {
-					if existing, ok := decodeRecentSearchEntry(raw); ok && existing.ID == entry.ID {
-						continue
-					}
-					list = append(list, bytes.Clone(raw))
-					if len(list) >= maxRecentSearchEntries {
-						break
-					}
-				}
-				cur.ListRecent = list
-				return true
-			})
-		})
-	}
+	s.editRecent(entry, true)
 }
 
 func (s *recentSearchStore) removeLocalRecent(id model.ID) {
-	if id.IsEmpty() {
-		return
+	if !id.IsEmpty() {
+		s.editRecent(recentSearchEntry{ID: id}, false)
+	}
+}
+
+func (s *recentSearchStore) editRecent(entry recentSearchEntry, add bool) {
+	list := slices.DeleteFunc(s.visibleEntries(), func(e recentSearchEntry) bool { return e.ID == entry.ID })
+	if add {
+		list = append([]recentSearchEntry{entry}, list...)
+	}
+	s.storeEntries(list, s.currentVersion(), online)
+	if session := s.syncSession(online); session != nil {
+		session.changed(entry, add)
+	}
+}
+
+func (s *recentSearchStore) storeEntries(entries []recentSearchEntry, version int64, n *network) {
+	if n == nil {
+		version++
+	}
+	next := searchRecentSnapshot{Version: version}
+	for _, entry := range entries[:min(len(entries), recentContactLimit())] {
+		next.ListRecent = append(next.ListRecent, encodeRecentSearchEntry(entry))
 	}
 	s.mu.Lock()
-	nextList := make([]json.RawMessage, 0, len(s.snapshot.ListRecent))
-	for _, raw := range s.snapshot.ListRecent {
-		if existing, ok := decodeRecentSearchEntry(raw); ok && existing.ID == id {
-			continue
-		}
-		nextList = append(nextList, bytes.Clone(raw))
+	if n == nil {
+		next.ListKeyword = slices.Clone(s.snapshot.ListKeyword)
 	}
-	s.snapshot.ListRecent = nextList
-	s.snapshot.Version = max(1, s.snapshot.Version+1)
-	s.loaded = true
-	snap := cloneRecentSnapshot(s.snapshot)
+	s.snapshot, s.loaded = next, true
 	s.mu.Unlock()
-	if online != nil && online.archive != nil {
-		_ = online.archive.writeSetting(recentSearchKey, snap)
-	}
-	if online != nil && online.c != nil && online.c.Setting != nil && online.wg != nil {
-		c, a := online.c, online.archive
-		parent := online.ctx
-		if parent == nil {
-			parent = context.Background()
-		}
-		online.wg.Go(func() {
-			ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-			defer cancel()
-			_, _ = updateRecentSearchWith(ctx, c, a, func(cur *searchRecentSnapshot) bool {
-				list := make([]json.RawMessage, 0, len(cur.ListRecent))
-				changed := false
-				for _, raw := range cur.ListRecent {
-					if existing, ok := decodeRecentSearchEntry(raw); ok && existing.ID == id {
-						changed = true
-						continue
-					}
-					list = append(list, bytes.Clone(raw))
-				}
-				cur.ListRecent = list
-				return changed
-			})
-		})
+	if n != nil && n.archive != nil {
+		_ = n.archive.writeSetting(recentSearchKey, next)
 	}
 }
 
@@ -553,12 +515,13 @@ func decodeRecentSearch(raw json.RawMessage) (searchRecentSnapshot, error) {
 			var kw string
 			if json.Unmarshal(item, &kw) != nil {
 				var obj struct {
+					Key     string `json:"key"`
 					Keyword string `json:"keyword"`
 					Kw      string `json:"kw"`
 					Text    string `json:"text"`
 				}
 				if json.Unmarshal(item, &obj) == nil {
-					kw = firstSearchString(obj.Keyword, obj.Kw, obj.Text)
+					kw = firstSearchString(obj.Key, obj.Keyword, obj.Kw, obj.Text)
 				}
 			}
 			kw = strings.TrimSpace(kw)
@@ -889,55 +852,13 @@ func allSearch(q string) {
 		notice("Tìm toàn bộ cần bật lưu lịch sử trên máy")
 		return
 	}
-	d := form("Tìm tin nhắn trong mọi hội thoại", "Nhập từ khóa, có thể gõ không dấu", q, "Tìm kiếm", nil, func(text string) {
+	form("Tìm tin nhắn trong mọi hội thoại", "Nhập từ khóa, có thể gõ không dấu", q, "Tìm kiếm", nil, func(text string) {
 		if normalizeSearchQuery(text) == "" {
 			sheet.status = "Nhập từ khóa"
 			return
 		}
-		if online != nil && online.c != nil && online.c.Setting != nil && online.wg != nil {
-			c, a := online.c, online.archive
-			parent := online.ctx
-			if parent == nil {
-				parent = context.Background()
-			}
-			kw := strings.TrimSpace(text)
-			online.wg.Go(func() {
-				ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-				defer cancel()
-				_, _ = syncRecentSearchKeyword(ctx, c, a, kw)
-			})
-		}
 		allResults(text, 0)
 	})
-	if online != nil && online.archive != nil {
-		var cached searchRecentSnapshot
-		if online.archive.readSetting(recentSearchKey, &cached) == nil {
-			for i, kw := range cached.ListKeyword {
-				if i >= 8 {
-					break
-				}
-				keyword := kw
-				d.add("outline-search", keyword, "Tìm kiếm gần đây", func() { allResults(keyword, 0) })
-			}
-		}
-		if online.c != nil && online.c.Setting != nil {
-			a := online.archive
-			d.add("icon-outline-sync", "Đồng bộ tìm kiếm gần đây", "Tải từ khóa gần đây từ tài khoản", func() {
-				d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
-					_, err := fetchRecentSearch(ctx, c, a)
-					return func() { allSearch(q) }, err
-				})
-			})
-			if len(cached.ListKeyword) > 0 {
-				d.remove("Xóa từ khóa tìm kiếm gần đây", func() {
-					d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-						_, err := clearRecentSearchKeywords(ctx, c, a)
-						return func() { allSearch(q) }, err
-					})
-				})
-			}
-		}
-	}
 }
 func allResults(q string, before int64) {
 	if groups == nil {
@@ -1500,6 +1421,7 @@ func openGlobalSearch() {
 	if online != nil && online.archive != nil {
 		_ = desktopOS.recentSearch.loadCache(online.archive)
 	}
+	desktopOS.recentSearch.syncSession(online)
 	if strings.TrimSpace(query) != "" {
 		globalSearch.recompute(true)
 	}
@@ -1601,7 +1523,7 @@ func extractPhoneLookupCandidate(q string) string {
 
 func matchesHiddenSearchPIN(q string) bool {
 	pin := strings.TrimSpace(q)
-	if !validHiddenPINCode(pin) || online == nil || !online.hidden.hasPIN() {
+	if !validHiddenPINCode(pin) || online == nil || !online.hidden.hasPIN() || screenLock.open() || hiddenNow().Before(online.hidden.retry) {
 		return false
 	}
 	want := strings.ToLower(strings.TrimSpace(online.hidden.snapshot.PIN))
@@ -1665,6 +1587,7 @@ func (gs *globalSearchState) recompute(force bool) {
 		return
 	}
 	changed := gs.lastQuery != query || gs.lastFilterSig != sig || gs.asyncRunning && gs.asyncOwner != online
+	gs.hits, gs.navigable = gs.hits[:0], gs.navigable[:0]
 	if changed || force {
 		gs.stopLookup()
 		gs.messages, gs.files = nil, nil
@@ -1987,23 +1910,26 @@ func (gs *globalSearchState) openContact(c globalSearchContact) {
 	if groups != nil && (c.slot < 0 || c.slot >= len(groups.rows) || groups.rows[c.slot].ID != c.id || groups.rows[c.slot].Left) {
 		return
 	}
-	if c.hidden && online != nil {
-		online.hidden.unlockedUntil = hiddenNow().Add(hiddenUnlockDuration)
+	if c.hidden != hiddenChat(c.id) || screenLock.open() {
+		return
 	}
-	if strings.TrimSpace(query) != "" {
+	if c.hidden {
+		if groups == nil || groups.rows[c.slot].Removed || !matchesHiddenSearchPIN(query) {
+			return
+		}
+		if ok, _ := online.hidden.verifyPIN(strings.TrimSpace(query), hiddenNow()); !ok {
+			return
+		}
+	} else if !matchesHiddenSearchPIN(query) {
 		desktopOS.recentSearch.recordLocalKeyword(query)
+		entryType := 0
+		if !c.direct {
+			entryType = 1
+		} else if c.isOA {
+			entryType = 2
+		}
+		desktopOS.recentSearch.recordLocalRecent(recentSearchEntry{ID: c.id, Type: entryType, Name: c.name, Avatar: c.avatar})
 	}
-	entryType := 0
-	if !c.direct {
-		entryType = 1
-	}
-	desktopOS.recentSearch.recordLocalRecent(recentSearchEntry{
-		ID:        c.id,
-		Type:      entryType,
-		Name:      c.name,
-		Avatar:    c.avatar,
-		UpdatedAt: time.Now().UnixMilli(),
-	})
 	closeGlobalSearch()
 	if c.slot >= 0 && c.slot < len(people) {
 		choose(c.slot)
@@ -2014,6 +1940,9 @@ func (gs *globalSearchState) openContact(c globalSearchContact) {
 }
 
 func (gs *globalSearchState) openMessage(m globalSearchMsg) {
+	if groups != nil && (m.slot < 0 || m.slot >= len(groups.rows) || groups.rows[m.slot].ID != m.thread || !searchableHistory(groups.rows[m.slot])) {
+		return
+	}
 	if strings.TrimSpace(query) != "" {
 		desktopOS.recentSearch.recordLocalKeyword(query)
 	}
@@ -2029,24 +1958,23 @@ func (gs *globalSearchState) openMessage(m globalSearchMsg) {
 }
 
 func (gs *globalSearchState) openFile(f searchFileHit) {
-	if strings.TrimSpace(query) != "" {
-		desktopOS.recentSearch.recordLocalKeyword(query)
-	}
 	slot := -1
 	if groups != nil {
 		for i, r := range groups.rows {
-			if r.ID == f.thread {
+			if r.ID == f.thread && searchableHistory(r) {
 				slot = i
 				break
 			}
 		}
 	}
+	if slot < 0 || f.mid == "" {
+		return
+	}
+	desktopOS.recentSearch.recordLocalKeyword(query)
 	closeGlobalSearch()
-	if slot >= 0 && f.mid != "" {
-		jumpMessage(slot, f.thread, f.mid, f.name)
-		if isCompactLayout(W) {
-			compactShowChat = true
-		}
+	jumpMessage(slot, f.thread, f.mid, f.name)
+	if isCompactLayout(W) {
+		compactShowChat = true
 	}
 }
 
@@ -2275,8 +2203,11 @@ func drawRecentSearchPane(x, y, w, h int) {
 	viewH := max(0, h-32)
 	gs.viewH = viewH
 
-	keywords := desktopOS.recentSearch.keywords()
-	recents := desktopOS.recentSearch.recentEntries()
+	var keywords []string
+	if online == nil {
+		keywords = desktopOS.recentSearch.keywords()
+	}
+	recents := desktopOS.recentSearch.visibleEntries()
 	if len(keywords) == 0 && len(recents) == 0 {
 		center(x+w/2, bodyY+48, pcFontBody, "Không có tìm kiếm nào gần đây", p.sub, 0)
 		gs.totalH = 0
@@ -2389,6 +2320,9 @@ func drawRecentSearchPane(x, y, w, h int) {
 			}
 		}
 		activate := func() {
+			if !recentEntryVisible(item.ID) || slot >= 0 && (groups == nil || slot >= len(groups.rows) || groups.rows[slot].ID != item.ID) {
+				return
+			}
 			closeGlobalSearch()
 			if slot >= 0 {
 				choose(slot)
