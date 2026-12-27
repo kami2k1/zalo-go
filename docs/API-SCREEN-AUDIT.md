@@ -11,6 +11,7 @@ Kiểm tra này lần theo lời gọi từ UI Go đến service của core, đ�
 | Hạng mục | Kết quả |
 | --- | --- |
 | Route core so với PC gốc | 421/421 route tìm thấy trong bundle JavaScript, 0 route lệch chuỗi |
+| Danh sách route chi tiết | [`API-ROUTE-CROSSCHECK.tsv`](API-ROUTE-CROSSCHECK.tsv) gồm từng route và số file JS tìm thấy |
 | App gọi service | Các nhóm UI chính đã có lời gọi tương ứng trong `session.go`, `sync.go`, `group_admin.go`, `calls.go`, `catalog.go`, `shared_board.go`, `phone_transfer.go` và các file liên quan |
 | Contract tests | 28 test cấp cao, 0 fail |
 | Core tests | `go test -count=1 ./...` pass |
