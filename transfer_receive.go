@@ -62,7 +62,9 @@ func (m *PhoneTransferManager) resetTransferTraceLocked() {
 func (m *PhoneTransferManager) resetTransferSignalsLocked() {
 	m.lastControlEvent, m.lastControlCode, m.lastControlAt = "", "", time.Time{}
 	m.requestStarted, m.waitStarted, m.waitDeadline = time.Time{}, time.Time{}, time.Time{}
-	m.waitLimit, m.waitPaused, m.waitChanged = time.Time{}, 0, nil
+	m.waitLimit, m.waitBatch, m.waitPaused, m.waitChanged = time.Time{}, 0, 0, nil
+	m.wakePending = false
+	m.waitIdleSeen = false
 	m.mobileConfirmed = false
 	m.crossDBPending = false
 }
@@ -81,13 +83,13 @@ func (m *PhoneTransferManager) waitPolicy() (confirm, receive, paused time.Durat
 	receive = time.Duration(cfg.LegacyWaitDBSeconds) * time.Second
 	if m.mode == ModePhoneTransferV2 {
 		confirm = time.Duration(cfg.V2ManualConfirmMS) * time.Millisecond
+		receive = time.Duration(cfg.V2ManualBatchMS) * time.Millisecond
+		paused = time.Duration(cfg.V2ManualWakeMS) * time.Millisecond
 		if m.uiPhoneSyncSourceSet && m.uiPhoneSyncSource == phoneSyncAuto {
 			confirm = time.Duration(cfg.V2AutoConfirmMS) * time.Millisecond
+			receive = time.Duration(cfg.V2AutoBatchMS) * time.Millisecond
+			paused = time.Duration(cfg.V2AutoWakeMS) * time.Millisecond
 		}
-		// The native receiver waits for a pushed descriptor. Its no-data
-		// guard is separate from the renderer worker's batch retry timer.
-		receive = 10 * time.Minute
-		paused = time.Duration(cfg.V2PausedMS) * time.Millisecond
 	}
 	if m.confirmTimeout > 0 {
 		confirm = m.confirmTimeout
@@ -117,14 +119,16 @@ func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming
 		deadline = end
 	}
 	m.waitStarted, m.waitDeadline = start, deadline
-	m.waitLimit, m.waitPaused, m.waitChanged = deadline, 0, nil
+	m.waitLimit, m.waitBatch, m.waitPaused, m.waitChanged = deadline, receive, 0, nil
 	if confirming {
 		m.traceLocked("wait_confirm", "")
 	} else {
 		m.traceLocked("wait_data", "")
 		if m.mode == ModePhoneTransferV2 && paused > 0 {
+			m.waitBatch = receive
 			m.waitPaused, m.waitChanged = paused, make(chan struct{}, 1)
-			if m.mobileIdle && start.Add(paused).Before(deadline) {
+			if m.mobileIdle {
+				m.waitIdleSeen = true
 				m.waitDeadline = start.Add(paused)
 			}
 		}
@@ -135,8 +139,10 @@ func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming
 	return deadline
 }
 
-// V2's paused timer can shorten the current wait. A resume restores only
-// the original remaining time, and repeated idle notifications change nothing.
+// V2 uses a short batch timer after confirmation. When the phone reports idle,
+// the renderer clears that timer and starts its longer wake-up timer. A later
+// active/confirmed status starts a fresh batch timer. Repeated statuses do not
+// change the current deadline.
 func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
 	if m.mobileIdle == idle {
 		return
@@ -146,9 +152,17 @@ func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
 	if m.waitChanged == nil || !now.Before(m.waitDeadline) {
 		return
 	}
-	next := m.waitLimit
-	if idle && now.Add(m.waitPaused).Before(next) {
+	next := m.waitDeadline
+	if idle {
+		if m.waitIdleSeen {
+			return
+		}
+		m.waitIdleSeen = true
 		next = now.Add(m.waitPaused)
+	} else if m.wakePending && m.waitBatch > 0 {
+		next = now.Add(m.waitBatch)
+		m.wakePending = false
+		m.waitIdleSeen = false
 	}
 	if next != m.waitDeadline {
 		m.waitDeadline = next
@@ -162,7 +176,8 @@ func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
 func (m *PhoneTransferManager) finishTransferWait() {
 	m.mu.Lock()
 	m.waitStarted, m.waitDeadline = time.Time{}, time.Time{}
-	m.waitLimit, m.waitPaused, m.waitChanged = time.Time{}, 0, nil
+	m.waitLimit, m.waitBatch, m.waitPaused, m.waitChanged = time.Time{}, 0, 0, nil
+	m.waitIdleSeen = false
 	m.crossDBPending = false
 	m.mu.Unlock()
 }

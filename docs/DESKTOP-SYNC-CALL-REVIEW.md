@@ -9,6 +9,7 @@
 - **F5** gọi `get-last-msgs` và tải bù các nhóm có tin mới kể cả khi chưa mở. Với kho lịch sử trên máy, mỗi nhóm được tải tối đa 4 trang mỗi vòng rồi nhường lượt cho nhóm khác. Từng trang có 10 giây để phản hồi. Đợt tải lịch sử nhóm có 10 phút, sau đó app giữ mốc đã lưu để tiếp tục khi nhấn F5 hoặc đăng nhập lại. Nếu có tin mới trong khi còn trang dở, app tải phần mới rồi quay lại trang dở. Nhóm chưa có mốc cũ chỉ lấy trang đầu có dữ liệu. Tin riêng đi qua hàng đợi và danh sách tin mới.
 - Bảng **Tin nhắn khi máy tắt** tính phần trăm theo số nhóm đã tải xong. Số tin từ hàng đợi là tổng của cả phiên, có thể trùng với lịch sử. Bấm F5 khi bảng đang tải sẽ xếp thêm một lượt kiểm tra. Dòng báo lỗi cho biết bước nào chưa hoàn tất.
 - `get-last-seen` đối chiếu mốc đã đọc trên các thiết bị. Ứng dụng chỉ dùng `lastMsgId` của hội thoại đã hỏi, bỏ qua sự kiện hội thoại con. Khi khôi phục tab, ứng dụng chờ thao tác của người dùng và tin mới nhất xuất hiện trong cửa sổ có tiêu điểm trước khi ghi nhận đã đọc.
+- Phiên đồng bộ điện thoại được ghi checkpoint không chứa khóa riêng. Nếu ứng dụng bị văng hoặc bị tắt giữa chừng, lần mở lại sẽ dọn phiên V1/V2 cũ trên máy chủ, báo rõ phiên bị gián đoạn và đưa nút thử lại. Nếu dữ liệu đã ghi xong nhưng ACK chưa gửi, ứng dụng giữ riêng trạng thái **Hoàn tất đồng bộ** để gửi lại ACK mà không tải trùng.
 
 ## Đọc trạng thái đồng bộ điện thoại
 
@@ -16,9 +17,9 @@ Mở **Cài đặt → Đồng bộ và sao lưu** để chọn **Tự động**
 
 | Bước | V1 | V2 |
 | --- | --- | --- |
-| Yêu cầu | `pull_mobile_msg`, mặc định chờ xác nhận 180 giây kể từ khi gửi | WS 590, mặc định chờ 600 giây theo nguồn thủ công hoặc tự động |
+| Yêu cầu | `pull_mobile_msg`, mặc định chờ xác nhận 180 giây kể từ khi gửi | WS 590, mặc định chờ xác nhận 600 giây theo nguồn thủ công hoặc tự động |
 | Điện thoại phản hồi | `syncmsgmb/user_confirm` có mã 1 hoặc 3 là đồng ý, 2 là bận, 0 là từ chối | `transfer_sync2/transfer_status` có mã 1 hoạt động, 2 tạm dừng, 3 chờ xác nhận, 4 xác nhận, 5 bỏ qua xác nhận, 6 từ chối, 7 hủy, 8 bận, 9 thiếu dung lượng, 10 đăng xuất |
-| Chuẩn bị gói | Sau khi đồng ý, bắt đầu thời hạn riêng mặc định 600 giây. Khi có vé, PC gọi `get_crossdb` và vẫn nhận `syncmsgmb/syncmsg_info` nếu truy vấn bị lỗi tạm thời hoặc chưa có gói | PC đợi `transfer_sync2/upload_batch`. Khi điện thoại báo tạm dừng, PC dùng WS 592 để yêu cầu tiếp tục. Thông báo lặp không gia hạn thời gian chờ |
+| Chuẩn bị gói | Sau khi đồng ý, bắt đầu thời hạn riêng mặc định 600 giây. Khi có vé, PC gọi `get_crossdb` và vẫn nhận `syncmsgmb/syncmsg_info` nếu truy vấn bị lỗi tạm thời hoặc chưa có gói | Sau mã 4 hoặc 5, PC chờ `transfer_sync2/upload_batch` trong 10 giây. Nếu điện thoại báo tạm dừng, PC dùng WS 592 và chờ tối đa 180 giây cho lần đánh thức. Mỗi tín hiệu lặp không tự gia hạn bộ đếm |
 | Tải và lưu | Hiển thị số byte, số gói và số tin đã lưu. Khi biết tổng kích thước, hiển thị phần trăm của gói hiện tại | Hiển thị theo từng gói vì tổng số gói ở các phần tiếp theo có thể chưa xác định |
 
 **Sao chép chẩn đoán** lấy tối đa 24 sự kiện gần nhất trong bộ nhớ, kèm thời điểm, lệnh, mã số, giới hạn chờ nếu có và bộ đếm. Báo cáo bỏ qua nội dung tin, tên thiết bị, ID tài khoản, mã phiên, khóa, URL và nội dung lỗi thô. Nút này chỉ chép vào clipboard. Ứng dụng không tự gửi báo cáo.

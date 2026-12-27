@@ -20,7 +20,7 @@ func TestPhoneWaitPolicyAndIndependentPhases(t *testing.T) {
 		t.Fatalf("V1 defaults %v %v %v", c, r, p)
 	}
 	m.mode = ModePhoneTransferV2
-	if c, r, p := m.waitPolicy(); c != 10*time.Minute || r != 10*time.Minute || p != 10*time.Minute {
+	if c, r, p := m.waitPolicy(); c != 10*time.Minute || r != 10*time.Second || p != 3*time.Minute {
 		t.Fatalf("V2 defaults %v %v %v", c, r, p)
 	}
 	m.mode = ModePhoneTransferV1
@@ -41,6 +41,48 @@ func TestPhoneWaitPolicyAndIndependentPhases(t *testing.T) {
 	}
 	if s := m.Snapshot(); s.WaitDeadlineMS != 0 || !s.MobileConfirmed || s.LastControlCode != "3" {
 		t.Fatalf("wrong state after push: %+v", s)
+	}
+}
+
+func TestV2BypassWithoutBatchHasBoundedWait(t *testing.T) {
+	m := v1ControlReviewManager()
+	m.mode = ModePhoneTransferV2
+	m.api = newMockTransferAPI()
+	m.receiveTimeout = 35 * time.Millisecond
+	m.HandleControlEvent("transfer_sync2", "transfer_status", []byte(`{"syncId":"current-v1","status":5,"fromDevice":0}`))
+	if err := m.waitForMobileConfirm(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	if _, _, err := m.waitForTransferBatch(t.Context()); classifyTransferErr(err) != TransferErrReceiveTimeout {
+		t.Fatalf("expected bounded receive timeout, got %v", err)
+	} else if time.Since(started) > 500*time.Millisecond {
+		t.Fatalf("batch timeout was not bounded: %v", time.Since(started))
+	}
+}
+
+func TestRecoverOrphanedActiveV2SessionDisposesAndShowsRetry(t *testing.T) {
+	_, store, api, mgr, _ := openTestTransferSetup(t, "10001")
+	cp := TransferCheckpoint{
+		SessionID: "crashed-sync-v2", Mode: ModePhoneTransferV2, AccountID: "10001",
+		State: TransferReceiving, PublicKey: "ephemeral-public", UpdatedAtMS: time.Now().UnixMilli(),
+	}
+	if err := store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+		t.Fatal(err)
+	}
+	got, err := mgr.RecoverOrphanedState()
+	if err != nil || got == nil || got.LastErrorCode != TransferErrInterrupted {
+		t.Fatalf("orphaned transfer was not converted to retryable failure: cp=%+v err=%v", got, err)
+	}
+	snap := mgr.Snapshot()
+	if snap.State != TransferFailed || snap.ErrorCode != TransferErrInterrupted || snap.CanCancel {
+		t.Fatalf("unexpected recovered snapshot: %+v", snap)
+	}
+	if api.callCount("WS:591") != 1 {
+		t.Fatalf("expected one stale-session dispose, calls=%v", api.calls)
+	}
+	if d, ok := api.wsCalls[0].payload["data"].(map[string]any); !ok || d["reason"] != SyncDisposeOutDated || d["syncId"] != "crashed-sync-v2" {
+		t.Fatalf("wrong stale-session dispose payload: %+v", api.wsCalls[0].payload)
 	}
 }
 
@@ -118,6 +160,7 @@ func TestCrossDBReportContainsOnlyNumericServiceErrorAndStopsOnCancel(t *testing
 
 func TestV2ActivityCannotDisplaceConfirmationOrRenewWait(t *testing.T) {
 	m := v1ControlReviewManager()
+	m.api = newMockTransferAPI()
 	m.mode = ModePhoneTransferV2
 	status := func(code string) {
 		m.HandleControlEvent("transfer_sync2", "transfer_status", []byte(`{"syncId":"current-v1","status":`+code+`,"fromDevice":0}`))
@@ -158,8 +201,8 @@ func TestV2ActivityCannotDisplaceConfirmationOrRenewWait(t *testing.T) {
 		t.Fatal("duplicate idle changed the deadline")
 	}
 	status("1")
-	if s := m.Snapshot(); s.WaitDeadlineMS != original.UnixMilli() || !s.MobileConfirmed {
-		t.Fatal("resume failed to restore the original deadline")
+	if s := m.Snapshot(); s.WaitDeadlineMS <= time.Now().Add(5*time.Second).UnixMilli() || !s.MobileConfirmed {
+		t.Fatalf("resume did not start a fresh batch deadline: %+v original=%d", s, original.UnixMilli())
 	}
 	m.finishTransferWait()
 	m.receiveTimeout = 90 * time.Millisecond

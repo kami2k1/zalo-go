@@ -270,6 +270,7 @@ const (
 	TransferErrSizeLimit             TransferErrorCode = "size_limit_exceeded"
 	TransferErrFeatureDisabled       TransferErrorCode = "feature_disabled"
 	TransferErrSyncConfigUnavailable TransferErrorCode = "sync_config_unavailable"
+	TransferErrInterrupted           TransferErrorCode = "interrupted_after_crash"
 )
 
 // Sentinel errors for callers and tests.
@@ -1617,6 +1618,7 @@ type PhoneTransferManager struct {
 	mobileIdle            bool
 	mobileConfirmed       bool
 	waitLimit             time.Time
+	waitBatch             time.Duration
 	waitPaused            time.Duration
 	waitChanged           chan struct{}
 	lastControlEvent      string
@@ -1629,6 +1631,8 @@ type PhoneTransferManager struct {
 	transferTrace         []transferTraceEntry
 	bannerDismissed       bool
 	lastWakeAt            time.Time
+	wakePending           bool
+	waitIdleSeen          bool
 	totalChunks           int
 	receivedBytes         int64
 	chunkBytes, chunkSize int64
@@ -2506,6 +2510,8 @@ func transferFriendlyError(code TransferErrorCode) string {
 		return "Gói dữ liệu nhận được không hợp lệ. Hãy thử đồng bộ lại."
 	case TransferErrCancelled:
 		return "Bạn đã dừng đồng bộ tin nhắn"
+	case TransferErrInterrupted:
+		return "Ứng dụng đã đóng khi đồng bộ đang chạy. Phiên cũ đã được dọn, hãy thử lại."
 	case TransferErrAlreadyRunning:
 		return "Không thể thực hiện do đang sao lưu hoặc đồng bộ tin nhắn"
 	case TransferErrSizeLimit:
@@ -2576,6 +2582,20 @@ func (m *PhoneTransferManager) emitSnapshot() {
 	if uiCb != nil {
 		uiCb(snap)
 	}
+}
+
+// persistRuntimeCheckpoint records the non-secret session identity while a
+// transfer is active. Ephemeral private keys are never written. If the process
+// exits, the next login can dispose the orphaned server session instead of
+// leaving the phone waiting against a PC that no longer exists.
+func (m *PhoneTransferManager) persistRuntimeCheckpoint() {
+	if m == nil || m.store == nil || m.mode == ModePCBackupRestore || m.mode == ModePCBackupUpload {
+		return
+	}
+	m.mu.Lock()
+	cp := m.buildCheckpointLocked()
+	m.mu.Unlock()
+	_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
 }
 
 // InspectBackupInfo calls CloudService.GetBackupMsgInfo (CORE-0147) and parses
@@ -2853,6 +2873,7 @@ func (m *PhoneTransferManager) wakeUpMobileOnIdle(syncID string) {
 		return
 	}
 	m.lastWakeAt = now
+	m.wakePending = true
 	m.traceLocked("WS 592 · wake_up_mobile", "")
 	m.mu.Unlock()
 	go func() {
@@ -3399,6 +3420,8 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 	m.sync2USSIdx = 0
 	m.previousChunks, m.chunkBytes, m.chunkSize = 0, 0, 0
 	m.lastWakeAt = time.Time{}
+	m.wakePending = false
+	m.waitIdleSeen = false
 	m.mobileStatus = 0
 	m.mobileIdle = false
 	m.resetTransferTraceLocked()
@@ -3422,6 +3445,7 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 	m.batchErrCh = make(chan error, 8)
 	m.mu.Unlock()
 	m.emitSnapshot()
+	m.persistRuntimeCheckpoint()
 
 	defer func() {
 		cancel()
@@ -3734,6 +3758,45 @@ func (m *PhoneTransferManager) RecoverOrphanedState() (*TransferCheckpoint, erro
 	}
 	if !cp.AccountID.IsEmpty() && cp.AccountID != m.selfID {
 		return nil, &TransferError{Code: TransferErrAccountMismatch, Message: "saved transfer checkpoint belongs to another account", Err: ErrTransferAccountMismatch}
+	}
+	if isActiveTransferState(cp.State) && !cp.ImportedCommitted && !cp.AckSent {
+		// The previous process could not resume because its ephemeral session
+		// key was intentionally kept in memory only. Dispose the server session
+		// before exposing a retry button, so the phone is not left waiting for a
+		// crashed PC instance.
+		if m.api != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if cp.Mode == ModePhoneTransferV2 {
+				_, _ = m.api.SendSyncCommand(ctx, WSCmdSyncAckDeleteSession, map[string]any{
+					"data": map[string]any{
+						"syncId": cp.SessionID, "toDevice": zalo.SyncV2DeviceMobile,
+						"reason": SyncDisposeOutDated,
+					},
+				})
+			} else if cp.Mode == ModePhoneTransferV1 {
+				_, _ = m.api.CancelPullMobileMsg(ctx, map[string]any{
+					"pc_name": m.pcName, "public_key": cp.PublicKey, "imei": m.imei,
+				})
+			}
+			cancel()
+		}
+		m.mu.Lock()
+		m.mode = cp.Mode
+		m.sessionID = cp.SessionID
+		m.pubKeyEncoded = cp.PublicKey
+		m.totalChunks = cp.TotalChunks
+		m.importedMessages = cp.ImportedMessages
+		m.deduplicatedMsgs = cp.DeduplicatedMsgs
+		m.recallsApplied = cp.RecallsApplied
+		m.setStateLocked(TransferFailed, TransferErrInterrupted, "ứng dụng đã đóng giữa phiên đồng bộ")
+		m.mu.Unlock()
+		cp.State = TransferFailed
+		cp.LastErrorCode = TransferErrInterrupted
+		cp.LastError = "ứng dụng đã đóng giữa phiên đồng bộ"
+		cp.UpdatedAtMS = time.Now().UnixMilli()
+		_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
+		m.emitSnapshot()
+		return &cp, nil
 	}
 	if cp.ImportedCommitted && !cp.AckSent {
 		m.mu.Lock()
@@ -4960,6 +5023,8 @@ func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTran
 			m.batchCh = make(chan TransferChunkDescriptor, 512)
 			m.batchErrCh = make(chan error, 8)
 			m.mobileStatus, m.mobileIdle, m.lastWakeAt = 0, false, time.Time{}
+			m.wakePending = false
+			m.waitIdleSeen = false
 			m.resetTransferSignalsLocked()
 			m.totalChunks = 0
 			m.sync2USSIdx = ussIdx
@@ -5537,6 +5602,7 @@ func (m *PhoneTransferManager) transition(st TransferState) {
 	m.state = st
 	m.mu.Unlock()
 	m.emitSnapshot()
+	m.persistRuntimeCheckpoint()
 }
 
 // A terminal state can be observed before its worker has finished callbacks,
