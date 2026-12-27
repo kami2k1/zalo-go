@@ -361,8 +361,11 @@ func groupOptions(i int) {
 	d.add("icon-outline-link", "Liên kết tham gia nhóm", "", func() { inviteLink(i) })
 	d.add("Community_16_Filled", "Nâng cấp lên cộng đồng", "", func() { communityUpgrade(i) })
 	d.add("BlockSharing_24_Line", "Quyền riêng tư & chặn chia sẻ", "", func() { threadPrivacy(i) })
-	d.remove("Rời nhóm trong im lặng", func() { leaveChat(d, r.ID, name, true) })
-	d.remove("Rời nhóm", func() { leaveChat(d, r.ID, name, false) })
+	leaveLabel := "Rời nhóm"
+	if r.IsCommunity {
+		leaveLabel = "Rời cộng đồng"
+	}
+	d.remove(leaveLabel, func() { beginGroupDeparture(r.ID) })
 }
 
 func inviteLink(i int) {

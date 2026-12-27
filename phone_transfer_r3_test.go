@@ -544,7 +544,14 @@ func TestSyncSettingsTab3HasExactTwoRealZaloCards(t *testing.T) {
 	defer restore()
 
 	W, H = 960, 720
-	online = nil
+	c := newSyncP2ConfiguredClient(t, "100", "999", &zalo.PhoneSyncConfig{BackupEnabled: true, BackupTTLMS: 604800000}, func(*http.Request) (*http.Response, error) {
+		t.Error("settings opened a network request")
+		return nil, fmt.Errorf("unexpected")
+	})
+	online = &network{ctx: t.Context(), c: c}
+	_, _, _, mgr, _ := openTestTransferSetup(t, "100")
+	phoneTransferBindings.Store(online, &networkTransferBinding{mgr: mgr})
+	defer releasePhoneTransferForNetwork(online)
 	openSettingsModal(settingsTabSync)
 	defer closeSettingsModal()
 	if settingsUI.tab != settingsTabSync {
@@ -568,7 +575,42 @@ func TestSyncSettingsTab3HasExactTwoRealZaloCards(t *testing.T) {
 	if !hitIDs["sync:phone2pc"] || !hitIDs["sync:pc2phone"] {
 		t.Fatalf("Settings Tab 3 missing required 2 cards: hits=%v", hitIDs)
 	}
-	for _, removed := range []string{"sync:now", "sync:auto", "sync:groups"} {
+	var first, second rect
+	for _, h := range settingsUI.hits {
+		if h.id == "sync:phone2pc" {
+			first = h.r
+		}
+		if h.id == "sync:pc2phone" {
+			second = h.r
+		}
+	}
+	if first.X != second.X || second.Y < first.Y+first.H || first.H != 176 {
+		t.Fatalf("overlapping cards %+v %+v", first, second)
+	}
+	if dir := os.Getenv("ZALO_SYNC_PREVIEW_DIR"); dir != "" {
+		snap(filepath.Join(dir, "sync-cards.png"))
+	}
+	settingsModalClick(int(second.X+30), int(second.Y+20))
+	if sheet == nil || sheet.ok != "Bắt đầu sao lưu" || sheet.cancelLabel != "Để sau" || len(sheet.rows) != 2 || !strings.Contains(sheet.rows[1].title, "7 ngày") || mgr.Snapshot().State != TransferIdle {
+		t.Fatal("backup skipped retention or user consent")
+	}
+	if dir := os.Getenv("ZALO_SYNC_PREVIEW_DIR"); dir != "" {
+		sheet.draw()
+		snap(filepath.Join(dir, "backup-consent.png"))
+	}
+	keyDown(27, false)
+	if sheet != nil || mgr.Snapshot().State != TransferIdle {
+		t.Fatal("closing backup should not submit")
+	}
+	online = &network{ctx: t.Context()}
+	openSettingsModal(settingsTabSync)
+	drawSettingsModal()
+	for _, h := range settingsUI.hits {
+		if h.id == "sync:pc2phone" || strings.HasPrefix(h.id, "sync:version:") || h.id == "sync:autoLogin" {
+			t.Fatalf("unexpected action %s", h.id)
+		}
+	}
+	for _, removed := range []string{"sync:now", "sync:auto", "sync:groups", "sync:version:V1", "sync:version:V2", "sync:autoLogin"} {
 		if hitIDs[removed] {
 			t.Fatalf("Settings Tab 3 must NOT contain invented section hit %q: hits=%v", removed, hitIDs)
 		}

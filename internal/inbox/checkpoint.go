@@ -92,6 +92,10 @@ func (s *Store) SeedUnread(v UnreadCheckpoint) {
 	if g.markOnly {
 		s.applyMark(g, false)
 	}
+	if g.deleted.At > 0 && (g.deleted.ID == "" || g.deleted.Covers(0, v.Head)) {
+		return
+	}
+	g.Removed = false
 	g.LastID, g.LastGlobalID = v.Head, v.Last
 	g.durableHead, g.durableGlobal = v.Head, v.Last
 	g.unreadRestored = true

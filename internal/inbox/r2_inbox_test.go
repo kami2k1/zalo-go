@@ -354,3 +354,20 @@ func TestR2InboxOAPreviewAndSendBubbleMessageSanitization(t *testing.T) {
 		t.Fatalf("SetOAFlags lost or clobbered row flags: %+v", rows4)
 	}
 }
+
+func TestReactionEnvelopeCanTargetSeveralMessagesOnce(t *testing.T) {
+	s := NewPrivate()
+	defer s.Close()
+	for range 2 {
+		for _, mid := range []model.ID{"802", "803"} {
+			s.AddReaction("g44", mid, "90", "👍", time.UnixMilli(1001), "1234567890987654321")
+		}
+	}
+	s.Add(event.GroupMessage{GroupID: "g44", Message: model.Message{MsgID: "802", UIDFrom: "100", MsgType: model.MsgTypeText, Content: "test", TimestampMS: 1000}})
+	for _, mid := range []model.ID{"802", "803"} {
+		s.AddReaction("44", mid, "90", "👍", time.UnixMilli(1001), "1234567890987654321")
+		if r := s.Reactors(0, mid.String()); len(r) != 1 || r[0].Count != 1 {
+			t.Fatalf("target %s got %+v", mid, r)
+		}
+	}
+}

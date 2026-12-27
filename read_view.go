@@ -11,6 +11,7 @@ type chatReadView struct {
 	slot        int
 	row         inbox.Row
 	hits        []messageHit
+	reactions   []messageHit
 	low, bottom int
 	latest      bool
 }
@@ -49,7 +50,7 @@ func (n *network) focusedReadView() (chatReadView, bool) {
 			!chatAccess(pc.threadID) || pc.comp.sheet != nil || len(pc.comp.menuItems) > 0 {
 			return chatReadView{}, false
 		}
-		v := chatReadView{slot: pc.slot, row: groups.rows[pc.slot], hits: pc.hits.hits, low: top, bottom: pc.hits.visibleBottom, latest: pc.atLatest()}
+		v := chatReadView{slot: pc.slot, row: groups.rows[pc.slot], hits: pc.hits.hits, reactions: pc.hits.reactionHits, low: top, bottom: pc.hits.visibleBottom, latest: pc.atLatest()}
 		if len(pc.tl.board) > 0 {
 			v.low += 58
 		}
@@ -59,7 +60,7 @@ func (n *network) focusedReadView() (chatReadView, bool) {
 		n.passiveRestore != "" && n.passiveRestore == n.current || !mainChatExposed() {
 		return chatReadView{}, false
 	}
-	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, low: top + networkBannerHeight(), bottom: H - composerHeight(), latest: groups.atLatest()}
+	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, reactions: reactionHits, low: top + networkBannerHeight(), bottom: H - composerHeight(), latest: groups.atLatest()}
 	if len(groups.board) > 0 {
 		v.low += 58
 	}

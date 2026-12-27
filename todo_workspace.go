@@ -2126,7 +2126,7 @@ func drawTodoPreviewModal() {
 			mid := field(t.extra, "msgId")
 			linkTitle := "Mở hội thoại · " + people[slot].name
 			if mid != "" {
-				linkTitle = "Đi tới tin nhắn gốc · " + people[slot].name
+				linkTitle = "Xem tin nhắn gốc · " + people[slot].name
 			}
 			lr := shellRect{X: mx + 16, Y: ly, W: leftWCol - 32, H: 36}
 			lbg := p.infoBg

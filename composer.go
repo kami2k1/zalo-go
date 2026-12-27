@@ -101,7 +101,7 @@ func composerLockReason() string {
 }
 
 func composerReadOnly() bool {
-	return composerLockReason() != ""
+	return selectedPopout() != nil || composerLockReason() != ""
 }
 
 // ============================================================================
@@ -1148,6 +1148,7 @@ func (e *draftEditor) restore(back, forward *[]editState) {
 	if !e.standalone {
 		syncComposerLinkPreview()
 		syncComposerInlinePopovers()
+		stickerSuggestionOnDraftChanged()
 	}
 }
 func (e *draftEditor) replace(a, b int, text string) {

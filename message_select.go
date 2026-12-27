@@ -541,7 +541,7 @@ func buildForwardOperation(target inbox.Row, m inbox.Message) (operation, model.
 }
 
 func buildMultiTargetForwardOp(targets []inbox.Row, m inbox.Message) (operation, error) {
-	if len(targets) == 0 || len(targets) > forwardRecipientLimit {
+	if len(targets) == 0 || len(targets) > sharingConfig().MaxRecipients {
 		return operation{}, errors.New("no forward targets")
 	}
 	msgType, msgInfo, _, err := buildForwardPayload(m)
@@ -739,7 +739,7 @@ func executeBatchMessages(
 				lastErr = errors.New("message cannot be recalled")
 				break
 			}
-			op = operation{id: target.ID, direct: target.Direct, action: action, m: cur}
+			op = operation{id: target.ID, direct: target.Direct, action: action, m: cur, encrypted: target.IsE2EE || target.LastE2EE}
 		} else {
 			if !target.Direct && (target.Left || (store != nil && store.Left(target.ID))) {
 				lastErr = errors.New("left target group")
@@ -762,7 +762,11 @@ func executeBatchMessages(
 		}
 		if remove {
 			if store != nil {
-				store.Recall(target.ID, model.ID(cur.ID))
+				if action == "delete" {
+					store.DeleteForMe(target.ID, model.ID(cur.ID))
+				} else {
+					store.Recall(target.ID, model.ID(cur.ID))
+				}
 			}
 		} else if id != "" && store != nil {
 			echoMsg.MsgID = id
@@ -827,7 +831,7 @@ func (s *messageSelection) performBatch(action string, dst int, list []inbox.Mes
 	if online == nil || action != "delete" && target.Left || remove && src != dst {
 		return
 	}
-	title := "Chuyển tiếp tin nhắn"
+	title := "Chia sẻ"
 	if remove {
 		title = "Xóa chỉ ở phía tôi"
 		if action == "undo" {
@@ -1168,7 +1172,7 @@ func (s *messageSelection) buttons() []selectionButton {
 	hasMedia := s.hasDownloadableMedia()
 	btns := []selectionButton{
 		{label: "Sao chép", icon: "Copy_24_Line", pick: s.copy, disabled: blocked},
-		{label: "Chuyển tiếp", icon: "Share_24_Line", pick: s.forward, disabled: blocked},
+		{label: "Chia sẻ", icon: "Share_24_Line", pick: s.forward, disabled: blocked},
 		{label: "Tải về", icon: "Download_24_Line", pick: s.download, disabled: blocked || !hasMedia},
 	}
 	// Upstream Zalo PC hides "Thu hồi" in Cloud của tôi.

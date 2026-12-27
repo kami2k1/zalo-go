@@ -975,7 +975,7 @@ func taskDetail(id model.ID, back func()) {
 				mid := field(t.extra, "msgId")
 				linkLabel := "Mở hội thoại"
 				if mid != "" {
-					linkLabel = "Đi tới tin nhắn gốc"
+					linkLabel = "Xem tin nhắn gốc"
 				}
 				d.add("tab-msg-act", linkLabel, people[slot].name, func() {
 					dismissSheet()

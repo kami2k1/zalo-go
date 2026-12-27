@@ -127,7 +127,7 @@ type timelineTextSelection struct {
 
 type timelineDividerRect struct {
 	x, y, w, h  int
-	kind, label string // "date", "unread", "loading", "oldest", "phone_transfer"
+	kind, label string // "date", "unread", "loading"
 }
 
 type timelineStatusRect struct {
@@ -153,24 +153,24 @@ type timelineBubbleMeta struct {
 }
 
 var (
-	timelineQuoteBoxes        []timelineQuoteBox
-	timelineQuickActions      []timelineQuickAction
-	timelineQuickReactHits    []timelineQuickReactHit
-	timelineAvatarHits        []timelineAvatarHit
-	timelineSenderHits        []timelineSenderHit
-	timelineTextBoxes         []timelineTextBox
-	timelineTextSel           timelineTextSelection
-	timelineReactPopup        timelineReactPopupState
-	timelineDividers          []timelineDividerRect
-	timelineStatusPills       []timelineStatusRect
-	timelineTypingRect        rect
-	timelineTypingText        string
-	timelineBubbles           []timelineBubbleMeta
-	timelinePinRect           rect
-	timelineFabRect           rect
-	timelineReplyRect         rect
-	timelinePhoneTransferRect rect
-	timelineUnreadBelow       uint64
+	timelineQuoteBoxes     []timelineQuoteBox
+	timelineQuickActions   []timelineQuickAction
+	timelineQuickReactHits []timelineQuickReactHit
+	timelineAvatarHits     []timelineAvatarHit
+	timelineSenderHits     []timelineSenderHit
+	timelineTextBoxes      []timelineTextBox
+	timelineTextSel        timelineTextSelection
+	timelineReactPopup     timelineReactPopupState
+	timelineDividers       []timelineDividerRect
+	timelineStatusPills    []timelineStatusRect
+	timelineTypingRect     rect
+	timelineTypingText     string
+	timelineBubbles        []timelineBubbleMeta
+	timelinePinRect        rect
+	timelineFabRect        rect
+	timelineReplyRect      rect
+	timelineFriendPhotos   []friendPhotoHit
+	timelineUnreadBelow    uint64
 
 	// Cross-wave live timeline hover coords for message_cards.go / message_cards_rich.go.
 	timelineHoverX, timelineHoverY int
@@ -1249,8 +1249,8 @@ func timelineClick(x, y int) bool {
 		groups.latest()
 		return true
 	}
-	if timelinePhoneTransferRect.W > 0 && timelineRectContains(timelinePhoneTransferRect, x, y) {
-		phoneTransferMenu()
+	if hit, ok := friendPhotoAt(x, y); ok {
+		openPhoto(inbox.Message{Thumb: hit.url, Text: "[Hình ảnh]", Transient: true})
 		return true
 	}
 	if timelineReactPopup.open && timelineRectContains(timelineReactPopup.bounds, x, y) {
@@ -2790,23 +2790,6 @@ func drawUnreadDivider(middle, y int, rightBound int, tp timelinePalette) int {
 	return pillY - timelineGapDivider
 }
 
-func isPhoneTransferActionAvailableForSelected(g *groupView) bool {
-	if !live || g == nil || !phoneTransferAvailableForNetwork(online) {
-		return false
-	}
-	if selected < 0 || selected >= len(g.rows) {
-		return false
-	}
-	r := g.rows[selected]
-	if !r.Direct && !strings.HasPrefix(r.ID.String(), "u") {
-		return false
-	}
-	if isCloudOfMeThread(online.c, r.ID) || isThreadOARow(r) || isThreadBotRow(r) {
-		return false
-	}
-	return true
-}
-
 func drawTopLoadingPill(middle, topEdge int, tp timelinePalette) {
 	const label = "Đang tải tin nhắn cũ..."
 	pillH := 24
@@ -2819,53 +2802,6 @@ func drawTopLoadingPill(middle, topEdge int, tp timelinePalette) {
 	timelineDividers = append(timelineDividers, timelineDividerRect{
 		x: px, y: py, w: dw, h: pillH, kind: "loading", label: label,
 	})
-}
-
-func drawPhoneTransferActionPill(middle, pillY, topEdge, bottom int, tp timelinePalette) int {
-	const label = "Đồng bộ từ điện thoại"
-	pillH := 26
-	dw := width(label, 12, 1) + 38
-	px := middle - dw/2
-	pillR := rr(px, pillY, dw, pillH)
-	bg := tp.infoPillBg
-	if timelineHasHover && timelineRectContains(pillR, timelineHoverX, timelineHoverY) {
-		bg = theme.btnTonalHover
-	}
-	box(px, pillY, dw, pillH, pillH/2, bg)
-	ico("icon-outline-sync", px+15, pillY+pillH/2, 13, theme.accent)
-	str(px+26, pillY+pillH/2, 12, label, theme.accent, 1)
-	if pillY+pillH > topEdge && pillY < bottom {
-		timelinePhoneTransferRect = pillR
-	}
-	timelineDividers = append(timelineDividers, timelineDividerRect{
-		x: px, y: pillY, w: dw, h: pillH, kind: "phone_transfer", label: label,
-	})
-	return pillY - 8
-}
-
-func drawOldestHistoryDivider(middle, y, rightBound, topEdge, bottom int, g *groupView, tp timelinePalette) int {
-	if isPhoneTransferActionAvailableForSelected(g) {
-		y = drawPhoneTransferActionPill(middle, y-26, topEdge, bottom, tp)
-	}
-	const label = "Đã tải hết lịch sử · Bắt đầu cuộc trò chuyện"
-	dw := width(label, 12, 0) + 24
-	pillH := 22
-	pillY := y - pillH - 4
-	lineY := pillY + pillH/2
-	leftStart := chatPaneLeftEdge() + 32
-	rightEnd := rightBound - 32
-	if middle-dw/2-10 > leftStart {
-		fill(leftStart, lineY, middle-dw/2-10-leftStart, 1, tp.dividerLine)
-	}
-	if rightEnd > middle+dw/2+10 {
-		fill(middle+dw/2+10, lineY, rightEnd-(middle+dw/2+10), 1, tp.dividerLine)
-	}
-	box(middle-dw/2, pillY, dw, pillH, pillH/2, tp.infoPillBg)
-	center(middle, lineY, 12, label, theme.sub, 0)
-	timelineDividers = append(timelineDividers, timelineDividerRect{
-		x: middle - dw/2, y: pillY, w: dw, h: pillH, kind: "oldest", label: label,
-	})
-	return pillY - timelineGapDivider
 }
 
 func (g *groupView) drawIncomingAvatar(m inbox.Message, x, y int) {
@@ -4040,7 +3976,7 @@ func (g *groupView) drawChat(right, bottom int) {
 	timelineBannerHits = timelineBannerHits[:0]
 	activeChatBanners = nil
 	timelineFabRect = rect{}
-	timelinePhoneTransferRect = rect{}
+	timelineFriendPhotos = timelineFriendPhotos[:0]
 	timelineTypingRect = rect{}
 	timelineTypingText = ""
 	timelineUnreadBelow = 0
@@ -4075,9 +4011,8 @@ func (g *groupView) drawChat(right, bottom int) {
 			label = "Đang tải lịch sử tin nhắn..."
 		}
 		centerY := (bottom + topEdge) / 2
-		center(middle, centerY, 14, label, p.sub, 0)
-		if !g.syncing && isPhoneTransferActionAvailableForSelected(g) {
-			drawPhoneTransferActionPill(middle, centerY+20, topEdge, bottom, tp)
+		if !g.drawFriendStartCard(middle, right, bottom-18, topEdge, 0) {
+			center(middle, centerY, 14, label, p.sub, 0)
 		}
 		if g.atLatest() && selected >= 0 && selected < len(g.rows) {
 			leftBase := paneLeft + chatPad + avaM + timelineAvatarGap
@@ -4249,8 +4184,8 @@ func (g *groupView) drawChat(right, bottom int) {
 			if !unreadAbove && !dateAbove {
 				y -= timelineGapDivider
 			}
-			if olderIdx >= len(page) && g.older < 0 && g.noOlder && !g.syncing {
-				y = drawOldestHistoryDivider(middle, y, right, topEdge, bottom, g, tp)
+			if olderIdx >= len(page) {
+				g.drawFriendStartCard(middle, right, y, topEdge, len(page))
 			}
 			continue
 		}
@@ -4427,8 +4362,8 @@ func (g *groupView) drawChat(right, bottom int) {
 					y -= timelineGapSameSender
 				}
 			}
-			if olderIdx >= len(page) && g.older < 0 && g.noOlder && !g.syncing {
-				y = drawOldestHistoryDivider(middle, y, right, topEdge, bottom, g, tp)
+			if olderIdx >= len(page) {
+				g.drawFriendStartCard(middle, right, y, topEdge, len(page))
 			}
 			continue
 		}
@@ -4787,8 +4722,8 @@ func (g *groupView) drawChat(right, bottom int) {
 				y -= timelineGapSameSender
 			}
 		}
-		if olderIdx >= len(page) && g.older < 0 && g.noOlder && !g.syncing {
-			y = drawOldestHistoryDivider(middle, y, right, topEdge, bottom, g, tp)
+		if olderIdx >= len(page) {
+			g.drawFriendStartCard(middle, right, y, topEdge, len(page))
 		}
 	}
 

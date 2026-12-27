@@ -389,7 +389,7 @@ func messageInfo(m inbox.Message) {
 	}
 
 	if snap.hasQuote {
-		d.add("outline-reply", "Đi tới tin nhắn gốc", snap.quoteText, func() { jumpMessage(selected, id, snap.quoteID, "") })
+		d.add("outline-reply", "Xem tin nhắn gốc", snap.quoteText, func() { jumpMessage(selected, id, snap.quoteID, "") })
 	}
 	if snap.hasAttachment {
 		d.add("chatbar-attach", "Tệp đính kèm", "", func() { attachmentMenu(m) })

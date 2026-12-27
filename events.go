@@ -28,6 +28,7 @@ const (
 	hoverTimelineFAB
 	hoverComposerBtn
 	hoverRightPanel
+	hoverInactiveChat
 )
 
 type uiHoverTarget struct {
@@ -168,6 +169,12 @@ func resolveTimelineCursor(x, y int) int32 {
 		sheet != nil || social != nil || modalTitle != "" || len(menuItems) > 0 {
 		return sdlCursorArrow
 	}
+	if inactiveChatAt(x, y) {
+		if inactiveChatGeometry().action(x, y) != 0 {
+			return sdlCursorHand
+		}
+		return sdlCursorArrow
+	}
 	if welcomeCarouselVisible() {
 		if welcomePrevRect.contains(x, y) || welcomeNextRect.contains(x, y) || welcomeCTARect.contains(x, y) {
 			return sdlCursorHand
@@ -241,7 +248,7 @@ func resolveTimelineCursor(x, y int) int32 {
 	if groups != nil && timelineTextSel.showPopper && timelineTextSel.popperRect.W > 0 && timelineRectContains(timelineTextSel.popperRect, x, y) {
 		return sdlCursorHand
 	}
-	if groups != nil && timelinePhoneTransferRect.W > 0 && timelineRectContains(timelinePhoneTransferRect, x, y) {
+	if _, ok := friendPhotoAt(x, y); ok {
 		return sdlCursorHand
 	}
 	if groups != nil && timelineReactPopup.open && timelineRectContains(timelineReactPopup.bounds, x, y) {
@@ -741,6 +748,9 @@ func resolveUIHover(x, y int) uiHoverTarget {
 		}
 		return uiHoverTarget{}
 	}
+	if inactiveChatAt(x, y) {
+		return uiHoverTarget{zone: hoverInactiveChat, id: inactiveChatGeometry().action(x, y)}
+	}
 	if !chatVisible || selectedBlocked() || len(people) == 0 || selected < 0 {
 		return uiHoverTarget{}
 	}
@@ -922,7 +932,7 @@ func resolveUIHover(x, y int) uiHoverTarget {
 }
 
 func mainChatExposed() bool {
-	if !windowHasInputFocus() {
+	if selectedPopout() != nil || !windowHasInputFocus() {
 		return false
 	}
 	if screenLock.open() || selectedBlocked() || isFullWidthNavTab(currentNavTab()) || isCompactLayout(W) && !compactShowChat {
@@ -953,7 +963,7 @@ func canSendTyping() bool {
 	if online == nil || groups == nil || selected < 0 || selected >= len(groups.rows) {
 		return false
 	}
-	if !personal().Sharing.Typing || connectionDown.Load() || screenLock.open() || selectedBlocked() {
+	if selectedPopout() != nil || !personal().Sharing.Typing || connectionDown.Load() || screenLock.open() || selectedBlocked() {
 		return false
 	}
 	if windowHidden || windowMinimized || !windowFocused {
@@ -1006,7 +1016,7 @@ func rowAt(x, y int) int {
 	return a[n]
 }
 func choose(i int) {
-	if i < 0 || i >= len(people) {
+	if i < 0 || i >= len(people) || groups != nil && i < len(groups.rows) && groups.rows[i].Left {
 		return
 	}
 	if online != nil && groups != nil && i < len(groups.rows) && !chatAccess(groups.rows[i].ID) {
@@ -1098,6 +1108,7 @@ func choose(i int) {
 	}
 }
 func submit() {
+	stickerSuggestionHide()
 	if len(people) == 0 || selected < 0 || selectedBlocked() || composerReadOnly() {
 		return
 	}
@@ -1216,6 +1227,12 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 		return true
 	}
 	if networkBannerClick(x, y) {
+		return true
+	}
+	if clickInactiveChat(x, y) {
+		return true
+	}
+	if stickerSuggestionClick(x, y) {
 		return true
 	}
 	acknowledgeRestoredChatAt(x, y)
@@ -1423,8 +1440,6 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 		if chatHeaderClick(x, y) {
 			return true
 		}
-	case stickerSuggestionClick(x, y):
-		return true
 	case (panel() || panelOverlay()) && x >= detailsLeft() && y >= bodyTop:
 		if rightPanelClick(x, y) {
 			return true
@@ -1572,6 +1587,7 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 		case 27:
 			modalTitle = ""
 			modalAction = nil
+			dangerDialog = nil
 		case keyUpArrow:
 			modalOffset--
 		case keyDownArrow:
@@ -1907,7 +1923,7 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 		currentDraft().exitRTFMode()
 		return true
 	}
-	if !mainPhotoOverlayOpen() && focus == "draft" && !composerReadOnly() && stickerSuggestionKey(code) {
+	if !mainPhotoOverlayOpen() && focus == "draft" && !ctrl && !alt && !shift && !composerReadOnly() && !currentDraft().composing() && stickerSuggestionKey(code) {
 		return true
 	}
 	if !mainPhotoOverlayOpen() && focus == "draft" && selected >= 0 && len(people) > 0 && !composerReadOnly() && currentDraft().key(code, ctrl, shift) {
@@ -2198,6 +2214,9 @@ func loop(done <-chan error, stay bool) {
 					}
 				}
 			}
+			if stickerSuggestionPoll() {
+				dirty = true
+			}
 			if online != nil && online.tick() {
 				dirty = true
 			}
@@ -2275,6 +2294,9 @@ func loop(done <-chan error, stay bool) {
 		if online != nil && online.readPresentedChat() {
 			dirty = true
 			continue
+		}
+		if online != nil {
+			online.drainReactions(time.Now())
 		}
 		if online != nil && online.hasPendingActivity() {
 			online.drainActivitySafely(time.Now())
@@ -2811,6 +2833,10 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			}
 			break
 		}
+		if stickerSuggestions.visible && stickerSuggestions.current() && stickerSuggestionRect().contains(*mouseX, *mouseY) && !leftHeld {
+			*dirty = true
+			break
+		}
 		if sheet != nil && sheet.entry.selecting && val(16)&1 != 0 {
 			sheet.placeInput(*mouseX-sheet.bounds().x, true)
 			syncTextInputRect()
@@ -3025,8 +3051,16 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			}
 			break
 		}
+		if ev[16] == 3 && stickerSuggestions.visible && stickerSuggestions.current() && stickerSuggestionRect().contains(mx, my) {
+			stickerSuggestionHide()
+			*dirty = true
+			break
+		}
 		if ev[16] == 3 && sheetRightClick(mx, my) {
 			*dirty = true
+			break
+		}
+		if ev[16] == 3 && inactiveChatAt(mx, my) {
 			break
 		}
 		if ev[16] == 3 {
@@ -3193,6 +3227,9 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			break
 		}
 		if userStatusPopoverOpen() || bizToolsPopoverOpen() || zcloudPopoverOpen() {
+			break
+		}
+		if inactiveChatAt(*mouseX, *mouseY) {
 			break
 		}
 		acknowledgeRestoredChatAt(*mouseX, *mouseY)

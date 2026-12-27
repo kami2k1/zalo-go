@@ -1213,7 +1213,7 @@ func TestParityE2EConversationStateTabsUnreadMuteLabelsAliasHiddenLock(t *testin
 	if b := uState.badge(t2, true); !b.isUnread() || !b.Muted {
 		t.Fatalf("muted manual unread badge = %+v", b)
 	}
-	if clearedID, ok := uState.applyClearUnread(event.ClearUnread{ConvID: "90071992547409950011", IsGroup: false}); !ok || clearedID != t1 {
+	if clearedID, ok := uState.applyClearUnread(event.ClearUnread{ConvID: "90071992547409950011", IsGroup: false, LastMsgID: "8001"}); !ok || clearedID != t1 {
 		t.Fatalf("applyClearUnread direct = (%q, %v), want (%q, true)", clearedID, ok, t1)
 	}
 	if uState.incomingCount(t1) != 0 {

@@ -440,7 +440,7 @@ func TestSyncEventFanoutAllCoreEvents(t *testing.T) {
 		{thread: "44", mid: gmID}: {thread: "44"},
 	}
 	genBefore := n.markGeneration
-	_ = c.Handle.Dispatch(ctx, event.ClearUnread{ConvID: "g44", IsGroup: true})
+	_ = c.Handle.Dispatch(ctx, event.ClearUnread{ConvID: "g44", IsGroup: true, LastMsgID: gmID})
 	waitUntil(t, time.Second, func() bool {
 		n.tick()
 		rows, _, _ := s.Snapshot(nil, nil)
@@ -666,6 +666,8 @@ func TestSyncKeepAliveStatusAndExtraRoutes(t *testing.T) {
 			return nil, kaErr
 		}
 		switch r.URL.Path {
+		case "/api/group/getgi/v2":
+			return mockJSONResponse(r, `{"error_code":0,"data":{"groupId":"44","memberIds":["55","56"]}}`), nil
 		case "/api/message/mforward":
 			return mockJSONResponse(r, `{"error_code":0,"data":{"success":[{"toUid":"55","msgId":"5001"},{"toUid":"56","msgId":"5002"}]}}`), nil
 		case "/api/group/mforward":

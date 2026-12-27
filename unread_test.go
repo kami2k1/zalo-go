@@ -354,12 +354,21 @@ func TestUnreadCrossDeviceClearAndRefreshMarks(t *testing.T) {
 	}
 
 	staleGen := tracker.generation
+	for _, e := range []event.ClearUnread{
+		{ConvID: "g42", IsGroup: true},
+		{ConvID: "g42", IsGroup: true, LastMsgID: "0"},
+		{ConvID: "g42", IsGroup: true, LastMsgID: "999", Subchat: true},
+	} {
+		if _, ok := tracker.applyClearUnread(e); ok || tracker.generation != staleGen || tracker.incomingCount("42") != 2 || !tracker.hasManualMark("42") {
+			t.Fatal("invalid cursor consumed the unread state")
+		}
+	}
 	drainChanges()
-	if err := c.Handle.Dispatch(t.Context(), event.ClearUnread{ConvID: "g42", IsGroup: true}); err != nil {
+	if err := c.Handle.Dispatch(t.Context(), event.ClearUnread{ConvID: "g42", IsGroup: true, LastMsgID: "102"}); err != nil {
 		t.Fatalf("dispatch group clearUnread: %v", err)
 	}
 	waitStoreUnread(1)
-	if id, ok := tracker.applyClearUnread(event.ClearUnread{ConvID: "g42", IsGroup: true}); !ok || id != "42" {
+	if id, ok := tracker.applyClearUnread(event.ClearUnread{ConvID: "g42", IsGroup: true, LastMsgID: "102"}); !ok || id != "42" {
 		t.Fatalf("applyClearUnread group got (%q,%v)", id, ok)
 	}
 	if tracker.incomingCount("42") != 0 || tracker.hasManualMark("42") {
@@ -376,11 +385,11 @@ func TestUnreadCrossDeviceClearAndRefreshMarks(t *testing.T) {
 
 	// Cross-device OnClearUnread for direct conversation "77" (without "u" prefix).
 	drainChanges()
-	if err := c.Handle.Dispatch(t.Context(), event.ClearUnread{ConvID: "77", IsGroup: false}); err != nil {
+	if err := c.Handle.Dispatch(t.Context(), event.ClearUnread{ConvID: "77", IsGroup: false, LastMsgID: "201"}); err != nil {
 		t.Fatalf("dispatch direct clearUnread: %v", err)
 	}
 	waitStoreUnread(0)
-	if id, ok := tracker.applyClearUnread(event.ClearUnread{ConvID: "77", IsGroup: false}); !ok || id != "u77" {
+	if id, ok := tracker.applyClearUnread(event.ClearUnread{ConvID: "77", IsGroup: false, LastMsgID: "201"}); !ok || id != "u77" {
 		t.Fatalf("applyClearUnread direct got (%q,%v)", id, ok)
 	}
 	if tracker.hasManualMark("u77") || s.Stats().Unread != 0 {

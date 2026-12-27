@@ -304,7 +304,9 @@ func preloadWithArchive(ctx context.Context, c *zalo.Client, s *inbox.Store, a *
 	if e != nil {
 		return false
 	}
-	return applyPreviewsSnapshot(data, c.SelfID(), cloudOfMeUID(c), s, cursors).valid
+	result := applyPreviewsSnapshot(data, c.SelfID(), cloudOfMeUID(c), s, cursors)
+	result.dispatchReactionReads(req, c)
+	return result.valid
 }
 func jsonRawTruthy(raw json.RawMessage) bool {
 	s := strings.TrimSpace(string(raw))
@@ -349,14 +351,15 @@ func applyPreviewsAfter(raw json.RawMessage, self, sendToMe model.ID, s *inbox.S
 
 func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbox.Store, cursors preloadSnapshot) (result previewResult) {
 	var batch struct {
-		AllMsgs      []model.Message
-		GroupMsgs    []model.Message
-		Msgs         []model.Message
-		PageMsgs     []model.Message
-		Seens        []json.RawMessage
-		Delivereds   []json.RawMessage
-		GroupSeens   []json.RawMessage
-		ClearUnreads []struct {
+		AllMsgs        []model.Message
+		GroupMsgs      []model.Message
+		Msgs           []model.Message
+		PageMsgs       []model.Message
+		Seens          []json.RawMessage
+		Delivereds     []json.RawMessage
+		GroupSeens     []json.RawMessage
+		ClearReactions []json.RawMessage `json:"clearUnreadsReact"`
+		ClearUnreads   []struct {
 			IDTo      model.ID        `json:"idTo"`
 			IsGroup   json.RawMessage `json:"isGroup"`
 			LastMsgID model.ID        `json:"lastMsgId"`
@@ -370,6 +373,11 @@ func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbo
 	}
 	result.valid = true
 	result.groups = make(map[model.ID]string)
+	for _, row := range batch.ClearReactions {
+		if read, ok := event.DecodeReactionRead(row); ok {
+			result.reactionReads = append(result.reactionReads, read)
+		}
+	}
 	for _, cu := range batch.ClearUnreads {
 		updateType, _ := parseFlexibleInt(cu.Type)
 		scope, _ := parseFlexibleInt(cu.Scope)

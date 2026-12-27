@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
@@ -154,14 +155,14 @@ func TestForwardDialogTabsLabelsIdentityAndInput(t *testing.T) {
 		t.Fatal("empty submit")
 	}
 	tapForwardRect(p.layout().tabs[1])
-	if !slices.Equal(p.matches, []model.ID{"103"}) {
+	if !slices.Equal(p.matches, []model.ID{"100", "103"}) {
 		t.Fatalf("groups=%v", p.matches)
 	}
 	tapForwardRect(p.layout().tabs[2])
 	if !slices.Equal(p.matches, []model.ID{"u102", "u106"}) {
 		t.Fatalf("friends=%v", p.matches)
 	}
-	p.label = 8
+	p.labels = []int{8}
 	p.filter()
 	if !slices.Equal(p.matches, []model.ID{"u102"}) {
 		t.Fatalf("labels=%v", p.matches)
@@ -460,7 +461,7 @@ func TestForwardDialogSDL(t *testing.T) {
 	}
 	for i := range 12 {
 		slot := len(groups.rows)
-		groups.rows = append(groups.rows, inbox.Row{ID: model.ID(fmt.Sprint(201 + i)), Name: fmt.Sprintf("Nhóm dự án %d", i+1)})
+		groups.rows = append(groups.rows, inbox.Row{ID: model.ID(fmt.Sprint(201 + i)), Name: fmt.Sprintf("Nhóm dự án %d", i+1), At: int64(10 + i)})
 		groups.order = append(groups.order, slot)
 	}
 	m := makeTypedInboxMsg("8", "1", "11", false, time.Now().UnixMilli(), model.MsgTypePhoto, "[Hình ảnh]", map[string]any{"title": "Ảnh đi chơi cuối tuần"})
@@ -488,4 +489,62 @@ func TestForwardDialogSDL(t *testing.T) {
 		}
 	}
 	dismissSheet()
+}
+
+func TestSharingConfigRecipientLimitLabelsAndBytes(t *testing.T) {
+	forwardFixture(t)
+	groups.rows[0].At = 70
+	groups.rows[5].At = 5
+	groups.order = append(groups.order, 5)
+	groups.personal.AccountLabels = append(groups.personal.AccountLabels, model.Label{ID: 9, Text: "Cùng nhóm", Conversations: []string{"102", "103"}})
+	snap := zalo.SessionSnapshot{Version: 1, SelfID: "777", Send2MeID: "106", Forward: zalo.ForwardConfig{MaxRecipients: 1, MaxMessageBytes: 8, PrioritizeSelf: true, ExcludeStrangers: true}}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "mock.json")
+	if err = os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := zalo.NewClient(zalo.Config{SessionFile: file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	online.c = c
+	forwardMenu(inbox.Message{ID: "9", ThreadID: "100", Text: "Xin chào"}, 21, 41)
+	p := requireForwardDialog(t)
+	if sheet.title != "Chia sẻ" || sheet.ok != "Chia sẻ" || p.noteHint() != "Nhập tin nhắn..." || p.layout().rowH != 48 {
+		t.Fatal("share form differs from renderer")
+	}
+	if len(p.matches) != 4 || p.matches[0] != "u106" || !slices.Contains(p.matches, model.ID("100")) || slices.Contains(p.matches, model.ID("u105")) {
+		t.Fatalf("recent list %v", p.matches)
+	}
+	p.labelMenu(p.layout().labels)
+	if len(menuItems) != 2 {
+		t.Fatalf("label popup %d", len(menuItems))
+	}
+	menuItems[0].action()
+	menuItems[1].action()
+	if !menuMeta[0].checked || !menuMeta[1].checked || !slices.Equal(p.matches, []model.ID{"103", "u102"}) {
+		t.Fatalf("label union or ticks: %v", p.matches)
+	}
+	menuItems[0].action()
+	if menuMeta[0].checked || !menuMeta[1].checked || len(p.matches) != 2 {
+		t.Fatal("second label selection lost")
+	}
+	closeMenu()
+	p.toggle("103")
+	p.toggle("u102")
+	if len(p.picked) != 1 || len(online.requests) != 0 || sheet.status == "" || online.forwardDestinationsAllowed(operation{id: "u102", direct: true, forwardTargets: []model.ID{"u102", "u106"}}) {
+		t.Fatal("limit not honored at selection or send")
+	}
+	parts, err := composeForwardItems([]inbox.Message{{Text: "first", Plain: true}}, false, "😀😀😀😀😀")
+	if err != nil || len(parts) != 4 || parts[1].Text != "😀😀" || parts[2].Text != "😀😀" || parts[3].Text != "😀" {
+		t.Fatalf("note split %+v err=%v", parts, err)
+	}
+	groups.rows[2].Left = true
+	if !p.poll(sheet) || len(p.picked) > 0 {
+		t.Fatal("departed recipient remained selected")
+	}
 }

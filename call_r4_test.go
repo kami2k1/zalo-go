@@ -596,6 +596,17 @@ func makeSubWinMouseDownEvent(windowID uint32, lx, ly int, sub *sdlSubWindow) [6
 	return ev
 }
 
+func TestVideoCallInitialSizesByDisplay(t *testing.T) {
+	for _, tc := range []struct{ w, h, wantW, wantH int }{
+		{1920, 1040, 960, 540}, {2560, 1400, 1280, 720}, {1024, 748, 640, 360},
+		{1440, 800, 720, 405}, {2560, 450, 800, 450}, {520, 720, 520, 360},
+	} {
+		if w, h := videoCallWindowSize(tc.w, tc.h); w != tc.wantW || h != tc.wantH {
+			t.Fatalf("%dx%d display: got %dx%d, want %dx%d", tc.w, tc.h, w, h, tc.wantW, tc.wantH)
+		}
+	}
+}
+
 func TestCallR4DetachedSDL2WindowsAndProofPNGs(t *testing.T) {
 	if os.Getenv("TEST_GPU") != "1" {
 		t.Skip("set TEST_GPU=1 to run real detached SDL2 Call & Incoming Call window verification")
@@ -658,9 +669,10 @@ func TestCallR4DetachedSDL2WindowsAndProofPNGs(t *testing.T) {
 		t.Fatalf("detached voice callSubWin logical size (%d,%d) != renderer output logical (%d,%d)",
 			callSubWin.w, callSubWin.h, wantVoiceW, wantVoiceH)
 	}
-	if callSubWin.w != callWinVoiceW || callSubWin.h != callWinVoiceH {
+	_, _, voiceW, voiceH, _, _ := computeCallInitialBoundsFor(activeCall, callSubWin.openerWinID)
+	if callSubWin.w != voiceW || callSubWin.h != voiceH {
 		t.Fatalf("detached voice callSubWin size=(%d,%d), want (%d,%d)",
-			callSubWin.w, callSubWin.h, callWinVoiceW, callWinVoiceH)
+			callSubWin.w, callSubWin.h, voiceW, voiceH)
 	}
 	callSubWin.dirty = true
 	renderAllDirtySubWindows()
@@ -675,13 +687,14 @@ func TestCallR4DetachedSDL2WindowsAndProofPNGs(t *testing.T) {
 	}
 
 	// Verify upgrading an existing portrait 452x695 detached voice OS window to video
-	// resizes the OS window cleanly to 960x540 with matching renderer output and 0 black strips!
+	// resizes the OS window to the monitor-specific video size with matching renderer output and 0 black strips!
 	if err := activeCall.upgradeToVideo(); err != nil {
 		t.Fatalf("upgradeToVideo on detached voice callSubWin failed: %v", err)
 	}
-	if callSubWin.w != callWinDefaultW || callSubWin.h != callWinDefaultH {
+	_, _, videoW, videoH, _, _ := computeCallInitialBoundsFor(activeCall, callSubWin.openerWinID)
+	if callSubWin.w != videoW || callSubWin.h != videoH {
 		t.Fatalf("upgraded detached callSubWin size=(%d,%d), want (%d,%d)",
-			callSubWin.w, callSubWin.h, callWinDefaultW, callWinDefaultH)
+			callSubWin.w, callSubWin.h, videoW, videoH)
 	}
 	var upRW, upRH int32
 	if api.GetRendererOutputSize(callSubWin.renderer, &upRW, &upRH) != 0 || upRW <= 0 || upRH <= 0 {
@@ -693,7 +706,7 @@ func TestCallR4DetachedSDL2WindowsAndProofPNGs(t *testing.T) {
 	assertNoBlackEdgeStrips(t, upImg, "upgraded-voice-to-video")
 
 	// =========================================================================
-	// 2. Real Detached 960x540 Video Call OS Window (Cam ON + Muted Mic PTT Toast)
+	// 2. Real Detached Landscape Video Call OS Window (Cam ON + Muted Mic PTT Toast)
 	//    -> r4-call-video-cam-on.png
 	// =========================================================================
 	activeCall.hangup()
@@ -715,9 +728,9 @@ func TestCallR4DetachedSDL2WindowsAndProofPNGs(t *testing.T) {
 	if api.GetRendererOutputSize(callSubWin.renderer, &rw, &rh) != 0 || rw <= 0 || rh <= 0 {
 		t.Fatalf("GetRendererOutputSize failed on detached video callSubWin: %dx%d", rw, rh)
 	}
-	if callSubWin.w != callWinDefaultW || callSubWin.h != callWinDefaultH {
+	if callSubWin.w != videoW || callSubWin.h != videoH {
 		t.Fatalf("detached video callSubWin size=(%d,%d), want (%d,%d)",
-			callSubWin.w, callSubWin.h, callWinDefaultW, callWinDefaultH)
+			callSubWin.w, callSubWin.h, videoW, videoH)
 	}
 
 	// Inject vivid synthetic remote & self camera frames into the real mediaBridge surfaces.
@@ -738,7 +751,7 @@ func TestCallR4DetachedSDL2WindowsAndProofPNGs(t *testing.T) {
 	activeCall.muteMic()
 	activeCall.update()
 
-	// Mathematical overlap invariants on detached 960x540 bounds:
+	// Check overlap at the actual detached window dimensions:
 	withRenderTarget(callSubWin, func() {
 		bx, by, bw, bh := activeCall.bounds()
 		if bx != 0 || by != 0 || bw != callSubWin.w || bh != callSubWin.h {

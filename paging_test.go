@@ -122,19 +122,19 @@ func TestChooserLongLists(t *testing.T) {
 	for i := range 2000 {
 		name := fmt.Sprintf("Nhóm thử %04d", i)
 		groups.order = append(groups.order, i)
-		groups.rows = append(groups.rows, inbox.Row{ID: model.ID(strconv.Itoa(i + 1)), Name: name})
+		groups.rows = append(groups.rows, inbox.Row{ID: model.ID(strconv.Itoa(i + 1)), Name: name, At: int64(2000 - i)})
 		people = append(people, thread{name: name})
 	}
 	m := inbox.Message{ID: "45", Text: "Chào cả nhà"}
 	forwardMenu(m, 400, 550)
 	p := requireForwardDialog(t)
-	if len(p.matches) != 1999 || p.layout().rows() > 12 || len(menuItems) != 0 {
+	if len(p.matches) != 2000 || p.layout().rows() > 12 || len(menuItems) != 0 {
 		t.Fatal("unbounded or missing forward dialog")
 	}
 	for range 16 {
 		keyDown(1073741905, false)
 	}
-	if p.recipients[p.matches[p.at]].name != people[17].name {
+	if p.recipients[p.matches[p.at]].name != people[16].name {
 		t.Fatal("keyboard scrolling")
 	}
 	slices.Reverse(groups.order)

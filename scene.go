@@ -2917,6 +2917,10 @@ func chat() {
 		hits = nil
 		return
 	}
+	if selectedPopout() != nil {
+		drawInactiveChat()
+		return
+	}
 	v := people[selected]
 	r := split()
 

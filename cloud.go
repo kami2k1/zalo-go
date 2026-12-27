@@ -500,6 +500,7 @@ func fetchCloudRangeV2(ctx context.Context, c *zalo.Client, a *archive, id model
 		return cloudBatch{}, err
 	}
 	if a != nil {
+		batch.messages = a.afterDeletion(id, batch.messages)
 		if err := a.redact(ctx, id, batch.messages); err != nil {
 			return cloudBatch{}, err
 		}
@@ -559,6 +560,7 @@ func syncCloud(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fe
 		if err != nil {
 			return cur, total, err
 		}
+		b.messages = a.afterDeletion(id, b.messages)
 		if err = a.redact(ctx, id, b.messages); err != nil {
 			return cur, total, err
 		}

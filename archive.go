@@ -27,6 +27,9 @@ import (
 // An account has its own history and key. Only hashed identifiers, timestamps,
 // and the recall flag are used for indexing. Text and drafts are sealed.
 type archive struct {
+	membershipMu  sync.Mutex
+	membership    map[model.ID]bool
+	deletions     sync.Map // model.ID -> inbox.DeletionBoundary, published after commit
 	keepAll       atomic.Bool
 	owner         model.ID
 	db            *sql.DB
@@ -115,6 +118,7 @@ CREATE TABLE IF NOT EXISTS history(
 CREATE INDEX IF NOT EXISTS hist_page ON history(thread,ts DESC);
 CREATE TABLE IF NOT EXISTS preferences(k TEXT PRIMARY KEY, v BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS thread_keys(thread BLOB PRIMARY KEY,identity BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS thread_deletions(thread BLOB PRIMARY KEY,body BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS thread_unread(thread BLOB PRIMARY KEY,body BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS cloud_segments(
  thread BLOB NOT NULL,
@@ -334,6 +338,18 @@ func openArchive(root string, self model.ID) (*archive, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := a.readSetting(membershipPrefKey, &a.membership); err != nil {
+		clear(a.index[:])
+		readDB.Close()
+		db.Close()
+		return nil, err
+	}
+	if err := a.loadDeletions(); err != nil {
+		clear(a.index[:])
+		readDB.Close()
+		db.Close()
+		return nil, err
+	}
 	var keep bool
 	if e := a.readSetting(retentionKey, &keep); e != nil {
 		keep = true
@@ -481,50 +497,6 @@ func (a *archive) Forget(id model.ID, mid string) {
 	}
 }
 
-// ClearThreadHistory removes all local history and unread/checkpoint metadata
-// for a conversation after the server accepted DeleteConversation. The queue
-// is flushed first so a delayed archive write cannot resurrect the deleted
-// messages after this transaction commits.
-func (a *archive) ClearThreadHistory(id model.ID) error {
-	if a == nil || a.db == nil {
-		return errors.New("archive unavailable")
-	}
-	if err := a.Flush(); err != nil {
-		return err
-	}
-	tags := make(map[string][]byte, 2)
-	add := func(raw model.ID) {
-		v := strings.TrimSpace(raw.String())
-		if v == "" {
-			return
-		}
-		tag := a.tag(v)[:12:12]
-		tags[string(tag)] = tag
-	}
-	add(id)
-	add(model.ID(id.StripGroupPrefix()))
-	if len(tags) == 0 {
-		return errors.New("empty conversation id")
-	}
-	a.flushMu.Lock()
-	defer a.flushMu.Unlock()
-	tx, err := a.db.Begin()
-	if err != nil {
-		return err
-	}
-	rollback := func(e error) error {
-		_ = tx.Rollback()
-		return e
-	}
-	for _, tag := range tags {
-		for _, table := range []string{"history", "thread_unread", "thread_keys", "cloud_segments"} {
-			if _, err := tx.Exec("DELETE FROM "+table+" WHERE thread=?", tag); err != nil {
-				return rollback(err)
-			}
-		}
-	}
-	return tx.Commit()
-}
 func (a *archive) SetStatus(id model.ID, mid string, status inbox.DeliveryStatus) {
 	if mid != "" && status != inbox.StatusNone {
 		a.enqueue(record{id: id, msg: inbox.Message{ID: mid}, status: status})
@@ -933,6 +905,17 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 	indexed := map[model.ID]bool{}
 	var badges map[model.ID]*inbox.UnreadCheckpoint
 	for _, r := range batch {
+		if b, ok := a.deletion(r.id); ok {
+			if r.msg.ID != "" && r.status == inbox.StatusNone && b.Covers(r.msg.At, r.msg.ID) {
+				continue
+			}
+			if r.unread != nil && b.ID != "" && b.Covers(0, r.unread.Head) {
+				r.unread = nil
+				if r.msg.ID == "" {
+					continue
+				}
+			}
+		}
 		if r.unread != nil {
 			if badges == nil {
 				badges = make(map[model.ID]*inbox.UnreadCheckpoint)
@@ -999,7 +982,11 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 			if err := write(); err != nil {
 				return err
 			}
-			if _, err := tx.Exec("INSERT INTO history(thread,mid,ts,hidden,kind) VALUES(?,?,?,1,?) ON CONFLICT(thread,mid) DO UPDATE SET hidden=1,body=NULL", thread, mid, r.msg.At, kind); err != nil {
+			hidden := 1
+			if r.msg.DeletedForMe {
+				hidden = 2
+			}
+			if _, err := tx.Exec("INSERT INTO history(thread,mid,ts,hidden,kind) VALUES(?,?,?,?,?) ON CONFLICT(thread,mid) DO UPDATE SET hidden=MAX(history.hidden,excluded.hidden),body=NULL", thread, mid, r.msg.At, hidden, kind); err != nil {
 				return err
 			}
 			continue
@@ -1292,13 +1279,18 @@ func (a *archive) inspectHistory(ctx context.Context, id model.ID, list []inbox.
 	lookup := make(map[string][]match, len(list))
 	q := "SELECT mid,hidden FROM history WHERE thread=? AND "
 	if stored == nil {
-		q += "hidden=1 AND "
+		q += "hidden<>0 AND "
 	}
 	add := func(tag []byte, i int, original bool) {
 		args = append(args, tag)
 		lookup[string(tag)] = append(lookup[string(tag)], match{i, original})
 	}
+	cut, hasCut := a.deletion(id)
 	for i, m := range list {
+		if hasCut && cut.Covers(m.At, m.ID) {
+			list[i].Recall()
+			list[i].DeletedForMe = true
+		}
 		add(a.tag(m.ID), i, true)
 		if tag := a.globalTag(m); tag != nil {
 			add(tag, i, false)
@@ -1317,8 +1309,14 @@ func (a *archive) inspectHistory(ctx context.Context, id model.ID, list []inbox.
 			return e
 		}
 		for _, hit := range lookup[string(mid)] {
+			if hidden == 2 && !hit.original {
+				continue
+			}
 			if hidden != 0 {
 				list[hit.index].Recall()
+				if hidden == 2 {
+					list[hit.index].DeletedForMe = true
+				}
 			} else if stored != nil && hit.original {
 				stored[list[hit.index].ID] = true
 			}

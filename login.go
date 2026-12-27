@@ -714,6 +714,9 @@ func runLive(c *zalo.Client) {
 			}
 		}
 
+		if online.archive != nil {
+			online.recoverPhoneTransfer(phoneTransferForNetwork(online))
+		}
 		wg.Go(func() { loadGroups(sessionCtx, curClient, s); loadPinned(sessionCtx, curClient, s, pins) })
 		loop(sessionStop, false)
 

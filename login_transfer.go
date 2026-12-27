@@ -79,20 +79,24 @@ func (n *network) presentLoginTransfer(now time.Time) bool {
 		m.mu.Unlock()
 		return false
 	}
-	if screenLock.open() || n.directory.loading != nil || sheet != nil || modalTitle != "" || settingsModalOpen() || activeCall != nil || crop != nil {
+	if m.recoveryPending || screenLock.open() || n.directory.loading != nil || sheet != nil || modalTitle != "" || settingsModalOpen() || activeCall != nil || crop != nil {
 		m.loginHint.due = now.Add(time.Second)
 		m.mu.Unlock()
 		return false
 	}
 	m.loginHint = loginTransferHint{ts: h.ts}
 	m.mu.Unlock()
-	if m.Snapshot().State == TransferIdle {
-		if _, err := m.RecoverOrphanedState(); err != nil {
-			notice("Không thể kiểm tra phiên đồng bộ trước")
-			return true
+	if m.Snapshot().State == TransferIdle && m.needsRecovery() && n.wg != nil {
+		m.mu.Lock()
+		if m.loginHint.ts <= h.ts {
+			h.due = now.Add(100 * time.Millisecond)
+			m.loginHint = h
 		}
+		m.mu.Unlock()
+		n.recoverPhoneTransfer(m)
+		return true
 	}
-	if m.Snapshot().CanRetryAck {
+	if snap := m.Snapshot(); snap.CanRetryAck || snap.DisposePending || snap.ErrorCode == TransferErrRecoveryRead {
 		openPhoneTransferStatusSheet(m)
 		return true
 	}
@@ -133,17 +137,25 @@ func openPhoneProtocolSheet(m *PhoneTransferManager, source phoneSyncSource) {
 		return
 	}
 	snap := m.Snapshot()
-	if isActiveTransferState(snap.State) || snap.CanRetryAck {
+	if isActiveTransferState(snap.State) || snap.RecoveryPending || snap.DisposePending || snap.CanRetryAck || snap.ErrorCode == TransferErrRecoveryRead {
 		openPhoneTransferStatusSheet(m)
 		return
 	}
-	d := newSheet("Đồng bộ từ điện thoại", nil)
+	if m.needsRecovery() && online != nil && online.wg != nil && existingPhoneTransferForNetwork(online) == m {
+		online.recoverPhoneTransfer(m)
+		if m.Snapshot().RecoveryPending {
+			openPhoneTransferStatusSheet(m)
+			return
+		}
+	}
+	d := newSheet("Đồng bộ tin nhắn", nil)
 	d.add("icon-outline-sync", "Tự động", "Chọn phiên bản theo cấu hình của tài khoản", func() { startBackgroundPhoneTransferFrom(m, ModePhoneTransferAutomatic, source) })
 	addVersionChoices(d, m, source)
 }
 
 func addVersionChoices(d *deskSheet, m *PhoneTransferManager, source phoneSyncSource) {
 	addPhoneProtocolButtons(d, func(mode TransferMode) { startBackgroundPhoneTransferFrom(m, mode, source) })
+	m.addSavedPhoneResult(d, source)
 }
 
 func addPhoneProtocolButtons(d *deskSheet, start func(TransferMode)) {

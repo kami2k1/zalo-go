@@ -568,17 +568,11 @@ func TestR2OARecognitionGoldBadgeNoStrangerAndCloudHistory(t *testing.T) {
 			t.Fatal("OA thread rendered Stranger banner!")
 		}
 	}
-	// Even if a PhoneTransferManager is attached, OA MUST NOT show "Đồng bộ từ điện thoại".
-	_, _, _, mgr, _ := openTestTransferSetup(t, "777")
-	phoneTransferBindings.Store(online, &networkTransferBinding{mgr: mgr, unbind: func() {}})
-	t.Cleanup(func() { releasePhoneTransferForNetwork(online) })
-	if isPhoneTransferActionAvailableForSelected(groups) {
-		t.Fatal("OA thread must NOT offer 1-1 mobile sync divider!")
-	}
-	// Normal non-OA 1-1 DM (Quang Dev, slot 2) MUST offer mobile sync divider.
-	selected = 2
-	if !isPhoneTransferActionAvailableForSelected(groups) {
-		t.Fatal("non-OA 1-1 DM must offer 1-1 mobile sync divider")
+	// The fallback friend card must not be offered for an OA or bot.
+	online.hidden = knownHiddenState()
+	groups.older, groups.noOlder = -1, true
+	if friendStartEligible(groups, 0, 0) || friendStartEligible(groups, 1, 0) {
+		t.Fatal("friend card offered for OA/bot")
 	}
 
 	// 3. OA Cloud History enabled with isOA=1.
@@ -870,7 +864,7 @@ func TestR2MobileSyncV2V1KeyFormatAndUIClickTriggers(t *testing.T) {
 	}
 	closeSettingsModal()
 
-	// 5. Short 1-on-1 DM (< 32 messages) shows "Đồng bộ từ điện thoại" divider immediately with hand cursor!
+	// 5. A short local thread can show the friend card. It cannot prove full remote history.
 	W, H = 1000, 720
 	s := inbox.NewPrivate()
 	defer s.Close()
@@ -894,24 +888,19 @@ func TestR2MobileSyncV2V1KeyFormatAndUIClickTriggers(t *testing.T) {
 	selected = 0
 	groups.syncing = false
 	groups.read(-1)
-	if !groups.noOlder {
-		t.Fatal("short 1-on-1 DM (<32 msgs) must set groups.noOlder=true so mobile sync divider renders immediately")
+	if !groups.noOlder || !friendStartEligible(groups, 0, 2) {
+		t.Fatal("expected a short friend thread after local paging")
 	}
 	groups.drawChat(split(), H-composerHeight())
-	if timelinePhoneTransferRect.W == 0 {
-		t.Fatal("1-on-1 DM with 2 messages did not render clickable Đồng bộ từ điện thoại pill")
+	for _, d := range timelineDividers {
+		if d.kind == "phone_transfer" || d.kind == "oldest" {
+			t.Fatalf("unexpected divider: %+v", d)
+		}
 	}
-	cx := int(timelinePhoneTransferRect.X + timelinePhoneTransferRect.W/2)
-	cy := int(timelinePhoneTransferRect.Y + timelinePhoneTransferRect.H/2)
-	cur := resolveTimelineCursor(cx, cy)
-	if cur != sdlCursorHand {
-		t.Fatalf("cursor over Đồng bộ từ điện thoại pill = %d, want sdlCursorHand (%d)", cur, sdlCursorHand)
+	groups.syncing = true
+	if friendStartEligible(groups, 0, 2) {
+		t.Fatal("loading a page exposed the friend card")
 	}
-	// Clicking the pill opens the phone transfer UI sheet (never silent no-op).
-	if !timelineClick(cx, cy) || sheet == nil {
-		t.Fatalf("clicking Đồng bộ từ điện thoại pill did not open transfer sheet (sheet=%v)", sheet)
-	}
-	dismissSheet()
 }
 
 func TestR2OptimisticStickerEchoPreservesMetadata(t *testing.T) {

@@ -538,7 +538,7 @@ func TestP6ABubbleLinkNoHijackAvatar40Seen4SlotsFABAndMultiSelect(t *testing.T) 
 	if !ok || !bFirst.hasAvatar {
 		t.Fatalf("incoming avatar must remain visible in multi-select mode: %+v", bFirst)
 	}
-	// Verify button set: Sao chép, Chuyển tiếp, Tải về, Thu hồi, Xóa (NO "Lưu"!).
+	// Verify button set: Sao chép, Chia sẻ, Tải về, Thu hồi, Xóa (NO "Lưu"!).
 	btns := groups.selection.buttons()
 	labels := make([]string, len(btns))
 	for i, b := range btns {
@@ -547,7 +547,7 @@ func TestP6ABubbleLinkNoHijackAvatar40Seen4SlotsFABAndMultiSelect(t *testing.T) 
 			t.Fatalf("improvised Lưu button must be removed from multi-select toolbar: %+v", btns)
 		}
 	}
-	if len(btns) != 5 || labels[0] != "Sao chép" || labels[1] != "Chuyển tiếp" || labels[2] != "Tải về" || labels[3] != "Thu hồi" || labels[4] != "Xóa" {
+	if len(btns) != 5 || labels[0] != "Sao chép" || labels[1] != "Chia sẻ" || labels[2] != "Tải về" || labels[3] != "Thu hồi" || labels[4] != "Xóa" {
 		t.Fatalf("unexpected multi-select buttons: %v", labels)
 	}
 	// Clicking disabled "Tải về" (plain text messages have no media) must be a no-op (no toast!).

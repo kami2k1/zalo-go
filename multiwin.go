@@ -1903,6 +1903,14 @@ func callSubWindowTitle(a *callState) string {
 	return callWinDefaultTitle
 }
 
+// Keep 16:9 when the available area can contain it. Clamping only the
+// height to the 360px minimum distorted the initial size on narrow displays.
+func videoCallWindowSize(availW, availH int) (int, int) {
+	const minLandscapeW = (callWinMinH*16 + 8) / 9
+	width := min(max(minLandscapeW, availW/2), availW, availH*16/9)
+	return max(callWinMinW, width), max(callWinMinH, width*9/16)
+}
+
 func computeCallInitialBoundsFor(a *callState, openerWinID uint32) (x, y, w, h, minW, minH int) {
 	disp := 0
 	if api.GetWindowDisplayIndex != nil {
@@ -1936,20 +1944,7 @@ func computeCallInitialBoundsFor(a *callState, openerWinID uint32) (x, y, w, h, 
 				h = max(minH, availH)
 			}
 		} else {
-			w = max(600, availW/2)
-			h = max(300, w*9/16)
-			if w > availW {
-				w = max(minW, availW)
-			}
-			if h > availH {
-				h = max(minH, availH)
-			}
-			if w < minW {
-				w = minW
-			}
-			if h < minH {
-				h = minH
-			}
+			w, h = videoCallWindowSize(availW, availH)
 		}
 		x = int(usable.X) + max(0, (availW-w)/2)
 		y = int(usable.Y) + max(0, (availH-h)/2)

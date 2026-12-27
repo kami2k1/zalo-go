@@ -386,7 +386,10 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 	oldTick, hidden, minimized := transferStatusNextTick, windowHidden, windowMinimized
 	defer func() { transferStatusNextTick, windowHidden, windowMinimized = oldTick, hidden, minimized }()
 	W, H = 1100, 800
+	wasLive := live
+	live = false
 	initSDL(true)
+	live = wasLive
 	// A hidden SDL renderer is used for screenshots. Exercise the same
 	// scheduling path as a visible desktop window.
 	windowHidden, windowMinimized = false, false
@@ -455,7 +458,21 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 			api.onPullV1 = func(map[string]any) (json.RawMessage, error) { return handler(ModePhoneTransferV1) }
 			api.onRequestV2 = func(map[string]any) (json.RawMessage, error) { return handler(ModePhoneTransferV2) }
 			draw()
-			clickHit("sync:version:" + transferProtocol(mode))
+			clickHit("sync:phone2pc")
+			if sheet == nil {
+				t.Fatal("missing protocol picker")
+			}
+			clicked := false
+			for _, row := range sheet.rows {
+				if row.title == "Đồng bộ "+transferProtocol(mode) {
+					row.pick()
+					clicked = true
+					break
+				}
+			}
+			if !clicked {
+				t.Fatalf("missing %s choice", mode)
+			}
 			if sheet == nil || sheet != transferStatusSheetRef || settingsModalOpen() {
 				t.Fatal("no immediate status dialog")
 			}
@@ -511,11 +528,30 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 			fill(0, 0, W, H, theme.bg)
 			sheet.draw()
 			save("sync-pack-" + transferProtocol(mode))
+			if mode == ModePhoneTransferV2 {
+				m.mu.Lock()
+				m.mobileStatus = MobileStatusBypassConfirmed
+				m.waitStarted = time.Now().Add(-2 * time.Second)
+				m.waitDeadline = m.waitStarted.Add(10 * time.Second)
+				m.recordControlLocked("transfer_sync2", "transfer_status", "5")
+				m.mu.Unlock()
+				openPhoneTransferStatusSheet(m)
+				fill(0, 0, W, H, theme.bg)
+				sheet.draw()
+				if !strings.Contains(sheet.rows[0].title, "Không cần xác nhận") || !strings.Contains(sheet.rows[2].detail, "upload_batch") {
+					t.Fatal("V2 bypass must still wait for a batch")
+				}
+				save("sync-status-5")
+			}
 			m.mu.Lock()
 			m.setStateLocked(TransferFailed, TransferErrReceiveTimeout, "")
 			m.mu.Unlock()
 			openPhoneTransferStatusSheet(m)
-			if !transferStatusNextTick.IsZero() || !strings.Contains(sheet.rows[2].title, "10:00") {
+			expectedLimit := "10:00"
+			if mode == ModePhoneTransferV2 {
+				expectedLimit = "00:10"
+			}
+			if !transferStatusNextTick.IsZero() || !strings.Contains(sheet.rows[2].title, expectedLimit) {
 				t.Fatal("failed transfer kept ticking or hid the wait limit")
 			}
 			fill(0, 0, W, H, theme.bg)

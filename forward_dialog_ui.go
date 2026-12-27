@@ -9,8 +9,8 @@ import (
 	"zalo-go/internal/inbox"
 )
 
-// The CSS uses 40px conversation rows, a 190px selected pane and a 40px
-// preview thumbnail. Keep hit testing and painting on the same geometry.
+// PC renders a 40px conversation inside a 48px virtual row. Keep hit
+// testing, scrolling and painting on the same geometry.
 type forwardLayout struct {
 	x, y, w, h                                                                       int
 	close, search, labels, list, picked, clear, preview, caption, note, cancel, send rect
@@ -31,7 +31,7 @@ func (l forwardLayout) pickedRows() int { return max(1, (int(l.picked.H)-l.picke
 func (p *forwardDialog) layout() forwardLayout {
 	w, h := min(520, max(274, W-30)), min(656, max(324, H-28))
 	x, y := (W-w)/2, (H-h)/2
-	l := forwardLayout{x: x, y: y, w: w, h: h, rowH: 40}
+	l := forwardLayout{x: x, y: y, w: w, h: h, rowH: 48}
 	l.close = rr(x+w-44, y+4, 40, 40)
 	l.search = rr(x+16, y+58, w-32, sheetInputH)
 	topY := y + 102
@@ -40,16 +40,22 @@ func (p *forwardDialog) layout() forwardLayout {
 		if p.broadcast != nil {
 			n = 2
 		}
-		tw := min(84, (w-112)/n)
-		col := 0
+		avail := w - 32
+		space := min(avail-88, []int{0, 0, 172, 296}[n])
+		used := 0
 		for i := range l.tabs {
 			if p.broadcast != nil && i == 1 {
 				continue
 			}
-			l.tabs[i] = rr(x+13+col*tw, topY, tw, 34)
-			col++
+			tw := space / n
+			if n == 3 {
+				cuts := [4]int{0, space * 28 / 100, space * 73 / 100, space}
+				tw = cuts[i+1] - cuts[i]
+			}
+			l.tabs[i] = rr(x+16+used, topY, tw, 34)
+			used += tw
 		}
-		l.labels = rr(x+16+tw*n, topY, w-32-tw*n, 34)
+		l.labels = rr(x+16+used, topY, avail-used, 34)
 		topY += 38
 	}
 	foot := y + h - 60
@@ -76,6 +82,9 @@ func (p *forwardDialog) layout() forwardLayout {
 		}
 		l.labels.Y -= 10
 		topY -= 10
+		ph, gap = 30, 6
+	}
+	if bottom-ph-gap-topY < 40 && bottom-topY >= 76 {
 		ph, gap = 30, 6
 	}
 	if bottom-ph-gap-topY < 40 {
@@ -125,7 +134,7 @@ func (p *forwardDialog) draw(d *deskSheet) {
 	for i, r := range []rect{l.search, l.note} {
 		field := d
 		if p.noteFocus != (i == 1) {
-			field = &deskSheet{inputBlur: true, search: i == 0, hint: "Tìm kiếm", input: p.query}
+			field = &deskSheet{inputBlur: true, search: i == 0, hint: "Tìm kiếm...", input: p.query}
 			if i == 1 {
 				field.hint, field.input = p.noteHint(), p.note
 			}
@@ -133,7 +142,7 @@ func (p *forwardDialog) draw(d *deskSheet) {
 		field.drawEntry(sheetBounds{x: x, y: int(r.Y) - sheetInputY, w: w})
 	}
 	if l.tabs[0].W > 0 {
-		for i, label := range []string{"Gần đây", "Nhóm", "Bạn bè"} {
+		for i, label := range []string{"Gần đây", "Nhóm trò chuyện", "Bạn bè"} {
 			r := l.tabs[i]
 			if r.W == 0 {
 				continue
@@ -142,14 +151,16 @@ func (p *forwardDialog) draw(d *deskSheet) {
 			if i == p.tab || p.hovered(r) {
 				color = pal.accent
 			}
-			center(int(r.X+r.W/2), int(r.Y)+16, 14, label, color, 0)
+			center(int(r.X+r.W/2), int(r.Y)+16, 14, truncateText(label, max(1, int(r.W)-6), 14, 0), color, 0)
 			if i == p.tab {
 				fill(int(r.X)+4, int(r.Y+r.H)-2, int(r.W)-8, 2, pal.accent)
 			}
 		}
 		r := l.labels
 		label, color := "Phân loại", pal.sub
-		if l, ok := groups.accountLabelByID(p.label); ok {
+		if len(p.labels) > 0 {
+			label, color = fmt.Sprintf("%d thẻ", len(p.labels)), pal.accent
+		} else if l, ok := groups.accountLabelByID(p.label); ok {
 			label, color = resolveLabelText(l), pal.accent
 		}
 		if len(groups.accountLabels()) == 0 {
@@ -176,7 +187,7 @@ func (p *forwardDialog) draw(d *deskSheet) {
 			name, icon = fmt.Sprintf("Ảnh chụp màn hình · %d × %d", p.capture.w, p.capture.h), "chatbar-photo"
 		}
 		if len(p.items) > 1 {
-			name, icon = fmt.Sprintf("%d tin nhắn", len(p.items)), "Multicheck_24_Line"
+			name, icon = fmt.Sprintf("Chia sẻ %d tin nhắn", len(p.items)), "Multicheck_24_Line"
 			if p.kind == shareProduct {
 				name = fmt.Sprintf("%d sản phẩm", len(p.items))
 			}
@@ -196,16 +207,39 @@ func (p *forwardDialog) draw(d *deskSheet) {
 			}
 			left += sz + 10
 		}
-		if len(p.items) == 1 && p.withCaption && messageCaption(m) != "" && forwardCaptionMedia(m) {
-			name += " · " + messageCaption(m)
+		if len(p.items) == 1 && p.capture == nil && forwardCaptionMedia(m) {
+			card := m.Card()
+			var desc []string
+			if card.Size > 0 {
+				desc = append(desc, dataSize(card.Size))
+			}
+			if card.Width > 0 && card.Height > 0 {
+				desc = append(desc, fmt.Sprintf("%d × %d", card.Width, card.Height))
+			}
+			if p.withCaption {
+				if caption := messageCaption(m); caption != "" {
+					desc = append(desc, caption)
+				}
+			}
+			name = strings.Join(desc, " · ")
 		}
 		name = strings.Join(strings.Fields(name), " ")
-		str(left, ry+rh/2, 14, truncateText(name, rx+rw-left-12, 14, 0), pal.fg, 0)
+		lineY := ry + rh/2
+		if len(p.items) == 1 && p.capture == nil {
+			subtitle := forwardSubtitle(m)
+			if name == "" || rh < 48 && forwardCaptionMedia(m) {
+				name = subtitle
+			} else if rh >= 48 {
+				str(left, ry+rh/2-10, 13, truncateText(subtitle, rx+rw-left-12, 13, 1), pal.sub, 1)
+				lineY += 10
+			}
+		}
+		str(left, lineY, 14, truncateText(name, rx+rw-left-12, 14, 0), pal.fg, 0)
 	}
 	if l.caption.W > 0 {
 		cy := int(l.caption.Y) + 16
 		drawZaloToggle(x+16, cy, p.withCaption, p.busy())
-		str(x+61, cy, 14, "Gửi kèm chú thích", pal.fg, 0)
+		str(x+61, cy, 14, "Đính kèm mô tả", pal.fg, 0)
 	}
 	foot := y + h - 60
 	fill(x+1, foot, w-2, 1, pal.line)
@@ -243,6 +277,30 @@ func (p *forwardDialog) draw(d *deskSheet) {
 	}
 	box(int(l.send.X), int(l.send.Y), int(l.send.W), 36, sheetBtnR, sendBG)
 	center(int(l.send.X+l.send.W/2), foot+30, 16, d.ok, sendFG, 1)
+}
+
+func forwardSubtitle(m inbox.Message) string {
+	switch messageKind(m) {
+	case model.MsgTypePhoto:
+		return "Chia sẻ hình ảnh"
+	case model.MsgTypeVideo:
+		return "Chia sẻ video"
+	case model.MsgTypeVoice:
+		return "Chia sẻ tin nhắn thoại"
+	case model.MsgTypeGIF:
+		return "Chia sẻ GIF"
+	case model.MsgTypeSticker:
+		return "Chia sẻ sticker"
+	case model.MsgTypeFile:
+		return "Chia sẻ file"
+	case model.MsgTypeLink:
+		return "Chia sẻ link"
+	case model.MsgTypeContact:
+		return "Chia sẻ danh thiếp"
+	case model.MsgTypeLocation:
+		return "Chia sẻ vị trí"
+	}
+	return "Chia sẻ tin nhắn"
 }
 
 func forwardPreview(m inbox.Message) (string, string) {
@@ -301,7 +359,12 @@ func (p *forwardDialog) drawRecipients(l forwardLayout) {
 	p.first = min(p.first, max(0, len(p.matches)-l.rows()))
 	clipPush(x, y, w, h)
 	if len(p.matches) == 0 {
-		center(x+w/2, y+h/2, 14, "Không có kết quả", theme.sub, 0)
+		if p.query != "" && h >= 54 {
+			center(x+w/2, y+h/2-11, 14, truncateText("Không tìm thấy kết quả", w-12, 14, 1), theme.fg, 1)
+			center(x+w/2, y+h/2+11, 13, truncateText("Vui lòng thử lại từ khóa khác", w-12, 13, 0), theme.sub, 0)
+		} else {
+			center(x+w/2, y+h/2, 14, truncateText("Không tìm thấy kết quả", w-12, 14, 0), theme.sub, 0)
+		}
 	}
 	for j := p.first; j < min(len(p.matches), p.first+l.rows()); j++ {
 		id := p.matches[j]
@@ -309,7 +372,7 @@ func (p *forwardDialog) drawRecipients(l forwardLayout) {
 		ty := y + (j-p.first)*l.rowH
 		cy := ty + l.rowH/2
 		if p.hovered(rr(x, ty, w-6, l.rowH)) || j == p.at && !p.noteFocus && !p.hovered(r) {
-			box(x, ty, w-6, l.rowH, 4, theme.hover)
+			box(x, cy-min(40, l.rowH)/2, w-6, min(40, l.rowH), 4, theme.hover)
 		}
 		drawZaloCheckbox(x+4, cy, slices.Contains(p.picked, id), false, p.busy())
 		if t.slot < 0 || t.slot >= len(groups.rows) || groups.rows[t.slot].ID != id || hiddenChat(id) {
@@ -329,7 +392,7 @@ func (p *forwardDialog) drawPicked(l forwardLayout) {
 	x, y, w, h := int(r.X), int(r.Y), int(r.W), int(r.H)
 	box(x, y, w, h, 4, theme.field)
 	clipPush(x, y, w, h)
-	count := fmt.Sprintf("Đã chọn %d/%d", len(p.picked), p.recipientLimit())
+	count := fmt.Sprintf("Đã chọn: %d/%d", len(p.picked), p.recipientLimit())
 	if w < 166 {
 		count = fmt.Sprintf("%d/%d", len(p.picked), p.recipientLimit())
 	}
@@ -365,7 +428,7 @@ func (p *forwardDialog) focusInput(note bool) {
 		if note {
 			d.search, d.hint, d.input = false, p.noteHint(), p.note
 		} else {
-			d.search, d.hint, d.input = true, "Tìm kiếm", p.query
+			d.search, d.hint, d.input = true, "Tìm kiếm...", p.query
 		}
 	}
 	d.inputBlur = false
@@ -406,6 +469,27 @@ func (p *forwardDialog) labelMenu(r rect) {
 		return
 	}
 	var b menuBuilder
+	if p.broadcast == nil {
+		for idx, item := range labels {
+			id := item.ID
+			b.addMulti("", resolveLabelText(item), 0, slices.Contains(p.labels, id), true, func() {
+				if p.owner != sheet || p.busy() {
+					return
+				}
+				if i := slices.Index(p.labels, id); i >= 0 {
+					p.labels = slices.Delete(p.labels, i, i+1)
+				} else {
+					p.labels = append(p.labels, id)
+				}
+				if idx < len(menuMeta) {
+					menuMeta[idx].checked = slices.Contains(p.labels, id)
+				}
+				p.filter()
+			})
+		}
+		popupStyled(int(r.X), int(r.Y+r.H), b.items)
+		return
+	}
 	add := func(id int, name string) {
 		icon := ""
 		if id == p.label {

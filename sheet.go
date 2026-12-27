@@ -386,6 +386,7 @@ func (d *deskSheet) asyncFor(write bool, timeout time.Duration, fn func(context.
 		defer stop()
 		action, err := fn(ctx, c)
 		ch <- sheetReply{action, err}
+		wakeUI()
 	})
 }
 

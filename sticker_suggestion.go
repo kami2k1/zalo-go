@@ -2,64 +2,168 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/model"
 )
 
 const (
 	stickerSuggestionDelay  = 300 * time.Millisecond
-	stickerSuggestionHeight = 82
+	stickerSuggestionHeight = 84
 	stickerSuggestionTile   = 56
 	stickerSuggestionLimit  = 9
 )
 
-type stickerSuggestionResult struct {
-	gen      uint64
-	threadID model.ID
-	keyword  string
-	items    []stickerMeta
-	err      error
+type stickerDictionary struct {
+	keywords map[string]bool
+	words    int
 }
 
-// This state is owned by the SDL thread. Workers only publish immutable
-// results through ch, so a stale request cannot replace newer draft text.
+func parseStickerDictionary(raw json.RawMessage) stickerDictionary {
+	obj := boardObject(decodeObject(raw))
+	limit, _ := strconv.Atoi(field(obj, "word_search"))
+	d := stickerDictionary{keywords: make(map[string]bool), words: limit}
+	for _, word := range parseSuggestKeywords(raw) {
+		key := strings.ToLower(strings.TrimSpace(word))
+		d.keywords[key] = true
+		if limit <= 0 {
+			d.words = max(d.words, strings.Count(key, " ")+1)
+		}
+	}
+	return d
+}
+
+func stickerSuggestionKeyword(text string) string {
+	if strings.ContainsAny(text, "\r\n") {
+		return ""
+	}
+	s := strings.TrimSpace(text)
+	if strings.HasPrefix(s, "#") {
+		return ""
+	}
+	return strings.ToLower(s)
+}
+
+// Match the entire phrase locally. Only a key already supplied by the
+// service is eligible for the lookup request. Never upload arbitrary drafts.
+func (d stickerDictionary) match(phrase string) string {
+	if phrase == "" || strings.Count(phrase, " ")+1 > d.words {
+		return ""
+	}
+	if d.keywords[phrase] {
+		return phrase
+	}
+	if folded := searchFold(phrase); d.keywords[folded] {
+		return folded
+	}
+	return ""
+}
+
+type stickerCacheItem struct {
+	items []stickerMeta
+	until time.Time
+}
+type stickerSuggestionCache struct {
+	mu      sync.Mutex
+	dict    stickerDictionary
+	retry   time.Time
+	matches map[string]stickerCacheItem
+}
+
+func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phrase string) []stickerMeta {
+	s.mu.Lock()
+	d, retry := s.dict, s.retry
+	s.mu.Unlock()
+	if d.keywords == nil {
+		if time.Now().Before(retry) {
+			return nil
+		}
+		raw, err := c.Sticker.SuggestKeywords(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		d = parseStickerDictionary(raw)
+		s.mu.Lock()
+		if err != nil || len(d.keywords) == 0 {
+			s.retry = time.Now().Add(30 * time.Second)
+		} else {
+			s.dict = d
+		}
+		s.mu.Unlock()
+		if err != nil {
+			return nil
+		}
+	}
+	keyword := d.match(phrase)
+	if keyword == "" || ctx.Err() != nil {
+		return nil
+	}
+	s.mu.Lock()
+	cached, exists := s.matches[keyword]
+	s.mu.Unlock()
+	if exists && time.Now().Before(cached.until) {
+		return cached.items
+	}
+	raw, err := c.Sticker.SuggestStickers(ctx, keyword)
+	if err != nil || ctx.Err() != nil {
+		return nil
+	}
+	items := parseStickerMetaList(raw)
+	items = items[:min(len(items), stickerSuggestionLimit)]
+	items = hydrateStickerMeta(ctx, c, items, nil)
+	obj := boardObject(decodeObject(raw))
+	seconds, _ := strconv.Atoi(field(obj, "expired_time"))
+	if seconds > 0 && len(items) > 0 && ctx.Err() == nil {
+		s.mu.Lock()
+		if s.matches == nil {
+			s.matches = make(map[string]stickerCacheItem)
+		}
+		if len(s.matches) >= 128 {
+			for k, v := range s.matches {
+				if !v.until.After(time.Now()) {
+					delete(s.matches, k)
+				}
+			}
+			if len(s.matches) >= 128 {
+				for k := range s.matches {
+					delete(s.matches, k)
+					break
+				}
+			}
+		}
+		s.matches[keyword] = stickerCacheItem{items: items, until: time.Now().Add(time.Duration(min(seconds, 86400)) * time.Second)}
+		s.mu.Unlock()
+	}
+	return items
+}
+
 type stickerSuggestionState struct {
-	gen       uint64
-	threadID  model.ID
-	keyword   string
-	items     []stickerMeta
-	selected  int
-	pending   bool
-	inflight  bool
-	visible   bool
-	due       time.Time
-	cancel    context.CancelFunc
-	ch        chan stickerSuggestionResult
-	lastDraft string
+	owner            *network
+	threadID         model.ID
+	keyword          string
+	items            []stickerMeta
+	selected         int
+	pending, visible bool
+	due              time.Time
+	cancel           context.CancelFunc
+	ch               chan []stickerMeta
 }
 
 var stickerSuggestions stickerSuggestionState
 
-func stickerSuggestionKeyword(text string) string {
-	fields := strings.Fields(strings.TrimSpace(text))
-	if len(fields) == 0 {
-		return ""
-	}
-	keyword := strings.Trim(fields[len(fields)-1], ".,!?;:()[]{}\"'“”‘’·")
-	if len([]rune(keyword)) < 2 {
-		return ""
-	}
-	return keyword
-}
-
 func stickerSuggestionEligible() (model.ID, bool) {
-	if !settingsUI.prefs.SuggestSticker || local != nil || online == nil || online.c == nil || online.c.Sticker == nil || groups == nil || selected < 0 || selected >= len(groups.rows) || len(people) == 0 || selected >= len(people) || composerReadOnly() || groups.picking() || selectedBlocked() {
+	if !settingsUI.prefs.SuggestSticker || local != nil || online == nil || online.c == nil || online.c.Sticker == nil ||
+		focus != "draft" || isPopoutChatRenderTarget() || groups == nil || selected < 0 || selected >= len(groups.rows) || selected >= len(people) ||
+		sheet != nil || modalTitle != "" || composerReadOnly() || groups.picking() || selectedBlocked() || editor.composing() || replyTo != nil || composerTrayCount() != 0 {
 		return "", false
 	}
 	r := groups.rows[selected]
-	if r.Left || r.IsE2EE || r.ID == "" {
+	if r.Left || r.Blocked || r.IsE2EE || r.LastE2EE || r.ID == "" {
 		return "", false
 	}
 	return r.ID, true
@@ -69,203 +173,226 @@ func stickerSuggestionHide() {
 	if stickerSuggestions.cancel != nil {
 		stickerSuggestions.cancel()
 	}
-	stickerSuggestions.gen++
-	stickerSuggestions.threadID = ""
-	stickerSuggestions.keyword = ""
-	stickerSuggestions.items = nil
-	stickerSuggestions.selected = 0
-	stickerSuggestions.pending = false
-	stickerSuggestions.inflight = false
-	stickerSuggestions.visible = false
-	stickerSuggestions.due = time.Time{}
-	stickerSuggestions.cancel = nil
-	stickerSuggestions.lastDraft = ""
+	stickerSuggestions = stickerSuggestionState{selected: -1}
 }
-
-// Called after the editor updates the global draft. The desktop uses a 300ms
-// debounce before requesting sticker suggestions.
 func stickerSuggestionOnDraftChanged() {
+	if isPopoutChatRenderTarget() {
+		return
+	}
 	id, ok := stickerSuggestionEligible()
 	keyword := stickerSuggestionKeyword(draft)
 	if !ok || keyword == "" {
 		stickerSuggestionHide()
 		return
 	}
-	if stickerSuggestions.threadID == id && stickerSuggestions.keyword == keyword && stickerSuggestions.lastDraft == draft {
+	s := &stickerSuggestions
+	if s.owner == online && s.threadID == id && s.keyword == keyword {
 		return
 	}
-	if stickerSuggestions.cancel != nil {
-		stickerSuggestions.cancel()
-	}
-	stickerSuggestions.gen++
-	stickerSuggestions.threadID = id
-	stickerSuggestions.keyword = keyword
-	stickerSuggestions.items = nil
-	stickerSuggestions.selected = 0
-	stickerSuggestions.pending = true
-	stickerSuggestions.inflight = false
-	stickerSuggestions.visible = true
-	stickerSuggestions.due = time.Now().Add(stickerSuggestionDelay)
-	stickerSuggestions.cancel = nil
-	stickerSuggestions.lastDraft = draft
+	stickerSuggestionHide()
+	s.owner = online
+	s.threadID = id
+	s.keyword = keyword
+	s.pending = true
+	s.due = time.Now().Add(stickerSuggestionDelay)
 	wakeUI()
 }
 
-func (s *stickerSuggestionState) channel() chan stickerSuggestionResult {
-	if s.ch == nil {
-		s.ch = make(chan stickerSuggestionResult, 1)
-	}
-	return s.ch
-}
-
-func stickerSuggestionStart() {
-	if !stickerSuggestions.pending || stickerSuggestions.inflight || time.Now().Before(stickerSuggestions.due) {
-		return
+func (s *stickerSuggestionState) current() bool {
+	if s.owner == nil || s.owner != online {
+		return false
 	}
 	id, ok := stickerSuggestionEligible()
-	if !ok || id != stickerSuggestions.threadID || stickerSuggestionKeyword(draft) != stickerSuggestions.keyword {
-		stickerSuggestionHide()
-		return
-	}
-	parent := online.ctx
-	if parent == nil {
-		parent = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
-	stickerSuggestions.cancel = cancel
-	stickerSuggestions.inflight = true
-	stickerSuggestions.pending = false
-	gen, keyword := stickerSuggestions.gen, stickerSuggestions.keyword
-	c := online.c
-	ch := stickerSuggestions.channel()
-	go func() {
-		items, _, err := fetchStickerSuggestionCore(ctx, c, keyword)
-		cancel()
-		select {
-		case ch <- stickerSuggestionResult{gen: gen, threadID: id, keyword: keyword, items: items, err: err}:
-		default:
-		}
-		wakeUI()
-	}()
+	return ok && s.threadID == id && s.keyword == stickerSuggestionKeyword(draft)
 }
 
-func stickerSuggestionPoll() {
-	if _, ok := stickerSuggestionEligible(); !ok {
-		if stickerSuggestions.visible || stickerSuggestions.pending || stickerSuggestions.inflight {
-			stickerSuggestionHide()
-		}
-		return
+func stickerSuggestionPoll() bool {
+	s := &stickerSuggestions
+	if s.owner == nil {
+		return false
 	}
-	stickerSuggestionStart()
-	if stickerSuggestions.ch == nil {
-		return
+	if !s.current() {
+		had := s.visible
+		stickerSuggestionHide()
+		return had
+	}
+	if s.pending && !time.Now().Before(s.due) {
+		n, phrase := s.owner, s.keyword
+		parent := n.ctx
+		if parent == nil {
+			parent = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+		// One buffered channel per request means even a late, cancelled worker
+		// cannot consume the result slot of a newer draft.
+		ch := make(chan []stickerMeta, 1)
+		s.ch, s.cancel, s.pending = ch, cancel, false
+		c := n.c
+		worker := func() {
+			defer cancel()
+			ch <- n.suggest.fetch(ctx, c, phrase)
+			wakeUI()
+		}
+		if n.wg != nil {
+			n.wg.Go(worker)
+		} else {
+			go worker()
+		}
 	}
 	select {
-	case res := <-stickerSuggestions.ch:
-		if res.gen != stickerSuggestions.gen || res.threadID != stickerSuggestions.threadID || res.keyword != stickerSuggestions.keyword {
-			return
+	case items := <-s.ch:
+		s.ch, s.cancel = nil, nil
+		var panel stickerPanel
+		key := emojiAccountKey()
+		stickerSessionMu.Lock()
+		if entry := stickerSessionCache[key]; entry != nil {
+			panel.setRemovedStickers(entry.RemovedStickers)
 		}
-		stickerSuggestions.inflight = false
-		stickerSuggestions.cancel = nil
-		stickerSuggestions.items = res.items
-		if len(stickerSuggestions.items) > stickerSuggestionLimit {
-			stickerSuggestions.items = stickerSuggestions.items[:stickerSuggestionLimit]
+		stickerSessionMu.Unlock()
+		s.items = panel.filteredStickers(items)
+		s.visible = len(s.items) > 0
+		s.selected = -1
+		if !s.visible {
+			stickerSuggestionHide()
 		}
-		stickerSuggestions.selected = 0
-		stickerSuggestions.visible = len(stickerSuggestions.items) > 0
-		if res.err != nil && len(stickerSuggestions.items) == 0 {
-			stickerSuggestions.visible = false
-		}
+		return s.visible
 	default:
+		return false
 	}
 }
 
-func stickerSuggestionRect() rect {
+func stickerSuggestionRect() shellRect {
 	if W <= 0 || H <= 0 || groups == nil {
-		return rect{}
+		return shellRect{}
 	}
-	cl, right := chatLeft(), split()
-	width := right - cl - 16
-	if width < 120 {
-		return rect{}
+	x := chatLeft() + 8
+	w := min(split()-x-8, max(176, 20+len(stickerSuggestions.items)*stickerSuggestionTile))
+	y := H - composerHeight() - stickerSuggestionHeight - 6
+	if w < 100 || y < mainContentTopY()+headerH {
+		return shellRect{}
 	}
-	bottom := H - composerHeight()
-	return rr(cl+8, bottom-stickerSuggestionHeight-8, width, stickerSuggestionHeight)
+	return shellRect{x, y, w, stickerSuggestionHeight}
 }
-
-func stickerSuggestionContains(r rect, x, y int) bool {
-	return x >= int(r.X) && x < int(r.X+r.W) && y >= int(r.Y) && y < int(r.Y+r.H)
+func stickerSuggestionSize(r shellRect) int {
+	return min(len(stickerSuggestions.items), max(0, (r.W-16)/stickerSuggestionTile))
+}
+func suggestionTile(r shellRect, i int) shellRect {
+	return shellRect{r.X + 8 + i*stickerSuggestionTile, r.Y + 24, stickerSuggestionTile - 4, stickerSuggestionTile - 4}
+}
+func suggestionHit(x, y int) int {
+	r := stickerSuggestionRect()
+	for i := range stickerSuggestionSize(r) {
+		if suggestionTile(r, i).contains(x, y) {
+			return i
+		}
+	}
+	return -1
 }
 
 func drawStickerSuggestionStrip() {
-	stickerSuggestionPoll()
-	if !stickerSuggestions.visible {
+	s := &stickerSuggestions
+	if !s.visible || !s.current() {
 		return
 	}
 	r := stickerSuggestionRect()
-	if r.W <= 0 || r.H <= 0 {
+	if r.W <= 0 {
 		return
 	}
-	boxAlpha(int(r.X), int(r.Y), int(r.W), int(r.H), 10, theme.field, 248)
-	str(int(r.X)+12, int(r.Y)+20, pcFontSmall, "Gợi ý sticker", theme.fg, 0)
-	if stickerSuggestions.inflight || stickerSuggestions.pending {
-		str(int(r.X)+12, int(r.Y)+43, pcFontFootnote, "Đang tìm…", theme.soft, 0)
+	boxAlpha(r.X, r.Y, r.W, r.H, 10, theme.field, 250)
+	str(r.X+12, r.Y+13, pcFontSmall, "Gợi ý sticker", theme.fg, 0)
+	str(r.right()-30, r.Y+13, pcFontSmall, "×", theme.soft, 0)
+	for i := range stickerSuggestionSize(r) {
+		tile := suggestionTile(r, i)
+		if i == s.selected || tile.contains(pointerX, pointerY) {
+			box(tile.X, tile.Y, tile.W, tile.H, 8, theme.btnTonal)
+		}
+		drawStickerVisual(s.items[i], nil, tile.X+2, tile.Y+2, tile.W-4, wakeUI)
+	}
+}
+
+func sendSuggestedSticker(i int) {
+	s := &stickerSuggestions
+	if !s.visible || i < 0 || i >= stickerSuggestionSize(stickerSuggestionRect()) || !s.current() {
 		return
 	}
-	startX := int(r.X) + 10
-	for i, item := range stickerSuggestions.items {
-		x := startX + i*stickerSuggestionTile
-		if x+stickerSuggestionTile > int(r.X+r.W)-8 {
-			break
-		}
-		if i == stickerSuggestions.selected {
-			box(x, int(r.Y)+25, stickerSuggestionTile-4, stickerSuggestionTile-4, 8, theme.btnTonal)
-		}
-		drawStickerVisual(item, nil, x+2, int(r.Y)+27, stickerSuggestionTile-8, wakeUI)
+	if !sendStickerFromThread(selected, s.items[i]) {
+		return
 	}
+	id := s.threadID
+	stickerSuggestionHide()
+	draft = ""
+	editor = draftEditor{rtfMode: editor.rtfMode}
+	online.storeDraft(id, "", "")
+	online.resetTypingDebounce()
+	composerTyping.stopForSend(id)
+	resetComposerLinkPreview()
+	closeAllComposerPopovers()
+	groups.latest()
 }
 
 func stickerSuggestionClick(x, y int) bool {
-	stickerSuggestionPoll()
-	if !stickerSuggestions.visible {
+	if !stickerSuggestions.visible || !stickerSuggestions.current() {
 		return false
 	}
 	r := stickerSuggestionRect()
-	if !stickerSuggestionContains(r, x, y) {
+	if !r.contains(x, y) {
 		return false
 	}
-	if stickerSuggestions.inflight || stickerSuggestions.pending {
-		return true
-	}
-	idx := (x - int(r.X) - 10) / stickerSuggestionTile
-	if idx < 0 || idx >= len(stickerSuggestions.items) {
-		return true
-	}
-	stickerSuggestions.selected = idx
-	if sendStickerFromThread(selected, stickerSuggestions.items[idx]) {
+	if x >= r.right()-36 && y < r.Y+24 {
 		stickerSuggestionHide()
+		return true
+	}
+	if i := suggestionHit(x, y); i >= 0 {
+		sendSuggestedSticker(i)
 	}
 	return true
 }
-
 func stickerSuggestionKey(code int) bool {
-	if !stickerSuggestions.visible || stickerSuggestions.inflight || stickerSuggestions.pending || len(stickerSuggestions.items) == 0 {
+	s := &stickerSuggestions
+	if !s.current() {
 		return false
+	}
+	if code == 27 {
+		stickerSuggestionHide()
+		return true
+	}
+	if !s.visible {
+		return false
+	}
+	size := stickerSuggestionSize(stickerSuggestionRect())
+	if size == 0 {
+		return false
+	}
+	if s.selected >= size {
+		s.selected = -1
 	}
 	switch code {
 	case keyUpArrow:
-		stickerSuggestions.selected = (stickerSuggestions.selected + len(stickerSuggestions.items) - 1) % len(stickerSuggestions.items)
-		return true
-	case keyDownArrow:
-		stickerSuggestions.selected = (stickerSuggestions.selected + 1) % len(stickerSuggestions.items)
-		return true
-	case 13:
-		if sendStickerFromThread(selected, stickerSuggestions.items[stickerSuggestions.selected]) {
-			stickerSuggestionHide()
+		if s.selected < 0 {
+			s.selected = 0
 		}
 		return true
-	case 27:
-		stickerSuggestionHide()
+	case keyDownArrow:
+		if s.selected >= 0 {
+			s.selected = -1
+			return true
+		}
+	case keyLeft, keyRight:
+		if s.selected < 0 {
+			return false
+		}
+		step := 1
+		if code == keyLeft {
+			step = -1
+		}
+		s.selected = (s.selected + step + size) % size
+		return true
+	case 13:
+		if s.selected < 0 {
+			stickerSuggestionHide()
+			return false
+		}
+		sendSuggestedSticker(s.selected)
 		return true
 	}
 	return false

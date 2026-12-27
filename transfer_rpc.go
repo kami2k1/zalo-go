@@ -1,0 +1,71 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	zalo "github.com/kami2k1/zalo-api"
+)
+
+// Keep the numeric code for diagnostics, without copying server text, IDs or
+// response bodies into the report or the checkpoint.
+func (m *PhoneTransferManager) syncRPCError(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.syncRPCErrorLocked(op, err)
+}
+
+func (m *PhoneTransferManager) syncRPCErrorLocked(op string, err error) error {
+	var apiErr *zalo.APIError
+	switch {
+	case errors.As(err, &apiErr):
+		m.traceLocked(op+" · rejected", strconv.Itoa(apiErr.ErrorCode))
+		return &zalo.APIError{ServiceCode: apiErr.ServiceCode, ErrorCode: apiErr.ErrorCode}
+	case errors.Is(err, context.DeadlineExceeded):
+		m.traceLocked(op+" · timeout", "")
+	case errors.Is(err, context.Canceled):
+		m.traceLocked(op+" · cancelled", "")
+	default:
+		m.traceLocked(op+" · error", "")
+	}
+	return err
+}
+
+func (m *PhoneTransferManager) disposeV2(ctx context.Context, sessionID string, reason int, step string) error {
+	op := "WS 591 · " + step
+	m.traceCall(op)
+	_, err := m.api.SendSyncCommand(ctx, WSCmdSyncAckDeleteSession, map[string]any{
+		"data": map[string]any{"syncId": sessionID, "toDevice": zalo.SyncV2DeviceMobile, "reason": reason},
+	})
+	return m.syncRPCError(op, err)
+}
+
+func (m *PhoneTransferManager) closeIntermediateSession(ctx context.Context, sessionID string) error {
+	if err := m.disposeV2(ctx, sessionID, SyncDisposeSyncSuccess, "intermediate"); err != nil {
+		m.mu.Lock()
+		if cancelled := m.workerCancellationLocked(ctx); cancelled != nil {
+			m.mu.Unlock()
+			return cancelled
+		}
+		// Do not advance the cursor or advertise a final ACK for a partial import.
+		m.disposePending = true
+		m.interruptedAtMS = time.Now().UnixMilli()
+		m.mu.Unlock()
+		return &TransferError{Code: TransferErrSessionClose, Message: "intermediate session disposal failed", Err: err}
+	}
+	return nil
+}
+
+func (m *PhoneTransferManager) transferLabelLocked() string {
+	label := transferStatusLabel(m.state, m.errCode)
+	if m.state == TransferFailed && m.errCode == TransferErrServerRejected && m.requestErrorCode != 0 {
+		return fmt.Sprintf("%s · mã %d", label, m.requestErrorCode)
+	}
+	return label
+}

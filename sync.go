@@ -185,6 +185,7 @@ func extractOfflineFrameMsgIDs(payload json.RawMessage) []model.ID {
 }
 
 type network struct {
+	suggest           stickerSuggestionCache
 	broadcastUsage    *broadcastUsage
 	outbox            []pendingSend
 	outboxClock       int64
@@ -263,6 +264,7 @@ type network struct {
 	cloudUpdates    chan event.CloudUpdate
 	e2eeSignals     chan event.E2EESignal
 	syncStates      chan event.SyncState
+	friendCards     friendCardCache
 	aiControlPushes chan aiControlPush
 	netErrors       chan error
 	echoUpdates     chan echoNotice
@@ -308,6 +310,7 @@ type operation struct {
 	sticker          model.StickerItem
 	voice            []byte
 	action           string
+	encrypted        bool
 	id               model.ID
 	contact          model.ID
 	direct           bool
@@ -414,14 +417,14 @@ func decodeHistory(raw json.RawMessage, self, group model.ID) ([]inbox.Message, 
 	return page, true
 }
 func mergeHistory(page, old []inbox.Message) []inbox.Message {
-	if len(old) == 0 && len(page) < 2 {
+	if len(old) == 0 && len(page) < 2 && (len(page) == 0 || !page[0].DeletedForMe) {
 		return page
 	}
 	seen := make(map[string]bool, len(page)+len(old))
 	out := make([]inbox.Message, 0, len(page)+len(old))
 	for _, list := range [][]inbox.Message{page, old} {
 		for _, m := range list {
-			if m.ID != "" && seen[m.ID] {
+			if m.DeletedForMe || m.ID != "" && seen[m.ID] {
 				continue
 			}
 			seen[m.ID] = true
@@ -933,6 +936,7 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 		n.bindMu.Unlock()
 	}
 	if c != nil && c.Handle != nil {
+		n.listenReactionActivity(addSub)
 		n.listenCalls()
 		n.listenLiveAlerts(addSub)
 		n.listenActivity()
@@ -1035,7 +1039,7 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			}
 		}))
 		addSub(c.Handle.OnClearUnread(func(_ context.Context, v event.ClearUnread) {
-			if v.Subchat || n.closed.Load() {
+			if !v.HasMessageCursor() || n.closed.Load() {
 				return
 			}
 			v.Raw = nil
@@ -1570,6 +1574,7 @@ func (n *network) fetch() {
 			if cache == nil {
 				return true
 			}
+			batch.messages = cache.afterDeletion(id, batch.messages)
 			if err := cache.redact(ctx, id, batch.messages); err != nil {
 				r.cacheError = true
 				return false
@@ -1869,6 +1874,9 @@ drain:
 				changed = true
 			}
 		case v := <-n.clearUnreads:
+			if !v.HasMessageCursor() {
+				continue
+			}
 			id := activityID(v.ConvID, v.IsGroup)
 			n.markGeneration++
 			if id != "" {
@@ -1877,7 +1885,7 @@ drain:
 				}
 				if len(n.sharing.pending) > 0 {
 					for k := range n.sharing.pending {
-						if k.thread == id && (v.LastMsgID == "" || compareMID(n.sharing.pending[k].msg.Global.String(), v.LastMsgID.String()) <= 0) {
+						if k.thread == id && k.mid != "" && compareMID(k.mid.String(), v.LastMsgID.String()) <= 0 {
 							delete(n.sharing.pending, k)
 						}
 					}
@@ -1972,6 +1980,7 @@ drain:
 		case ev := <-n.connEvents:
 			if ev.connected {
 				if ev.reconnected {
+					n.sharing.reactions.reconcile = true
 					n.lastPreload = time.Time{}
 					n.sharing.keepAliveNext = now.Add(keepAliveInterval)
 					n.refreshPreviews()
@@ -2269,7 +2278,12 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 		} else {
 			notice("Đã bỏ ghim hội thoại")
 		}
-	case "delete", "undo":
+	case "delete":
+		if groups != nil && groups.store != nil {
+			groups.store.DeleteForMe(op.id, model.ID(op.m.ID))
+			groups.refresh()
+		}
+	case "undo":
 		if groups != nil && groups.store != nil {
 			groups.store.Recall(op.id, model.ID(op.m.ID))
 		}
@@ -2309,6 +2323,9 @@ func (n *network) tick() bool {
 	changed := n.pollHidden(now)
 	if !n.reloadBannerUntil.IsZero() && !now.Before(n.reloadBannerUntil) {
 		n.reloadBannerUntil = time.Time{}
+		changed = true
+	}
+	if n.friendCards.poll(now) {
 		changed = true
 	}
 	if n.pollSenderProfiles(now) {
@@ -2535,6 +2552,9 @@ drainReady:
 	return changed
 }
 func (n *network) submit(op operation) bool {
+	if op.action == "delete" || op.action == "deleteConversation" {
+		op.encrypted = op.encrypted || n.isE2EE(op.id)
+	}
 	if op.action == "forward" && !n.forwardDestinationsAllowed(op) {
 		notice("Có hội thoại không còn nhận được tin chuyển tiếp")
 		return false
@@ -2662,26 +2682,17 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		}
 		var err error
 		if op.direct {
-			_, err = c.Message.Delete(ctx, zalo.DeleteMsgReq{ToUID: resolveDirectPeer(c, op.id), MsgID: model.ID(m.ID), CliMsgID: m.ClientID, OwnerID: model.ID(m.UID), OnlyMe: 1})
+			_, err = c.Message.Delete(ctx, zalo.DeleteMsgReq{Encrypted: op.encrypted, ToUID: resolveDirectPeer(c, op.id), MsgID: model.ID(m.ID), CliMsgID: m.ClientID, OwnerID: model.ID(m.UID), OnlyMe: 1})
 		} else {
-			_, err = c.Group.DeleteMsg(ctx, zalo.GroupDeleteMsgReq{GroupID: op.id, MsgID: model.ID(m.ID), CliMsgID: m.ClientID, OwnerID: model.ID(m.UID), OnlyMe: 1})
+			_, err = c.Group.DeleteMsg(ctx, zalo.GroupDeleteMsgReq{Encrypted: op.encrypted, GroupID: op.id, MsgID: model.ID(m.ID), CliMsgID: m.ClientID, OwnerID: model.ID(m.UID), OnlyMe: 1})
 		}
 		return "", err
 	case "deleteConversation":
-		var err error
-		cliMsgID, globalMsgID := m.ClientID, m.GlobalID
-		if cliMsgID == "" {
-			cliMsgID = m.ID
+		last, ok := conversationWatermark(m)
+		if !ok {
+			return "", errors.New("missing last message author or IDs")
 		}
-		if globalMsgID == "" {
-			globalMsgID = m.ID
-		}
-		if op.direct {
-			_, err = c.Message.DeleteConversationWithIDs(ctx, resolveDirectPeer(c, op.id), cliMsgID, globalMsgID, 1)
-		} else {
-			_, err = c.Group.DeleteConversationWithIDs(ctx, op.id, cliMsgID, globalMsgID, 1)
-		}
-		return "", err
+		return "", deleteConversationRemote(ctx, c, op.id, op.direct, op.encrypted, last)
 	case "multiUndo":
 		if len(op.batch) == 0 {
 			return "", errors.New("empty multi-undo batch")

@@ -1063,7 +1063,7 @@ func TestTodoFullLifecyclePermissionsAndErrors(t *testing.T) {
 	// 5. Open detail -> Accept -> Complete -> Reopen -> Remind -> Edit -> Delete
 	taskDetail("101", accountTasks)
 	waitSheetPending(t)
-	if _, row := findSheetRow("Đi tới tin nhắn gốc"); row == nil {
+	if _, row := findSheetRow("Xem tin nhắn gốc"); row == nil {
 		t.Fatal("expected jump-to-original-message row on linked task")
 	}
 

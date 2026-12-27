@@ -66,57 +66,57 @@ type popoutChatTimelineState struct {
 }
 
 type popoutChatHitsState struct {
-	hits              []messageHit
-	visibleBottom     int
-	quotedHits        []quoteHit
-	reactionHits      []messageHit
-	quoteBoxes        []timelineQuoteBox
-	quickActions      []timelineQuickAction
-	quickReactHits    []timelineQuickReactHit
-	avatarHits        []timelineAvatarHit
-	senderHits        []timelineSenderHit
-	textBoxes         []timelineTextBox
-	textSel           timelineTextSelection
-	reactPopup        timelineReactPopupState
-	prevReactPopup    timelineReactPopupState
-	dividers          []timelineDividerRect
-	statusPills       []timelineStatusRect
-	bubbles           []timelineBubbleMeta
-	pinRect           rect
-	fabRect           rect
-	replyRect         rect
-	phoneTransferRect rect
-	unreadBelow       uint64
-	bannerStackRect   rect
-	bannerHits        []timelineBannerHit
-	activeBanners     []chatBannerKind
-	cardHits          []cardSubHit
-	cardHitsFrame     int
-	hoverX, hoverY    int
-	hasHover          bool
-	hoverGraceMsg     string
-	hoverGraceUntil   time.Time
-	uiHover           uiHoverTarget
-	hdrPaneX          int
-	hdrPaneW          int
-	hdrDrawW          int
-	hdrDrawInfoOpen   bool
-	hdrLastSlot       int
-	hdrBackRect       rect
-	hdrAvatarRect     rect
-	hdrE2EERect       rect
-	hdrTitleRect      rect
-	hdrTitleEditRect  rect
-	hdrMemberRect     rect
-	hdrLabelRect      rect
-	hdrActionRects    []headerActionBtn
-	hdrMemberTooltip  string
-	hdrMemberIsMut    bool
-	hdrLabelTooltip   string
-	hdrHoverX         int
-	hdrHoverY         int
-	hdrHasHover       bool
-	hdrPressedKey     string
+	hits             []messageHit
+	visibleBottom    int
+	quotedHits       []quoteHit
+	reactionHits     []messageHit
+	quoteBoxes       []timelineQuoteBox
+	quickActions     []timelineQuickAction
+	quickReactHits   []timelineQuickReactHit
+	avatarHits       []timelineAvatarHit
+	senderHits       []timelineSenderHit
+	textBoxes        []timelineTextBox
+	textSel          timelineTextSelection
+	reactPopup       timelineReactPopupState
+	prevReactPopup   timelineReactPopupState
+	dividers         []timelineDividerRect
+	statusPills      []timelineStatusRect
+	bubbles          []timelineBubbleMeta
+	pinRect          rect
+	fabRect          rect
+	replyRect        rect
+	friendPhotos     []friendPhotoHit
+	unreadBelow      uint64
+	bannerStackRect  rect
+	bannerHits       []timelineBannerHit
+	activeBanners    []chatBannerKind
+	cardHits         []cardSubHit
+	cardHitsFrame    int
+	hoverX, hoverY   int
+	hasHover         bool
+	hoverGraceMsg    string
+	hoverGraceUntil  time.Time
+	uiHover          uiHoverTarget
+	hdrPaneX         int
+	hdrPaneW         int
+	hdrDrawW         int
+	hdrDrawInfoOpen  bool
+	hdrLastSlot      int
+	hdrBackRect      rect
+	hdrAvatarRect    rect
+	hdrE2EERect      rect
+	hdrTitleRect     rect
+	hdrTitleEditRect rect
+	hdrMemberRect    rect
+	hdrLabelRect     rect
+	hdrActionRects   []headerActionBtn
+	hdrMemberTooltip string
+	hdrMemberIsMut   bool
+	hdrLabelTooltip  string
+	hdrHoverX        int
+	hdrHoverY        int
+	hdrHasHover      bool
+	hdrPressedKey    string
 }
 
 type hoverTooltipSnap struct {
@@ -357,7 +357,7 @@ func isThreadFocusedInAnyWindow(id model.ID) bool {
 	if id == "" {
 		return false
 	}
-	if mainWindowFocused() && groups != nil && selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == id {
+	if mainWindowFocused() && selectedPopout() == nil && groups != nil && selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == id {
 		return true
 	}
 	for _, pc := range popoutChats {
@@ -513,7 +513,7 @@ func openPopoutChat(threadID model.ID) *popoutChatWindow {
 		return nil
 	}
 	slot := slotByThreadID(threadID)
-	if slot < 0 || slot >= len(groups.rows) || slot >= len(people) {
+	if slot < 0 || slot >= len(groups.rows) || slot >= len(people) || groups.rows[slot].Left {
 		return nil
 	}
 	if online != nil && !chatAccess(threadID) {
@@ -565,6 +565,7 @@ func openPopoutChat(threadID model.ID) *popoutChatWindow {
 
 	pc := newPopoutChatWindow(sub, threadID, slot, name, x, y)
 	initPopoutChatState(pc)
+	takeSelectedComposer(pc)
 
 	popoutChats = append(popoutChats, pc)
 	popoutLastCascadeX, popoutLastCascadeY = x, y
@@ -583,9 +584,10 @@ func initPopoutChatState(pc *popoutChatWindow) {
 	pc.tl.incomingAtBottom = row.Incoming
 
 	if local != nil {
+		wasSelected := pc.slot == selected
 		withChildChatContext(pc, func() {
 			local.loadPage()
-			if pc.slot != selected {
+			if !wasSelected {
 				if d := local.drafts[pc.slot]; d != "" {
 					openDraft(d, "")
 				}
@@ -629,10 +631,6 @@ func initPopoutChatState(pc *popoutChatWindow) {
 // own active draft or selection.
 func flushPopoutChatDraft(pc *popoutChatWindow) {
 	if pc == nil || pc.threadID == "" {
-		return
-	}
-	hasDraft := strings.TrimSpace(pc.comp.draft) != ""
-	if !hasDraft {
 		return
 	}
 	if online != nil {
@@ -705,6 +703,7 @@ func closePopoutChat(pc *popoutChatWindow) {
 	}
 
 	flushPopoutChatDraft(pc)
+	returnSelectedComposer(pc)
 
 	if pc.comp.hoverTooltip.wakeTim != nil {
 		pc.comp.hoverTooltip.wakeTim.Stop()
@@ -760,6 +759,9 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		pc.slot = slotByThreadID(pc.threadID)
 	}
 
+	prevChildContext := childChatContext
+	childChatContext = pc
+	defer func() { childChatContext = prevChildContext }()
 	// Save Main Window shell/selection/overlay state.
 	prevSelected := selected
 	prevInfoOpen := infoOpen
@@ -768,6 +770,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	prevContactsOnly := contactsOnly
 	prevSocial := social
 	prevModalTitle := modalTitle
+	prevDangerDialog := dangerDialog
 	prevModalText := modalText
 	prevModalAction := modalAction
 	prevModalOffset := modalOffset
@@ -863,7 +866,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	prevPinRect := timelinePinRect
 	prevFabRect := timelineFabRect
 	prevReplyRect := timelineReplyRect
-	prevPhoneTransferRect := timelinePhoneTransferRect
+	prevFriendPhotos := timelineFriendPhotos
 	prevUnreadBelow := timelineUnreadBelow
 	prevBannerStackRect := timelineBannerStackRect
 	prevBannerHits := timelineBannerHits
@@ -942,6 +945,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	contactsOnly = false
 	social = nil
 	modalTitle, modalText, modalAction, modalOffset = "", "", nil, 0
+	dangerDialog = nil
 	crop = nil
 	settings = false
 	filter = false
@@ -1009,7 +1013,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	timelinePinRect = pc.hits.pinRect
 	timelineFabRect = pc.hits.fabRect
 	timelineReplyRect = pc.hits.replyRect
-	timelinePhoneTransferRect = pc.hits.phoneTransferRect
+	timelineFriendPhotos = pc.hits.friendPhotos
 	timelineUnreadBelow = pc.hits.unreadBelow
 	timelineBannerStackRect = pc.hits.bannerStackRect
 	timelineBannerHits = pc.hits.bannerHits
@@ -1133,7 +1137,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		pc.hits.pinRect = timelinePinRect
 		pc.hits.fabRect = timelineFabRect
 		pc.hits.replyRect = timelineReplyRect
-		pc.hits.phoneTransferRect = timelinePhoneTransferRect
+		pc.hits.friendPhotos = timelineFriendPhotos
 		pc.hits.unreadBelow = timelineUnreadBelow
 		pc.hits.bannerStackRect = timelineBannerStackRect
 		pc.hits.bannerHits = timelineBannerHits
@@ -1223,6 +1227,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 			openedMainOverlay = true
 		} else {
 			modalTitle = prevModalTitle
+			dangerDialog = prevDangerDialog
 			modalText = prevModalText
 			modalAction = prevModalAction
 			modalOffset = prevModalOffset
@@ -1313,7 +1318,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		timelinePinRect = prevPinRect
 		timelineFabRect = prevFabRect
 		timelineReplyRect = prevReplyRect
-		timelinePhoneTransferRect = prevPhoneTransferRect
+		timelineFriendPhotos = prevFriendPhotos
 		timelineUnreadBelow = prevUnreadBelow
 		timelineBannerStackRect = prevBannerStackRect
 		timelineBannerHits = prevBannerHits

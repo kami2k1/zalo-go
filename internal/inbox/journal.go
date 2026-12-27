@@ -127,8 +127,10 @@ func decodeStatusByte(b byte) DeliveryStatus {
 // Omit empty fields from encrypted history. Default JSON names preserve
 // the ability to read older records that contained every field.
 type Message struct {
+	DeletedForMe bool `json:"-"`
 	// Pending sends are view-only until a core receipt supplies a server ID.
 	LocalID, SendState                     string         `json:"-"`
+	LastPeerReaction                       string         `json:"-"`
 	ReactionCount                          int            `json:"-"`
 	ID, Sender, UID, ClientID, Text, Extra string         `json:",omitempty"`
 	GlobalID, ThreadID                     string         `json:",omitempty"`

@@ -175,6 +175,10 @@ func (d *sampleDB) exec(q string, args ...any) bool {
 	return true
 }
 func (d *sampleDB) saveDraft() {
+	if pc := selectedPopout(); pc != nil {
+		withChildChatContext(pc, d.saveDraft)
+		return
+	}
 	if selected < 0 {
 		return
 	}

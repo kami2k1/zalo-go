@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -1218,6 +1219,94 @@ func TestMultiWinPopoutMediaDockPollAndDismissStayOnMainRenderer(t *testing.T) {
 	for _, r := range destroyRenderers {
 		if r != mainRend {
 			t.Fatalf("gifPanel.close() destroyed GIF texture on renderer 0x%x, want Main 0x%x", r, mainRend)
+		}
+	}
+}
+
+func TestMainInactiveWhileChildOwnsConversation(t *testing.T) {
+	resetMultiWinTestState(t)
+	mainWinID = 1
+	forceMultiWindowForTest = true
+	installMockPopoutFactory(t, 1800)
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.DescribeFriend("101", "An", "")
+	s.DescribeFriend("102", "Bình", "")
+	installGroups(s, 2)
+	online = &network{current: "u101", hidden: knownHiddenState(), drafts: map[model.ID]string{}}
+	windowFocused, windowHidden, windowMinimized = true, false, false
+	activeNavTab = TabMessages
+	live = true
+	selected = 0
+	focus = "draft"
+	draft = "Nháp gốc"
+	pc := openPopoutChat("u101")
+	if pc == nil || pc.comp.draft != "Nháp gốc" || selectedPopout() != pc || !composerReadOnly() {
+		t.Fatal("child did not acquire the selected editor")
+	}
+	pc.sub.focused = false
+	if mainChatExposed() || isThreadFocusedInAnyWindow("u101") {
+		t.Fatal("covered main chat treated as exposed")
+	}
+	if _, ok := online.focusedReadView(); ok {
+		t.Fatal("inactive window can acknowledge a message")
+	}
+	withChildChatContext(pc, func() {
+		if selectedPopout() != nil || composerReadOnly() {
+			t.Fatal("editor blocked in child")
+		}
+		draft = "Nháp sửa ở cửa sổ riêng"
+	})
+	online.saveDraft("u101", draft)
+	if online.drafts["u101"] != pc.comp.draft {
+		t.Fatal("main autosave overwrote child draft")
+	}
+	choose(1)
+	if selectedPopout() != nil {
+		t.Fatal("different conversation covered")
+	}
+	choose(0)
+	pc.sub.hidden, pc.sub.minimized = true, true
+	g := inactiveChatGeometry()
+	if !clickOpts(g.child.X+12, g.child.Y+16, 1, false) || pc.sub.hidden || pc.sub.minimized || len(popoutChats) != 1 {
+		t.Fatal("focus action lost target")
+	}
+	if !clickOpts(g.here.X+12, g.here.Y+16, 1, false) || len(popoutChats) != 0 || draft != "Nháp sửa ở cửa sổ riêng" || selected != 0 {
+		t.Fatalf("return to main failed draft=%q selected=%d", draft, selected)
+	}
+	pc = openPopoutChat("u101")
+	pc.comp.draft = ""
+	closePopoutChat(pc)
+	if online.drafts["u101"] != "" || draft != "" {
+		t.Fatal("child-cleared draft resurrected on return")
+	}
+}
+
+func TestInactiveWindowSDL(t *testing.T) {
+	if os.Getenv("TEST_GPU") != "1" {
+		t.Skip("SDL required")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	resetMultiWinTestState(t)
+	live = false
+	initSDL(true)
+	defer shutdown()
+	oldW, oldH := W, H
+	defer func() { W, H = oldW, oldH }()
+	for _, sz := range [][2]int{{1100, 800}, {820, 560}, {470, 450}, {375, 370}} {
+		W, H = sz[0], sz[1]
+		compactShowChat = true
+		fill(0, 0, W, H, theme.bg)
+		drawInactiveChat()
+		g := inactiveChatGeometry()
+		if g.child.X < chatLeft() || g.here.Y+g.here.H > H || g.here.X+g.here.W > W || g.child.Y+g.child.H > g.here.Y {
+			t.Fatalf("controls clipped at %v %+v", sz, g)
+		}
+		if W == 1100 {
+			if folder := os.Getenv("ZALO_SYNC_PREVIEW_DIR"); folder != "" {
+				snap(filepath.Join(folder, "inactive-window.png"))
+			}
 		}
 	}
 }

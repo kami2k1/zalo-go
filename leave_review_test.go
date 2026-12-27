@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +36,9 @@ func TestLeaveSelectedGroupSkipsHiddenReplacement(t *testing.T) {
 	markLeft("g11")
 	if selected < 0 || groups.rows[selected].ID != "33" {
 		t.Fatalf("replacement must be accessible, got selected=%d current=%s", selected, online.current)
+	}
+	if online.passiveRestore != "33" {
+		t.Fatal("automatic replacement could mark an unopened chat seen")
 	}
 	if sheet != nil || modalAction != nil {
 		t.Fatal("leaving a group must not open another conversation's hidden-PIN dialog")
@@ -134,5 +138,120 @@ func TestMyDocumentsRecallMatchesPCMenu(t *testing.T) {
 	}
 	if !canDeleteForMe(m) || !canRecallMessage(m, inbox.Row{ID: "u300", Direct: true}, now) {
 		t.Fatal("Cloud restriction removed delete or normal-chat recall")
+	}
+}
+
+func TestLeaveEmptyGroupPersistsAndRejoinRespectsLiveChanges(t *testing.T) {
+	dir := t.TempDir()
+	open := func() (*archive, *inbox.Store) {
+		a, err := openArchive(dir, "77")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := inbox.NewPrivate()
+		s.SetSink(a)
+		return a, s
+	}
+	a, s := open()
+	s.Describe("55", "Empty group", 6)
+	s.SetLeft("g55", true)
+	s.ConfirmJoined("55")
+	if !s.Left("55") {
+		t.Fatal("stale directory undid live leave")
+	}
+	s.Close()
+	if err := a.close(); err != nil {
+		t.Fatal(err)
+	}
+	a, s = open()
+	if !s.Left("55") {
+		t.Fatal("restart restored a departed empty group")
+	}
+	s.RestorePreview("55", "old name", false, inbox.Message{At: 10, ID: "42", Text: "old"})
+	s.Pin("55", true)
+	rows, _, _ := s.Snapshot(nil, nil)
+	if !rows[0].Left || rows[0].Pinned {
+		t.Fatal("late preview or pin undid leave")
+	}
+	s.ConfirmJoined("55")
+	if s.Left("55") {
+		t.Fatal("confirmed rejoin from new directory ignored")
+	}
+	s.Close()
+	if err := a.close(); err != nil {
+		t.Fatal(err)
+	}
+	a, s = open()
+	defer a.close()
+	defer s.Close()
+	s.RestorePreview("55", "old name", true, inbox.Message{At: 10, ID: "42", Text: "old"})
+	if s.Left("55") {
+		t.Fatal("rejoin overwritten by stale directory")
+	}
+}
+
+func TestLeftGroupCannotReopenFromAnOldSearchOrPopout(t *testing.T) {
+	testSocialState(t)
+	online = &network{current: "11", hidden: knownHiddenState()}
+	s := leaveReviewStore(t, "11", "22", "33")
+	installGroups(s, 3)
+	gs := globalSearchState{}
+	query = "Nhóm"
+	gs.recompute(true)
+	old := globalSearchContact{slot: 1, id: "22", name: "Nhóm 22"}
+	markLeft("22")
+	gs.recompute(false)
+	for _, c := range gs.contacts {
+		if c.id == "22" {
+			t.Fatal("left group appears as an available search destination")
+		}
+	}
+	gs.openContact(old)
+	choose(1)
+	if selected != 0 || online.current != "11" || openPopoutChat("22") != nil {
+		t.Fatal("stale search or popout reopened a departed group")
+	}
+	gs.messages = []globalSearchMsg{{slot: 1, thread: "22"}, {slot: 2, thread: "33"}}
+	gs.files = []searchFileHit{{thread: "22"}, {thread: "33"}}
+	gs.filterHistoryResults()
+	if len(gs.files) != 1 || gs.files[0].thread != "33" || len(gs.messages) != 1 || gs.messages[0].thread != "33" {
+		t.Fatal("late archive results included a departed group")
+	}
+}
+func TestGlobalSearchCancelsSupersededArchiveScans(t *testing.T) {
+	testSocialState(t)
+	a, err := openArchive(t.TempDir(), "77")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	n := &network{ctx: t.Context(), wg: &sync.WaitGroup{}, hidden: knownHiddenState(), archive: a}
+	online = n
+	s := leaveReviewStore(t, "11", "22")
+	installGroups(s, 2)
+	gs := globalSearchState{}
+	defer func() { gs.stopLookup(); n.wg.Wait() }()
+	query = "một"
+	gs.recompute(true)
+	first := gs.asyncCh
+	if first == nil || gs.asyncCancel == nil {
+		t.Fatal("lookup not started")
+	}
+	groups.rev++
+	gs.recompute(false)
+	if gs.asyncCh != first {
+		t.Fatal("ordinary inbox refresh restarted an active query")
+	}
+	query = "hai"
+	gs.recompute(false)
+	if gs.asyncCh == first || gs.asyncCh == nil {
+		t.Fatal("search reused a superseded worker")
+	}
+	second := gs.asyncCh
+	query = ""
+	gs.recompute(false)
+	n.wg.Wait()
+	if gs.asyncRunning || gs.asyncCh != nil || len(first) > 0 || len(second) > 0 || gs.poll() {
+		t.Fatal("cleared search continued scanning or displayed stale results")
 	}
 }

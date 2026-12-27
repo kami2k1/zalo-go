@@ -1017,7 +1017,7 @@ func TestLibraryJumpToOriginalMessageAndSDLTabs(t *testing.T) {
 		t.Fatalf("expected link row, got %d rows", len(sheet.rows))
 	}
 	sheet.selectAt(1) // opens item action sheet
-	if sheet == nil || len(sheet.rows) == 0 || sheet.rows[0].title != "Đi tới tin nhắn gốc" {
+	if sheet == nil || len(sheet.rows) == 0 || sheet.rows[0].title != "Xem tin nhắn gốc" {
 		t.Fatalf("expected jump-to-original action first, got %+v", sheet.rows)
 	}
 	sheet.selectAt(0) // jumpMessage(0, "44", "502", ...)

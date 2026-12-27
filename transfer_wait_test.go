@@ -201,7 +201,8 @@ func TestV2ActivityCannotDisplaceConfirmationOrRenewWait(t *testing.T) {
 		t.Fatal("duplicate idle changed the deadline")
 	}
 	status("1")
-	if s := m.Snapshot(); s.WaitDeadlineMS <= time.Now().Add(5*time.Second).UnixMilli() || !s.MobileConfirmed {
+	end, _ := ctx.Deadline()
+	if s := m.Snapshot(); s.WaitDeadlineMS != end.UnixMilli() || s.WaitDeadlineMS <= paused || !s.MobileConfirmed {
 		t.Fatalf("resume did not start a fresh batch deadline: %+v original=%d", s, original.UnixMilli())
 	}
 	m.finishTransferWait()
@@ -272,5 +273,217 @@ func TestSyncConfirmationDoesNotDependOnSDLQueue(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("full UI queue blocked a phone confirmation")
+	}
+}
+
+func TestStartupRecoveryIsAsyncRetainsFailedCleanupAndCanRetry(t *testing.T) {
+	_, store, api, m, _ := openTestTransferSetup(t, "10001")
+	cp := TransferCheckpoint{SessionID: "sensitive-session", AccountID: "10001", Mode: ModePhoneTransferV2, State: TransferReceiving,
+		ReceivedBytes: 159, ReceivedChunks: map[int]string{0: "sensitive-tag"}, Confirmed: true,
+		LastSignal: "transfer_sync2/transfer_status", LastSignalCode: "5", LastSignalMS: 14057, UpdatedAtMS: 15001}
+	if err := store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	api.onSendWS = func(cmd uint16, p map[string]any) (json.RawMessage, error) {
+		if cmd != 591 {
+			t.Errorf("unexpected command %d", cmd)
+		}
+		close(started)
+		<-release
+		return nil, errors.New("offline")
+	}
+	n := &network{ctx: t.Context(), wg: &sync.WaitGroup{}}
+	n.recoverPhoneTransfer(m)
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("recovery never ran")
+	}
+	if !m.Snapshot().RecoveryPending {
+		t.Error("no visible recovery phase")
+	}
+	if _, _, ok := m.reserveTransferStart(t.Context(), ModePhoneTransferV2); ok {
+		t.Error("allowed overlapping transfer during cleanup")
+	}
+	n.recoverPhoneTransfer(m)
+	close(release)
+	n.wg.Wait()
+	snap := m.Snapshot()
+	if snap.State != TransferFailed || !snap.DisposePending || snap.InterruptedAtMS != 15001 || snap.ReceivedBytes != 159 || snap.ReceivedChunks != 1 || snap.LastControlCode != "5" || !snap.MobileConfirmed {
+		t.Fatalf("lost saved state %+v", snap)
+	}
+	if strings.Contains(m.transferReport(), "sensitive-") || !strings.Contains(m.transferReport(), "cleanup_pending=true") {
+		t.Fatal("diagnostics either leaked data or hid cleanup failure")
+	}
+	var saved TransferCheckpoint
+	if err := store.ReadTransferCheckpoint(transferStatePrefKey, &saved); err != nil || !saved.DisposePending {
+		t.Fatalf("cleanup not persisted: %v", err)
+	}
+	if _, _, ok := m.reserveTransferStart(t.Context(), ModePhoneTransferV2); ok {
+		t.Fatal("new session would overwrite pending cleanup")
+	}
+	api.onSendWS = nil
+	n.recoverPhoneTransfer(m)
+	n.wg.Wait()
+	if m.Snapshot().DisposePending || api.callCount("WS:591") != 2 {
+		t.Fatal("failed to retry stale session disposal")
+	}
+	if _, err := m.RecoverOrphanedState(); err != nil || api.callCount("WS:591") != 2 {
+		t.Fatal("successful disposal was replayed")
+	}
+}
+
+func TestTransferBypassConfirmationIsNotUploadProgress(t *testing.T) {
+	s := TransferSnapshot{State: TransferReceiving, Mode: ModePhoneTransferV2, MobileConfirmed: true, MobileStatus: MobileStatusBypassConfirmed, WaitDeadlineMS: 1000}
+	title, detail, _ := transferActivityText(s, false)
+	if !strings.Contains(title, "Không cần xác nhận") || !strings.Contains(detail, "bỏ qua") || strings.Contains(title, "%") {
+		t.Fatalf("incorrect status: %q %q", title, detail)
+	}
+}
+
+func TestPhoneImportDoesNotRestoreClearedConversation(t *testing.T) {
+	a, store, _, _, _ := openTestTransferSetup(t, "10001")
+	if err := a.ClearHistoryThrough("23", inbox.DeletionBoundary{At: 100, ID: "8"}); err != nil {
+		t.Fatal(err)
+	}
+	entries := []TransferMessageEntry{{ThreadID: "23", Message: inbox.Message{ID: "7", At: 99, Text: "old"}}, {ThreadID: "23", Message: inbox.Message{ID: "9", At: 100, Text: "new"}}}
+	rep, err := store.ImportTransferBatch(t.Context(), "10001", entries, nil)
+	if err != nil || rep.SkippedDeleted != 1 || rep.Imported != 1 {
+		t.Fatalf("unexpected import %+v %v", rep, err)
+	}
+}
+
+func TestLastPhoneResultIsLocalAndCanBeInspectedAfterRestart(t *testing.T) {
+	testSocialState(t)
+	_, store, api, m, _ := openTestTransferSetup(t, "10001")
+	cp := TransferCheckpoint{AccountID: "10001", SessionID: "sensitive-session", Mode: ModePhoneTransferV2, State: TransferFailed, LastErrorCode: TransferErrReceiveTimeout, LastError: "sensitive-server-error", LastSignal: "transfer_sync2/transfer_status", LastSignalCode: "5", LastSignalMS: 15000, UpdatedAtMS: 17000, Confirmed: true}
+	if err := store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+		t.Fatal(err)
+	}
+	n := &network{ctx: t.Context(), wg: &sync.WaitGroup{}}
+	online = n
+	n.recoverPhoneTransfer(m)
+	n.wg.Wait()
+	if snap := m.Snapshot(); snap.State != TransferIdle || !snap.CanStart || api.callCount("WS:591") != 0 {
+		t.Fatal("closed history was treated as a new or stale live session")
+	}
+	openPhoneProtocolSheet(m, phoneSyncSettings)
+	if sheet == nil || len(sheet.rows) != 4 || sheet.rows[3].pick == nil || !strings.Contains(sheet.rows[3].title, "Lần trước") {
+		t.Fatal("no access to last result from Settings")
+	}
+	sheet.rows[3].pick()
+	if len(sheet.rows) < 3 || !strings.Contains(sheet.rows[2].detail, "mã 5") || !strings.Contains(sheet.rows[1].title, "0 byte") {
+		t.Fatal("missing last status or actual byte count")
+	}
+	for _, row := range sheet.rows {
+		if strings.Contains(row.title+row.detail, "sensitive-") {
+			t.Fatal("untrusted values exposed by recovery")
+		}
+	}
+	if api.callCount("WS:590")+api.callCount("WS:591")+api.callCount("WS:592") != 0 {
+		t.Fatal("reading history started a transfer")
+	}
+}
+
+func TestRecoveryReadFailureIsActionableAndDoesNotSpin(t *testing.T) {
+	testSocialState(t)
+	_, store, _, m, _ := openTestTransferSetup(t, "10001")
+	if err := store.WriteTransferCheckpoint(transferStatePrefKey, "invalid-object"); err != nil {
+		t.Fatal(err)
+	}
+	n := &network{ctx: t.Context(), wg: &sync.WaitGroup{}}
+	online = n
+	n.recoverPhoneTransfer(m)
+	n.wg.Wait()
+	if m.Snapshot().ErrorCode != TransferErrRecoveryRead || m.needsRecovery() {
+		t.Fatal("recovery error could trigger an automatic retry loop")
+	}
+	openPhoneProtocolSheet(m, phoneSyncSettings)
+	if sheet == nil || len(sheet.rows) != 2 || sheet.rows[1].title != "Kiểm tra lại" {
+		t.Fatal("missing manual retry")
+	}
+	if err := store.WriteTransferCheckpoint(transferStatePrefKey, nil); err != nil {
+		t.Fatal(err)
+	}
+	sheet.rows[1].pick()
+	n.wg.Wait()
+	if m.Snapshot().State != TransferIdle || !m.Snapshot().CanStart {
+		t.Fatal("failed to recover after retry")
+	}
+}
+
+func TestV2ActiveRenewsOnlyCurrentConfirmedMobileWait(t *testing.T) {
+	m := v1ControlReviewManager()
+	m.mode, m.api = ModePhoneTransferV2, newMockTransferAPI()
+	m.mobileConfirmed = true
+	m.beginTransferWait(t.Context(), false)
+	defer m.finishTransferWait()
+	m.mu.Lock()
+	base := time.Now()
+	m.waitDeadline = base.Add(2 * time.Second)
+	m.waitLimit = base.Add(7 * time.Second)
+	m.mu.Unlock()
+	active := func(payload string) { m.HandleControlEvent("transfer_sync2", "transfer_status", []byte(payload)) }
+	for _, data := range []string{
+		`{"syncId":"old","status":1,"fromDevice":0}`,
+		`{"status":1,"fromDevice":0}`,
+		`{"syncId":"current-v1","status":1}`,
+		`{"syncId":"current-v1","status":1,"fromDevice":2}`,
+		`{"syncId":"current-v1","status":4,"fromDevice":0}`,
+	} {
+		active(data)
+	}
+	if m.Snapshot().WaitDeadlineMS != base.Add(2*time.Second).UnixMilli() {
+		t.Fatal("unrelated signal renewed deadline")
+	}
+	active(`{"syncId":"current-v1","status":1,"fromDevice":0}`)
+	if m.Snapshot().WaitDeadlineMS != base.Add(7*time.Second).UnixMilli() {
+		t.Fatal("mobile activity did not renew the timer up to the hard limit")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.renewActiveWaitLocked(base.Add(6 * time.Second)) {
+		t.Fatal("renewal passed hard limit")
+	}
+	m.waitLimit = base.Add(time.Minute)
+	if m.renewActiveWaitLocked(base.Add(8 * time.Second)) {
+		t.Fatal("expired wait was resurrected")
+	}
+}
+
+func TestV2ServerRejectionDoesNotWaitOrExposeResponse(t *testing.T) {
+	_, store, api, m, _ := openTestTransferSetup(t, "10001")
+	api.onRequestV2 = func(map[string]any) (json.RawMessage, error) {
+		return nil, &zalo.APIError{ServiceCode: 590, ErrorCode: 211, Message: "sensitive-server-text", Data: json.RawMessage(`{"private":123}`)}
+	}
+	s, err := m.RunPhoneTransfer(t.Context(), PhoneTransferOptions{Mode: ModePhoneTransferV2})
+	if err == nil || s.ErrorCode != TransferErrServerRejected || s.WaitDeadlineMS != 0 || !strings.Contains(s.StatusLabel, "211") {
+		t.Fatalf("rejection mislabeled as wait: %v %+v", err, s)
+	}
+	var cp TransferCheckpoint
+	if err := store.ReadTransferCheckpoint(transferStatePrefKey, &cp); err != nil {
+		t.Fatal(err)
+	}
+	report := m.transferReport()
+	if !strings.Contains(report, "WS 590 · rejected (211)") || strings.Contains(report, "server_ack") || strings.Contains(report, "wait_confirm") || strings.Contains(report+cp.LastError+s.ErrorDetail, "sensitive-server-text") {
+		t.Fatalf("unexpected diagnostic: %s", report)
+	}
+}
+
+func TestV2TransferErrorSupportsStringCodes(t *testing.T) {
+	for _, field := range []string{"err", "errorCode", "error_code"} {
+		m := v1ControlReviewManager()
+		m.mode = ModePhoneTransferV2
+		m.HandleControlEvent("transfer_sync2", "transfer_error", []byte(`{"syncId":"current-v1","fromDevice":"0","`+field+`":"608","message":"sensitive-server-text"}`))
+		select {
+		case err := <-m.batchErrCh:
+			if !strings.Contains(err.Error(), "608") || strings.Contains(err.Error(), "sensitive") || m.Snapshot().LastControlCode != "608" {
+				t.Fatal("lost or leaked server error")
+			}
+		default:
+			t.Fatal("missing mobile error for " + field)
+		}
 	}
 }

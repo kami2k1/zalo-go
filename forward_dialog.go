@@ -19,7 +19,23 @@ import (
 // SHARE_MSG_COMPOSE (compact-app-pc.pretty.js:199313-201272) belongs to the
 // window that started the share. Only the display order is a snapshot. Never
 // use a sidebar position as a recipient identity, even for a single message.
-const forwardRecipientLimit = 100
+func sharingConfig() zalo.ForwardConfig {
+	var c *zalo.Client
+	if online != nil {
+		c = online.c
+	}
+	return c.ForwardConfig()
+}
+
+func sharingPeerAllowed(r inbox.Row, cfg zalo.ForwardConfig) bool {
+	if !r.Direct {
+		return true
+	}
+	if isThreadOARow(r) || isThreadBotRow(r) {
+		return false
+	}
+	return !cfg.ExcludeStrangers || !isStrangerRow(r)
+}
 
 type shareKind uint8
 
@@ -56,6 +72,7 @@ type forwardDialog struct {
 	recipients                         map[model.ID]forwardRecipient
 	order, matches, picked             []model.ID
 	tab, label, at, first, pickedFirst int
+	labels                             []int
 	query, note                        string
 	noteFocus, caption, withCaption    bool
 	hoverX, hoverY                     int
@@ -121,22 +138,32 @@ func (p *forwardDialog) open() {
 	for slot := range groups.rows {
 		p.addRecipient(slot, false)
 	}
+	var cloud model.ID
+	if sharingConfig().PrioritizeSelf && online != nil && online.c != nil {
+		cloud = cloudOfMeThreadID(online.c)
+	}
 	slices.SortStableFunc(p.order, func(a, b model.ID) int {
+		if a != b && cloud != "" {
+			if a == cloud {
+				return -1
+			}
+			if b == cloud {
+				return 1
+			}
+		}
 		return cmp.Compare(p.recipients[b].at, p.recipients[a].at)
 	})
 	p.filter()
 	title := p.title
 	if title == "" {
-		title = "Chuyển tiếp"
+		title = "Chia sẻ"
 	}
 	d := newSheet(title, p.back)
 	p.owner = d
-	d.panel, d.hint, d.search = p, "Tìm kiếm", true
-	d.ok, d.cancelLabel = "Chuyển tiếp", "Hủy"
+	d.panel, d.hint, d.search = p, "Tìm kiếm...", true
+	d.ok, d.cancelLabel = "Chia sẻ", "Hủy"
 	if p.broadcast != nil {
 		d.ok = "Gửi"
-	} else if p.kind != shareExisting {
-		d.ok = "Chia sẻ"
 	}
 	d.accept = func(string) { p.confirm() }
 }
@@ -146,7 +173,7 @@ func (p *forwardDialog) addRecipient(slot int, recent bool) {
 		return
 	}
 	r := groups.rows[slot]
-	if _, exists := p.recipients[r.ID]; exists || (r.ID == p.src && p.capture == nil) || !p.recipientAllowed(r) {
+	if _, exists := p.recipients[r.ID]; exists || !p.recipientAllowed(r) {
 		return
 	}
 	name := strings.TrimSpace(r.Name)
@@ -157,22 +184,28 @@ func (p *forwardDialog) addRecipient(slot int, recent bool) {
 		name = r.ID.String()
 	}
 	p.recipients[r.ID] = forwardRecipient{slot: slot, name: name, folded: searchFold(name),
-		at: r.At, direct: r.Direct, friend: isFriendRow(r, live), recent: recent}
+		at: r.At, direct: r.Direct, friend: isFriendRow(r, live), recent: recent && (r.At > 0 || r.LastID != "") && !r.Removed}
 	p.order = append(p.order, r.ID)
 }
 
 func (p *forwardDialog) recipientAllowed(r inbox.Row) bool {
+	// Contact cards and group invitations exclude their own destination.
+	// SHARE_MSG_COMPOSE lists ordinary visible message previews, including
+	// the current conversation, and never exposes a hidden one.
+	if p.kind != shareExisting && p.src != "" && r.ID == p.src {
+		return false
+	}
 	if p.broadcast != nil && (!r.Direct || !isFriendRow(r, online != nil) || isThreadOARow(r) || isSelfOrCloudUID(r.ID) || r.ID == "u0") {
 		return false
 	}
-	return forwardRecipientAllowed(r)
+	return forwardRecipientAllowed(r) && (p.broadcast != nil || sharingPeerAllowed(r, sharingConfig()))
 }
 
 func (p *forwardDialog) recipientLimit() int {
 	if p.broadcast != nil {
 		return p.broadcast.config.MaxRecipients
 	}
-	return forwardRecipientLimit
+	return sharingConfig().MaxRecipients
 }
 
 func forwardRecipientAllowed(r inbox.Row) bool {
@@ -194,7 +227,7 @@ func forwardRecipientAllowed(r inbox.Row) bool {
 
 func (p *forwardDialog) target(id model.ID) (int, inbox.Row, bool) {
 	t, ok := p.recipients[id]
-	if !ok || groups == nil || id == p.src && p.capture == nil {
+	if !ok || groups == nil {
 		return -1, inbox.Row{}, false
 	}
 	i := t.slot
@@ -264,11 +297,17 @@ func (p *forwardDialog) filter() {
 	p.matches = p.matches[:0]
 	q := searchFold(strings.TrimSpace(p.query))
 	var labels map[string]bool
-	if p.label != 0 && (q == "" || p.broadcast != nil) {
-		l, _ := groups.accountLabelByID(p.label)
-		labels = make(map[string]bool, len(l.Conversations))
-		for _, k := range l.Conversations {
-			labels[k] = true
+	selected := p.labels
+	if p.label != 0 {
+		selected = []int{p.label}
+	} // broadcast uses a single audience
+	if len(selected) > 0 && (q == "" || p.broadcast != nil) {
+		labels = make(map[string]bool)
+		for _, lid := range selected {
+			l, _ := groups.accountLabelByID(lid)
+			for _, k := range l.Conversations {
+				labels[k] = true
+			}
 		}
 	}
 	for _, id := range p.order {
@@ -304,7 +343,7 @@ func (p *forwardDialog) toggle(id model.ID) {
 	if i := slices.Index(p.picked, id); i >= 0 {
 		p.picked = slices.Delete(p.picked, i, i+1)
 	} else if len(p.picked) >= p.recipientLimit() {
-		d.status = fmt.Sprintf("Chỉ có thể chọn tối đa %d hội thoại", p.recipientLimit())
+		d.status = fmt.Sprintf("Bạn chỉ có thể chia sẻ cho %d hội thoại khác", p.recipientLimit())
 	} else if _, _, ok := p.target(id); !ok {
 		d.status = "Hội thoại không còn khả dụng"
 	} else {
@@ -324,7 +363,12 @@ func forwardCaptionMedia(m inbox.Message) bool {
 // otherwise it follows all forwarded messages as ordinary text.
 func composeForwardItems(items []inbox.Message, keep bool, note string) ([]inbox.Message, error) {
 	list := slices.Clone(items)
-	note = strings.TrimSpace(note)
+	parts := messageTextParts(note, sharingConfig().MaxMessageBytes)
+	note = ""
+	if len(parts) > 0 {
+		note = parts[0].Text
+		parts = parts[1:]
+	}
 	for i, m := range list {
 		if !forwardCaptionMedia(m) {
 			continue
@@ -373,7 +417,7 @@ func composeForwardItems(items []inbox.Message, keep bool, note string) ([]inbox
 	if note != "" {
 		list = append(list, inbox.Message{Text: note, Plain: true})
 	}
-	return list, nil
+	return append(list, parts...), nil
 }
 
 func stripForwardCaption(raw json.RawMessage) json.RawMessage {
@@ -666,7 +710,7 @@ func (p *forwardDialog) interrupted(reason string) {
 			groups.selection = nil
 		}
 	}
-	d := newSheet("Chuyển tiếp", nil)
+	d := newSheet("Chia sẻ", nil)
 	d.addDisabled("Info_24_Line", fmt.Sprintf("Đã gửi %d/%d lượt", s.completed, len(p.picked)*len(s.items)), reason)
 	if n := s.completed % len(p.picked); n > 0 {
 		d.addDisabled("Share_24_Line", fmt.Sprintf("Tin thứ %d đã gửi tới %d hội thoại", done+1, n), "Kiểm tra các hội thoại trước khi gửi lại")
@@ -749,6 +793,7 @@ func (p *forwardDialog) poll(d *deskSheet) bool {
 	if d.pending != nil {
 		return false
 	}
+	cfg := sharingConfig()
 	removed := make(map[model.ID]bool)
 	picked := make(map[model.ID]bool, len(p.picked))
 	for _, id := range p.picked {
@@ -757,7 +802,7 @@ func (p *forwardDialog) poll(d *deskSheet) bool {
 	for _, id := range p.order {
 		t := p.recipients[id]
 		if t.slot >= len(groups.rows) || groups.rows[t.slot].ID != id || hiddenChat(id) ||
-			groups.rows[t.slot].Left || groups.rows[t.slot].Blocked || groups.rows[t.slot].IsE2EE || groups.rows[t.slot].LastE2EE ||
+			!sharingPeerAllowed(groups.rows[t.slot], cfg) || groups.rows[t.slot].Left || groups.rows[t.slot].Blocked || groups.rows[t.slot].IsE2EE || groups.rows[t.slot].LastE2EE ||
 			p.broadcast != nil && online != nil && (!groups.rows[t.slot].Friend || groups.rows[t.slot].IsOA) || picked[id] {
 			if _, _, ok := p.target(id); !ok {
 				removed[id] = true

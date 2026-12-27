@@ -701,11 +701,21 @@ func TestR3ScreensNavSettingsMenusAndLinkRightClick(t *testing.T) {
 		t.Fatalf("hoveredMessageLinkTarget = %q, want https://second.example", got)
 	}
 	messageMenu(groups.page[0], 520, 218)
-	if !menusHasLabel("Mở liên kết") || !menusHasLabel("Copy link") {
-		t.Fatalf("hovered link messageMenu missing Mở liên kết / Copy link: %v", menusLabels())
+	if !menusHasLabel("Mở bằng trình duyệt") || !menusHasLabel("Copy link") || menusHasLabel("Copy tin nhắn") {
+		t.Fatalf("incorrect hovered link menu: %v", menusLabels())
 	}
 	closeMenu()
 
+	for _, tc := range []struct{ target, want string }{{"tel:0909123456", "Copy số 0909123456"}, {"mailto:dev@example.com", "Copy email"}} {
+		resetCardHits()
+		recordCardHit(cardSubHit{x: 500, y: 210, w: 90, h: 18, msg: groups.page[0], action: "link", data: tc.target})
+		messageMenu(groups.page[0], 520, 218)
+		if !menusHasLabel(tc.want) || menusHasLabel("Copy link") || menusHasLabel("Mở bằng trình duyệt") || menusHasLabel("Copy tin nhắn") {
+			t.Fatalf("incorrect target action %q %v", tc.want, menusLabels())
+		}
+		closeMenu()
+	}
+	resetCardHits()
 	// 9. Unfocused window (visible, not hidden/minimized) keeps animation deadline scheduled when typing/media animates!
 	oldToast, oldToastUntil := toast, toastUntil
 	oldBoundsPending, oldBoundsDue := windowBoundsPending, windowBoundsSaveDue

@@ -15,6 +15,7 @@ import (
 // The SDL thread owns the view and its reusable index. The core callback only
 // mutates Store. Group slots are stable even when a new message reorders rows.
 type groupView struct {
+	hasHiddenRows     bool
 	other             bool
 	incomingAtBottom  uint64
 	highlightID       string
@@ -103,7 +104,11 @@ func (g *groupView) refresh() {
 	if live && g.senderPhotos == nil {
 		g.senderPhotos = make(map[string]string)
 	}
+	g.hasHiddenRows = false
 	for i, v := range g.rows {
+		if v.Left || v.Removed {
+			g.hasHiddenRows = true
+		}
 		if live {
 			if online != nil {
 				g.rows[i].Muted = online.mutes[v.ID] != 0
@@ -190,6 +195,8 @@ func (g *groupView) refresh() {
 		} else if recalled {
 			g.store.ApplyChanges(selected, g.page)
 			g.store.ApplyChanges(selected, g.history)
+			g.page = slices.DeleteFunc(g.page, func(m inbox.Message) bool { return m.DeletedForMe })
+			g.history = slices.DeleteFunc(g.history, func(m inbox.Message) bool { return m.DeletedForMe })
 		}
 	}
 }
@@ -229,7 +236,7 @@ func (g *groupView) unmutedTotalUnread() uint64 {
 	}
 	var total uint64
 	for _, r := range g.rows {
-		if r.Left || hiddenChat(r.ID) || r.Muted {
+		if r.Left || r.Removed || hiddenChat(r.ID) || r.Muted {
 			continue
 		}
 		if online != nil && online.isMuted(r.ID) {
@@ -503,7 +510,7 @@ func (g *groupView) otherCount() int {
 }
 func (g *groupView) needsFilter() bool {
 	g.syncLabelCompat()
-	return online != nil || unread || query != "" || contactsOnly || g.hasActiveLabelOrStranger() || g.folderFilter() && (g.other || g.otherCount() > 0)
+	return online != nil || g.hasHiddenRows || unread || query != "" || contactsOnly || g.hasActiveLabelOrStranger() || g.folderFilter() && (g.other || g.otherCount() > 0)
 }
 func (g *groupView) filter() {
 	g.syncLabelCompat()
@@ -526,7 +533,7 @@ func (g *groupView) filter() {
 		// A departed or deleted conversation remains in the stable inbox slot
 		// so old async work cannot be remapped, but it must leave the visible
 		// conversation list immediately.
-		if r.Left {
+		if r.Left || r.Removed && !contactsOnly {
 			continue
 		}
 		if hiddenChat(r.ID) {

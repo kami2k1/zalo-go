@@ -56,6 +56,8 @@ func transferMillis(t time.Time) int64 {
 
 func (m *PhoneTransferManager) resetTransferTraceLocked() {
 	m.transferTrace = nil
+	m.requestErrorCode = 0
+	m.interruptedAtMS, m.disposePending = 0, false
 	m.resetTransferSignalsLocked()
 }
 
@@ -71,12 +73,16 @@ func (m *PhoneTransferManager) resetTransferSignalsLocked() {
 
 // Read server configuration after protocol resolution, which can fetch it.
 // V1 cfTimeout and waitDbTimeout are seconds. V2 uses milliseconds.
-func (m *PhoneTransferManager) waitPolicy() (confirm, receive, paused time.Duration) {
+func (m *PhoneTransferManager) phonePolicy() zalo.PhoneSyncConfig {
 	var client *zalo.Client
 	if api, ok := m.api.(*zaloTransferAPI); ok && api != nil {
 		client = api.c
 	}
-	cfg := client.PhoneSyncConfig()
+	return client.PhoneSyncConfig()
+}
+
+func (m *PhoneTransferManager) waitPolicy() (confirm, receive, paused time.Duration) {
+	cfg := m.phonePolicy()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	confirm = time.Duration(cfg.LegacyConfirmSeconds) * time.Second
@@ -102,6 +108,7 @@ func (m *PhoneTransferManager) waitPolicy() (confirm, receive, paused time.Durat
 
 func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming bool) time.Time {
 	confirm, receive, paused := m.waitPolicy()
+	maxWait := time.Duration(m.phonePolicy().V2PausedMS) * time.Millisecond
 	start := time.Now()
 	m.mu.Lock()
 	if confirming {
@@ -125,24 +132,35 @@ func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming
 	} else {
 		m.traceLocked("wait_data", "")
 		if m.mode == ModePhoneTransferV2 && paused > 0 {
-			m.waitBatch = receive
+			// Active is a keepalive, not proof of receiving a batch. Bound
+			// renewals to this wait and to the enclosing operation.
+			m.waitLimit = start.Add(max(maxWait, receive))
+			if end, ok := ctx.Deadline(); ok && end.Before(m.waitLimit) {
+				m.waitLimit = end
+			}
+			m.waitIdleSeen = false
 			m.waitPaused, m.waitChanged = paused, make(chan struct{}, 1)
 			if m.mobileIdle {
 				m.waitIdleSeen = true
-				m.waitDeadline = start.Add(paused)
+				m.waitDeadline = m.boundedDeadlineLocked(start.Add(paused))
 			}
 		}
 	}
 	deadline = m.waitDeadline
 	m.mu.Unlock()
 	m.emitSnapshot()
+	// Save confirmation before the first file arrives. A crash at zero bytes
+	// would otherwise be indistinguishable from an unanswered request.
+	if !confirming && m.store != nil {
+		m.persistRuntimeCheckpoint()
+	}
 	return deadline
 }
 
 // V2 uses a short batch timer after confirmation. When the phone reports idle,
 // the renderer clears that timer and starts its longer wake-up timer. A later
-// active/confirmed status starts a fresh batch timer. Repeated statuses do not
-// change the current deadline.
+// active/confirmed status starts a fresh batch timer. Repeated idle and
+// confirmation events cannot keep a stalled session alive.
 func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
 	if m.mobileIdle == idle {
 		return
@@ -164,7 +182,34 @@ func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
 		m.wakePending = false
 		m.waitIdleSeen = false
 	}
-	if next != m.waitDeadline {
+	m.updateWaitDeadlineLocked(next)
+}
+
+func (m *PhoneTransferManager) boundedDeadlineLocked(next time.Time) time.Time {
+	if !m.waitLimit.IsZero() && next.After(m.waitLimit) {
+		return m.waitLimit
+	}
+	return next
+}
+
+// The desktop worker restarts the batch timer on Active. Only an explicit
+// mobile signal for the running session can renew it here. Coalesce bursts.
+func (m *PhoneTransferManager) renewActiveWaitLocked(now time.Time) bool {
+	if m.waitChanged == nil || m.waitBatch <= 0 || !m.mobileConfirmed || m.mobileIdle ||
+		m.state != TransferReceiving || !now.Before(m.waitDeadline) {
+		return false
+	}
+	next := m.boundedDeadlineLocked(now.Add(m.waitBatch))
+	if next.Sub(m.waitDeadline) < min(time.Second, m.waitBatch/3) || !next.After(m.waitDeadline) {
+		return false
+	}
+	m.updateWaitDeadlineLocked(next)
+	return true
+}
+
+func (m *PhoneTransferManager) updateWaitDeadlineLocked(next time.Time) {
+	next = m.boundedDeadlineLocked(next)
+	if !next.Equal(m.waitDeadline) {
 		m.waitDeadline = next
 		select {
 		case m.waitChanged <- struct{}{}:
@@ -221,7 +266,7 @@ func (m *PhoneTransferManager) waitForTransferBatch(ctx context.Context) (Transf
 	return items[0], true, nil
 }
 
-// A heartbeat or repeated confirmation must never renew the data deadline.
+// Re-read the bounded deadline after a V2 activity or idle transition.
 func (m *PhoneTransferManager) waitForDescriptors(ctx context.Context, cross <-chan crossDBReply, session, pub string) ([]TransferChunkDescriptor, error) {
 	deadline := m.beginTransferWait(ctx, false)
 	m.mu.Lock()

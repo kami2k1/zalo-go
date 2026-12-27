@@ -46,6 +46,12 @@ func (m *PhoneTransferManager) transferReport() string {
 		}
 		b.WriteByte('\n')
 	}
+	if s.InterruptedAtMS > 0 {
+		fmt.Fprintf(&b, "previous_checkpoint_ms=%d cleanup_pending=%t\n", s.InterruptedAtMS, s.DisposePending)
+		if s.LastControlEvent != "" {
+			fmt.Fprintf(&b, "previous_signal=%s code=%s time_ms=%d\n", s.LastControlEvent, s.LastControlCode, s.LastControlAtMS)
+		}
+	}
 	if s.WaitDeadlineMS > s.WaitStartedMS && s.WaitStartedMS > 0 {
 		fmt.Fprintf(&b, "wait_limit_ms=%d\n", s.WaitDeadlineMS-s.WaitStartedMS)
 	}

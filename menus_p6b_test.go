@@ -564,9 +564,14 @@ func TestP6BUpstreamMessageMenuAndPendingMenu(t *testing.T) {
 		focus:  12,
 	}
 	messageMenu(txtMsg, 500, 300)
-	for _, want := range []string{"Trả lời", "Trích dẫn", "Chia sẻ", "Copy nội dung đã chọn", "Copy tin nhắn", "Copy link", "Copy email", "Copy số", "Dịch", "Ghim tin nhắn", "Đánh dấu tin nhắn", "Chọn nhiều tin nhắn", "Xem chi tiết", "Tùy chọn khác", "Thu hồi", "Xóa chỉ ở phía tôi"} {
+	for _, want := range []string{"Trả lời", "Trích dẫn", "Chia sẻ", "Copy nội dung đã chọn", "Dịch", "Ghim tin nhắn", "Đánh dấu tin nhắn", "Chọn nhiều tin nhắn", "Xem chi tiết", "Tùy chọn khác", "Thu hồi", "Xóa chỉ ở phía tôi"} {
 		if !menusHasLabel(want) {
 			t.Fatalf("upstream text messageMenu missing %q; got %v", want, menusLabels())
+		}
+	}
+	for _, extra := range []string{"Copy tin nhắn", "Copy link", "Copy email", "Copy số 0909123456"} {
+		if menusHasLabel(extra) {
+			t.Errorf("plain selection showed an unrelated command %q", extra)
 		}
 	}
 	// Verify icons on promoted items

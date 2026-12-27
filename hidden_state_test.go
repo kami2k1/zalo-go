@@ -525,8 +525,22 @@ func TestHiddenNoLeakInListSearchForwardAndAlerts(t *testing.T) {
 		selected = 1 // group 43
 		forwardMenu(inbox.Message{ID: "2", Text: "chuyển tiếp"}, 300, 300)
 		p := requireForwardDialog(t)
-		if len(p.matches) != 1 || len(p.recipients) != 1 || p.recipients[p.matches[0]].name != "Bạn công khai" {
+		if len(p.matches) != 1 || len(p.recipients) != 2 || p.matches[0] != "43" || p.recipients["u88"].name != "Bạn công khai" {
 			t.Fatalf("forward dialog leaked hidden chats or missed ordinary chat (unlocked=%v): %+v", unlocked, p.matches)
+		}
+		for _, tab := range []int{0, 1, 2} {
+			p.tab = tab
+			p.filter()
+			for _, id := range p.matches {
+				if id == "42" || id == "u77" {
+					t.Fatalf("hidden thread on tab %d", tab)
+				}
+			}
+		}
+		p.query = "bí mật"
+		p.filter()
+		if len(p.matches) != 0 {
+			t.Fatal("hidden thread leaked into share search")
 		}
 		dismissSheet()
 

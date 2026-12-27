@@ -154,7 +154,7 @@ func TestMenuMessagePermissionMatrix(t *testing.T) {
 	ownFresh := inbox.Message{ID: "10", ClientID: "c10", UID: "777", Self: true, Plain: true, At: now - 5*60*1000, Text: "Xin chào https://zalo.me"}
 	groups.page = []inbox.Message{ownFresh}
 	messageMenu(ownFresh, 500, 400)
-	for _, want := range []string{"Trả lời", "Chia sẻ", "Copy tin nhắn", "Copy link", "Dịch", "Ghim tin nhắn", "Đánh dấu tin nhắn", "Chọn nhiều tin nhắn", "Xem chi tiết", "Tùy chọn khác", "Thu hồi", "Xóa chỉ ở phía tôi"} {
+	for _, want := range []string{"Trả lời", "Chia sẻ", "Copy tin nhắn", "Dịch", "Ghim tin nhắn", "Đánh dấu tin nhắn", "Chọn nhiều tin nhắn", "Xem chi tiết", "Tùy chọn khác", "Thu hồi", "Xóa chỉ ở phía tôi"} {
 		if !menusHasLabel(want) {
 			t.Errorf("fresh own text missing %q; got %v", want, menusLabels())
 		}
@@ -219,7 +219,7 @@ func TestMenuMessagePermissionMatrix(t *testing.T) {
 		{"sticker", stickerMsg, []string{"Chia sẻ", "Xem bộ sticker", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Lưu về máy", "Ghim tin nhắn"}},
 		{"gif", gifMsg, []string{"Chia sẻ", "Lưu về máy", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Ghim tin nhắn"}},
 		{"link", linkMsg, []string{"Chia sẻ", "Copy link", "Tùy chọn khác"}, []string{"Copy tin nhắn"}},
-		{"contact", contactMsg, []string{"Chia sẻ", "Copy số", "Tùy chọn khác"}, []string{"Copy tin nhắn"}},
+		{"contact", contactMsg, []string{"Chia sẻ", "Copy số 0901234567", "Tùy chọn khác"}, []string{"Copy tin nhắn"}},
 		{"location", locMsg, []string{"Chia sẻ", "Copy địa chỉ", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Lưu về máy"}},
 	}
 	for _, tc := range mediaCases {
@@ -476,8 +476,8 @@ func TestMenuThreadContextAndSubmenus(t *testing.T) {
 
 	groups = &groupView{
 		rows: []inbox.Row{
-			{ID: "u200", Direct: true, Friend: true, Name: "Lan Anh", LastID: "555"},
-			{ID: "100", Name: "Nhóm Core", LastID: "777"},
+			{ID: "u200", Direct: true, Friend: true, Name: "Lan Anh", LastID: "555", LastClientID: "151", LastSenderID: "200", At: 100},
+			{ID: "100", Name: "Nhóm Core", LastID: "777", LastClientID: "161", LastSenderID: "238", At: 200},
 			{ID: "u999000", Direct: true, Name: "Cloud của tôi"},
 		},
 		order: []int{0, 1, 2},
@@ -974,7 +974,7 @@ func TestChooserFilterKeyboardAndPinJump(t *testing.T) {
 	selected = 0
 	for i := range 150 {
 		name := "Nhóm thử " + strconv.Itoa(i)
-		row := inbox.Row{ID: model.ID(strconv.Itoa(i + 1)), Name: name}
+		row := inbox.Row{ID: model.ID(strconv.Itoa(i + 1)), Name: name, At: int64(150 - i)}
 		if i == 5 {
 			row.Left = true
 		}
@@ -985,9 +985,9 @@ func TestChooserFilterKeyboardAndPinJump(t *testing.T) {
 	msg := inbox.Message{ID: "88", Plain: true, Text: "Nội dung chuyển tiếp"}
 	forwardMenu(msg, 400, 460)
 	p := requireForwardDialog(t)
-	// Excludes self (0) and left group (5) => 148 targets
-	if len(p.matches) != 148 {
-		t.Fatalf("expected 148 targets (excluding self & left group), got %d", len(p.matches))
+	// The current conversation has a preview. Only the departed group is absent.
+	if len(p.matches) != 149 || slices.Contains(p.matches, model.ID("6")) || p.matches[0] != "1" {
+		t.Fatalf("expected 149 current previews, got %d", len(p.matches))
 	}
 	// Mutate sidebar order while chooser is open — chooser must keep its frozen order
 	slices.Reverse(groups.order)
@@ -998,8 +998,8 @@ func TestChooserFilterKeyboardAndPinJump(t *testing.T) {
 		t.Fatalf("End landed on %q, want Nhóm thử 149", name)
 	}
 	keyDown(keyHome, false)
-	if name := p.recipients[p.matches[p.at]].name; name != "Nhóm thử 1" {
-		t.Fatalf("Home landed on %q, want Nhóm thử 1", name)
+	if name := p.recipients[p.matches[p.at]].name; name != "Nhóm thử 0" {
+		t.Fatalf("Home landed on %q, want Nhóm thử 0", name)
 	}
 	appendInput("nhom thu 142")
 	if len(p.matches) != 1 || p.recipients[p.matches[0]].name != "Nhóm thử 142" {

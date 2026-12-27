@@ -28,8 +28,13 @@ const testSyncP2Key = "MDEyMzQ1Njc4OWFiY2RlZg=="
 
 func newSyncP2Client(t testing.TB, selfID, sendToMeID model.ID, handler func(req *http.Request) (*http.Response, error)) *zalo.Client {
 	t.Helper()
+	return newSyncP2ConfiguredClient(t, selfID, sendToMeID, nil, handler)
+}
+func newSyncP2ConfiguredClient(t testing.TB, selfID, sendToMeID model.ID, policy *zalo.PhoneSyncConfig, handler func(req *http.Request) (*http.Response, error)) *zalo.Client {
+	t.Helper()
 	snap := zalo.SessionSnapshot{
 		Version:    1,
+		PhoneSync:  policy,
 		SelfID:     selfID,
 		Send2MeID:  sendToMeID,
 		DecryptKey: testSyncP2Key,
@@ -40,6 +45,7 @@ func newSyncP2Client(t testing.TB, selfID, sendToMeID model.ID, handler func(req
 			"chat":                "https://mock.invalid",
 			"group":               "https://mock.invalid",
 			"group_cloud_message": "https://mock.invalid",
+			"profile":             "https://mock.invalid",
 			"conversation":        "https://mock.invalid",
 			"group_board":         "https://mock.invalid",
 			"file":                "https://mock.invalid",
@@ -750,24 +756,29 @@ func TestSyncP2UXCopyBannerDividersAndPhoneTransferTrigger(t *testing.T) {
 	if sheet == nil || sheet.title != "Đồng bộ tin nhắn" {
 		t.Fatalf("clicking syncMenu PhoneTransfer did not open authentic sync menu: %+v", sheet)
 	}
-	foundSyncCard, foundBackupCard := false, false
-	for _, r := range sheet.rows {
-		if strings.Contains(r.title, "Sync V1") || strings.Contains(r.title, "Sync V2") {
-			t.Fatalf("sync menu must not expose V1/V2 dev jargon: %+v", r)
-		}
-		if r.title == "Đồng bộ tin nhắn" && r.pick != nil {
-			foundSyncCard = true
-		}
-		if r.title == "Sao lưu tin nhắn" && r.pick != nil {
-			foundBackupCard = true
+	// Opening the menu can first show the saved-session check. Exercise
+	// the actual UI refresh when it finishes on the background worker.
+	deadline := time.Now().Add(3 * time.Second)
+	for sheet != nil && len(sheet.rows) > 0 && sheet.rows[0].title == "Đang kiểm tra lần đồng bộ trước" && time.Now().Before(deadline) {
+		refreshPhoneTransferUI(online)
+		if sheet != nil && len(sheet.rows) > 0 && sheet.rows[0].title == "Đang kiểm tra lần đồng bộ trước" {
+			time.Sleep(time.Millisecond)
 		}
 	}
-	if !foundSyncCard || !foundBackupCard {
-		t.Fatalf("phoneTransferMenu missing authentic Đồng bộ/Sao lưu cards: %+v", sheet.rows)
+	if sheet == nil {
+		t.Fatal("recovery closed the transfer menu")
+	}
+	if len(sheet.rows) != 3 || sheet.rows[0].title != "Tự động" || sheet.rows[1].title != "Đồng bộ V2" || sheet.rows[2].title != "Đồng bộ V1" {
+		t.Fatalf("manual entry must open one protocol picker, got %+v", sheet.rows)
+	}
+	for _, r := range sheet.rows {
+		if r.pick == nil {
+			t.Fatal("disabled protocol choice")
+		}
 	}
 	dismissSheet()
 
-	// 4. SDL2 render checks for timeline loading pill, oldest divider + clickable PhoneTransfer link, and 28px banner.
+	// 4. SDL rendering of the loading indicator, date dividers and 28px banner.
 	if os.Getenv("TEST_GPU") == "" {
 		return
 	}
@@ -809,30 +820,22 @@ func TestSyncP2UXCopyBannerDividersAndPhoneTransferTrigger(t *testing.T) {
 		t.Fatalf("expected top loading indicator pill when syncing, got dividers=%+v", timelineDividers)
 	}
 
-	// 4c. Oldest divider + clickable "Đồng bộ từ điện thoại" on 1-on-1 DM when g.noOlder == true.
+	// 4c. An exhausted local page is not a full-history signal.
 	groups.syncing = false
 	groups.noOlder = true
 	groups.drawChat(split(), H-composerH)
-	foundOldest, foundTransferLink := false, false
+	foundDate := false
 	for _, dv := range timelineDividers {
-		if dv.kind == "oldest" && dv.label == "Đã tải hết lịch sử · Bắt đầu cuộc trò chuyện" {
-			foundOldest = true
+		if dv.kind == "date" {
+			foundDate = true
 		}
-		if dv.kind == "phone_transfer" && dv.label == "Đồng bộ từ điện thoại" {
-			foundTransferLink = true
+		if dv.kind == "oldest" || dv.kind == "phone_transfer" || strings.Contains(dv.label, "Đã tải hết lịch sử") {
+			t.Fatalf("unverified history claim %+v", dv)
 		}
 	}
-	if !foundOldest || !foundTransferLink || timelinePhoneTransferRect.W == 0 {
-		t.Fatalf("expected oldest divider + phone transfer link on 1-1 DM: oldest=%v link=%v rect=%+v divs=%+v", foundOldest, foundTransferLink, timelinePhoneTransferRect, timelineDividers)
+	if !foundDate {
+		t.Fatal("lost date divider with short local history")
 	}
-	// Clicking the divider link opens phoneTransferMenu!
-	if !timelineClick(int(timelinePhoneTransferRect.X+timelinePhoneTransferRect.W/2), int(timelinePhoneTransferRect.Y+timelinePhoneTransferRect.H/2)) {
-		t.Fatal("timelineClick did not handle PhoneTransfer divider link")
-	}
-	if sheet == nil || sheet.title != "Đồng bộ tin nhắn" {
-		t.Fatalf("clicking 1-1 DM divider link did not open phoneTransferMenu: %+v", sheet)
-	}
-	dismissSheet()
 }
 
 func TestSyncP2CloudFilteredFinalPageMarksExhausted(t *testing.T) {

@@ -70,6 +70,7 @@ type receiptBatch struct {
 	items  []receiptMessage
 }
 type outgoingActivity struct {
+	reactions          reactionActivity
 	enabled            atomic.Bool
 	generation         atomic.Uint64
 	incoming           chan incomingReceipt
@@ -469,6 +470,7 @@ func (n *network) queueUnreadSeen(r inbox.Row) {
 
 func (a *outgoingActivity) updateSharing(opt shareActivity) {
 	a.generation.Add(1)
+	a.reactions.reset(opt)
 	a.enabled.Store(opt.Seen || opt.Delivered)
 	if !opt.Seen {
 		clear(a.pending)
@@ -1086,12 +1088,13 @@ func serverReceipts(m inbox.Message) {
 					readStatus(raw, r.ID, m.ID, allow, out)
 				}
 			} else {
-				status, e := c.Group.GetStatus(ctx, r.ID, model.ID(m.ID), m.ClientID)
-				if e != nil || status == nil {
-					return nil, errors.New("group unavailable")
-				}
-				readStatus(status.Raw, r.ID, m.ID, nil, out)
-				delete(out, c.SelfID())
+				// The group API accepts member IDs. An unavailable roster
+				// cannot be substituted with the current message ID.
+				return func() {
+					if online == owner && sheet == d {
+						d.status = "Chưa có danh sách thành viên để kiểm tra trạng thái"
+					}
+				}, nil
 			}
 		}
 		return func() {

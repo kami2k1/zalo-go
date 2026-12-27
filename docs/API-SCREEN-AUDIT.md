@@ -1,6 +1,6 @@
 # Kiểm tra API theo màn hình
 
-Ngày kiểm tra 2026-12-27 13:29 UTC. App ở commit `8a07acb`, core cục bộ ở `1be33c5`, core public ở `741451a`.
+Ngày kiểm tra 2026-12-27 18:18 UTC. App ở commit `b60c890`, core public đã kiểm tra ở commit `1229536`.
 
 ## Phạm vi
 
@@ -10,14 +10,14 @@ Kiểm tra này lần theo lời gọi từ UI Go đến service của core, đ�
 
 | Hạng mục | Kết quả |
 | --- | --- |
-| Route core so với PC gốc | 421/421 route tìm thấy trong bundle JavaScript, 0 route lệch chuỗi |
-| Danh sách route chi tiết | [`API-ROUTE-CROSSCHECK.tsv`](API-ROUTE-CROSSCHECK.tsv) gồm từng route và số file JS tìm thấy |
+| Route core so với PC gốc | 424/424 đường dẫn core xuất hiện trong 72 tệp JS, 427/433 cặp phương thức và mã lệnh khớp |
+| Danh sách route chi tiết | [`API-CONTRACTS.tsv`](API-CONTRACTS.tsv), [`API-ROUTE-CROSSCHECK.tsv`](API-ROUTE-CROSSCHECK.tsv) và [`API-RENDERER-ONLY.tsv`](API-RENDERER-ONLY.tsv) |
 | App gọi service | Các nhóm UI chính đã có lời gọi tương ứng trong `session.go`, `sync.go`, `group_admin.go`, `calls.go`, `catalog.go`, `shared_board.go`, `phone_transfer.go` và các file liên quan |
-| Contract tests | 28 test cấp cao, 0 fail |
+| Contract tests | Các test hợp đồng, UI và phục hồi hiện chạy qua |
 | Core tests | `go test -count=1 ./...` pass |
 | App internal tests | `go test -count=1 ./internal/...` pass |
 | Static vet | `go vet ./...` pass với app và core |
-| Full SDL suite | 759 test cấp cao pass. Một lần chạy toàn suite có 1 lỗi timing ở keepalive, chạy riêng 5 lần và chạy cả nhóm `TestSync.*` đều pass |
+| Full SDL suite | 797 test ứng dụng pass, 7 bài bỏ qua do cần thiết bị hoặc GPU thật |
 | Live account/device | Chưa xác minh trong lượt này vì không mở tài khoản và không thao tác điện thoại thật |
 
 ## Ma trận màn hình

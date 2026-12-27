@@ -948,7 +948,7 @@ func allResults(q string, before int64) {
 	threads := make([]model.ID, 0, len(groups.rows))
 	slots := make(map[model.ID]int, len(groups.rows))
 	for i, r := range groups.rows {
-		if hiddenChat(r.ID) {
+		if !searchableHistory(r) {
 			continue
 		}
 		slots[r.ID] = i
@@ -958,7 +958,7 @@ func allResults(q string, before int64) {
 		shown := 0
 		for _, hit := range list {
 			i, ok := slots[hit.thread]
-			if !ok || hiddenChat(hit.thread) || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != hit.thread {
+			if !ok || groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != hit.thread || !searchableHistory(groups.rows[i]) {
 				continue
 			}
 			title := groups.rows[i].Name
@@ -1001,7 +1001,7 @@ func allResults(q string, before int64) {
 	})
 }
 func jumpMessage(i int, id model.ID, mid, fallback string) {
-	if groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != id {
+	if groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != id || groups.rows[i].Left || groups.rows[i].Removed {
 		notice("Hội thoại đã thay đổi")
 		return
 	}
@@ -1472,6 +1472,8 @@ type globalSearchState struct {
 	asyncGen     uint64
 	asyncRunning bool
 	asyncCh      chan globalSearchAsyncResult
+	asyncCancel  context.CancelFunc
+	asyncOwner   *network
 
 	hits      []globalSearchHit
 	navigable []func()
@@ -1504,6 +1506,9 @@ func openGlobalSearch() {
 }
 
 func closeGlobalSearch() {
+	globalSearch.stopLookup()
+	globalSearch.messages, globalSearch.files = nil, nil
+	globalSearch.lastQuery = ""
 	globalSearch.active = false
 	globalSearch.tab = searchTabAll
 	globalSearch.selIdx = 0
@@ -1608,6 +1613,48 @@ func (gs *globalSearchState) filterSig() string {
 	return fmt.Sprintf("%d|%d|%s|%d|%s|%d", gs.tab, gs.contactFilter, gs.msgConvFilter, gs.msgDateDays, gs.fileExtFilter, gs.fileDateDays)
 }
 
+func searchableHistory(r inbox.Row) bool {
+	return !r.Left && !r.Removed && !hiddenChat(r.ID)
+}
+
+func (gs *globalSearchState) stopLookup() {
+	if gs.asyncCancel != nil {
+		gs.asyncCancel()
+	}
+	gs.asyncCancel, gs.asyncCh, gs.asyncOwner = nil, nil, nil
+	gs.asyncRunning = false
+	gs.asyncGen++
+}
+
+// A membership or visibility change can happen after SQLite has already read
+// a page. Check the current view on the SDL thread before exposing excerpts.
+func (gs *globalSearchState) filterHistoryResults() {
+	if groups == nil || len(gs.messages)+len(gs.files) == 0 {
+		return
+	}
+	allowed := make(map[model.ID]int, len(groups.rows))
+	for i, r := range groups.rows {
+		if searchableHistory(r) {
+			allowed[r.ID] = i
+		}
+	}
+	deleted := func(id model.ID, at int64, mid string) bool {
+		if online == nil || online.archive == nil {
+			return false
+		}
+		b, ok := online.archive.deletion(id)
+		return ok && b.Covers(at, mid)
+	}
+	gs.messages = slices.DeleteFunc(gs.messages, func(h globalSearchMsg) bool {
+		slot, ok := allowed[h.thread]
+		return !ok || slot != h.slot || deleted(h.thread, h.at, h.mid)
+	})
+	gs.files = slices.DeleteFunc(gs.files, func(h searchFileHit) bool {
+		_, ok := allowed[h.thread]
+		return !ok || deleted(h.thread, h.at, h.mid)
+	})
+}
+
 func (gs *globalSearchState) recompute(force bool) {
 	rev := uint64(0)
 	if groups != nil {
@@ -1616,6 +1663,13 @@ func (gs *globalSearchState) recompute(force bool) {
 	sig := gs.filterSig()
 	if !force && gs.lastQuery == query && gs.lastRev == rev && gs.lastFilterSig == sig {
 		return
+	}
+	changed := gs.lastQuery != query || gs.lastFilterSig != sig || gs.asyncRunning && gs.asyncOwner != online
+	if changed || force {
+		gs.stopLookup()
+		gs.messages, gs.files = nil, nil
+	} else {
+		gs.filterHistoryResults()
 	}
 	gs.lastQuery = query
 	gs.lastRev = rev
@@ -1638,7 +1692,7 @@ func (gs *globalSearchState) recompute(force bool) {
 	// 1. Hidden-chat PIN reveal (inline in Tất cả tab).
 	if matchesHiddenSearchPIN(trimmed) && groups != nil {
 		for i, r := range groups.rows {
-			if !hiddenChat(r.ID) {
+			if r.Left || r.Removed || !hiddenChat(r.ID) {
 				continue
 			}
 			name := r.Name
@@ -1666,7 +1720,7 @@ func (gs *globalSearchState) recompute(force bool) {
 				continue
 			}
 			r := groups.rows[i]
-			if hiddenChat(r.ID) {
+			if r.Left || hiddenChat(r.ID) {
 				continue
 			}
 			switch gs.contactFilter {
@@ -1766,7 +1820,7 @@ func (gs *globalSearchState) recompute(force bool) {
 					continue
 				}
 				tid := groups.rows[slot].ID
-				if hiddenChat(tid) {
+				if !searchableHistory(groups.rows[slot]) {
 					continue
 				}
 				if gs.msgConvFilter != "" && tid != gs.msgConvFilter {
@@ -1790,9 +1844,10 @@ func (gs *globalSearchState) recompute(force bool) {
 		if fhits, err := local.searchFiles(trimmed, gs.fileExtFilter, fileSinceMS); err == nil {
 			for _, fh := range fhits {
 				slot, err := strconv.Atoi(fh.thread.String())
-				if err == nil && slot >= 0 && slot < len(groups.rows) {
-					fh.thread = groups.rows[slot].ID
+				if err != nil || slot < 0 || slot >= len(groups.rows) || !searchableHistory(groups.rows[slot]) {
+					continue
 				}
+				fh.thread = groups.rows[slot].ID
 				gs.files = append(gs.files, fh)
 			}
 		}
@@ -1801,11 +1856,15 @@ func (gs *globalSearchState) recompute(force bool) {
 	}
 
 	if online != nil && online.archive != nil && groups != nil {
+		// F5 changes the revision repeatedly. Let the current scan finish.
+		if gs.asyncRunning && gs.asyncOwner == online {
+			return
+		}
 		threads := make([]model.ID, 0, len(groups.rows))
 		slots := make(map[model.ID]int, len(groups.rows))
 		titles := make(map[model.ID]string, len(groups.rows))
 		for i, r := range groups.rows {
-			if hiddenChat(r.ID) {
+			if !searchableHistory(r) {
 				continue
 			}
 			slots[r.ID] = i
@@ -1824,12 +1883,24 @@ func (gs *globalSearchState) recompute(force bool) {
 		gs.asyncRunning = true
 		convFilter := gs.msgConvFilter
 		extFilter := gs.fileExtFilter
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(online.backgroundSyncContext(), 6*time.Second)
+		gs.asyncOwner, gs.asyncCancel = online, cancel
+		worker := func() {
 			defer cancel()
+			// Never scan the archive for intermediate keystrokes.
+			timer := time.NewTimer(150 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+			}
 			msgThreads := threads
 			if convFilter != "" {
-				msgThreads = []model.ID{convFilter}
+				msgThreads = nil
+				if _, ok := slots[convFilter]; ok {
+					msgThreads = []model.ID{convFilter}
+				}
 			}
 			rawMsgs, _ := a.globalSearch(ctx, msgThreads, trimmed, 0)
 			msgs := make([]globalSearchMsg, 0, len(rawMsgs))
@@ -1858,7 +1929,12 @@ func (gs *globalSearchState) recompute(force bool) {
 				files:    fhits,
 			}
 			wakeUI()
-		}()
+		}
+		if online.wg != nil {
+			online.wg.Go(worker)
+		} else {
+			go worker()
+		}
 		return
 	}
 
@@ -1869,6 +1945,9 @@ func (gs *globalSearchState) recompute(force bool) {
 		if strings.Contains(searchFold(p.preview), needle) {
 			tid := model.ID(strconv.Itoa(i))
 			if groups != nil && i < len(groups.rows) {
+				if !searchableHistory(groups.rows[i]) {
+					continue
+				}
 				tid = groups.rows[i].ID
 			}
 			if gs.msgConvFilter != "" && tid != gs.msgConvFilter {
@@ -1890,13 +1969,14 @@ func (gs *globalSearchState) poll() bool {
 	}
 	select {
 	case res := <-gs.asyncCh:
-		gs.asyncCh = nil
-		gs.asyncRunning = false
-		if res.gen != gs.asyncGen {
+		valid := res.gen == gs.asyncGen && gs.asyncOwner == online && res.query == strings.TrimSpace(query)
+		gs.stopLookup()
+		if !valid {
 			return false
 		}
 		gs.messages = res.messages
 		gs.files = res.files
+		gs.filterHistoryResults()
 		return true
 	default:
 		return false
@@ -1904,6 +1984,9 @@ func (gs *globalSearchState) poll() bool {
 }
 
 func (gs *globalSearchState) openContact(c globalSearchContact) {
+	if groups != nil && (c.slot < 0 || c.slot >= len(groups.rows) || groups.rows[c.slot].ID != c.id || groups.rows[c.slot].Left) {
+		return
+	}
 	if c.hidden && online != nil {
 		online.hidden.unlockedUntil = hiddenNow().Add(hiddenUnlockDuration)
 	}

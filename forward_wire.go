@@ -182,7 +182,7 @@ func (n *network) forwardDestinationsAllowed(op operation) bool {
 	if len(ids) == 0 {
 		ids = []model.ID{op.id}
 	}
-	if len(ids) > forwardRecipientLimit || ids[0] != op.id || groups == nil || n != online {
+	if len(ids) > n.c.ForwardConfig().MaxRecipients || ids[0] != op.id || groups == nil || n != online {
 		return false
 	}
 	seen := make(map[model.ID]bool, len(ids))
@@ -194,7 +194,7 @@ func (n *network) forwardDestinationsAllowed(op operation) bool {
 			if id == "" || !op.direct || id != cloudOfMeThreadID(n.c) || hiddenChat(id) || n.isE2EE(id) {
 				return false
 			}
-		} else if groups.rows[i].Direct != op.direct || !forwardRecipientAllowed(groups.rows[i]) {
+		} else if groups.rows[i].Direct != op.direct || !forwardRecipientAllowed(groups.rows[i]) || !sharingPeerAllowed(groups.rows[i], n.c.ForwardConfig()) {
 			return false
 		}
 		key := model.ID(id.StripGroupPrefix())

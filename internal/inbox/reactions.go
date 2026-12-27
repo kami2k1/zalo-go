@@ -11,10 +11,11 @@ import (
 // matching Zalo PC's reactions[uid][rType] = count model.
 // Count <= 0 is treated as 1 for backward compatibility with existing literals.
 type Reactor struct {
-	User  model.ID
-	Emoji string
-	Count int
-	When  int64
+	User     model.ID
+	Emoji    string
+	Count    int
+	When     int64
+	Envelope string
 }
 
 const (
@@ -113,25 +114,32 @@ func (s *Store) consumeSelfReactEcho(clientID string) bool {
 	return now.Before(exp)
 }
 
-func (s *Store) recordSeenReactMsgLocked(reactMsgID string) bool {
-	if reactMsgID == "" || len(reactMsgID) > 128 {
+// One reaction envelope may name multiple targets in rMsg. Replays must
+// be deduplicated for each target, including buffered startup events.
+type reactionTarget struct {
+	thread, message model.ID
+	envelope        string
+}
+
+func (s *Store) recordSeenReactMsgLocked(k reactionTarget) bool {
+	if k.envelope == "" || len(k.envelope) > 128 || len(k.thread) > 128 {
 		return false
 	}
 	if s.seenReactMsgIDs == nil {
-		s.seenReactMsgIDs = make(map[string]struct{})
+		s.seenReactMsgIDs = make(map[reactionTarget]struct{})
 	}
-	if _, dup := s.seenReactMsgIDs[reactMsgID]; dup {
+	if _, dup := s.seenReactMsgIDs[k]; dup {
 		return true
 	}
-	if len(s.seenReactOrder) >= maxSeenReactMsgIDs {
-		old := s.seenReactOrder[0]
+	if len(s.seenReactOrder) == maxSeenReactMsgIDs {
+		old := s.seenReactOrder[s.seenReactNext]
 		delete(s.seenReactMsgIDs, old)
-		copy(s.seenReactOrder, s.seenReactOrder[1:])
-		s.seenReactOrder[len(s.seenReactOrder)-1] = reactMsgID
+		s.seenReactOrder[s.seenReactNext] = k
+		s.seenReactNext = (s.seenReactNext + 1) % maxSeenReactMsgIDs
 	} else {
-		s.seenReactOrder = append(s.seenReactOrder, reactMsgID)
+		s.seenReactOrder = append(s.seenReactOrder, k)
 	}
-	s.seenReactMsgIDs[reactMsgID] = struct{}{}
+	s.seenReactMsgIDs[k] = struct{}{}
 	return false
 }
 
@@ -160,10 +168,10 @@ func (s *Store) AddReaction(id, msg, actor model.ID, icon string, at time.Time, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if reactMsgID != "" && s.recordSeenReactMsgLocked(reactMsgID) {
+	threadKey := model.ID(id.StripGroupPrefix())
+	if reactMsgID != "" && s.recordSeenReactMsgLocked(reactionTarget{threadKey, msg, reactMsgID}) {
 		return
 	}
-	threadKey := model.ID(id.StripGroupPrefix())
 	slot, ok := s.lookup[threadKey]
 	if !ok {
 		s.bufferPendingReactionLocked(threadKey, pendingReaction{
@@ -171,7 +179,7 @@ func (s *Store) AddReaction(id, msg, actor model.ID, icon string, at time.Time, 
 		})
 		return
 	}
-	if s.applyAddReactionLocked(slot, msg, actor, icon, at) {
+	if s.applyAddReactionLocked(slot, msg, actor, icon, at, reactMsgID) {
 		s.change()
 	}
 }
@@ -314,12 +322,12 @@ func (s *Store) flushPendingReactionsLocked(threadKey model.ID, slot int) {
 		if pr.clear {
 			s.applyClearReactionsLocked(slot, pr.msg, pr.actor)
 		} else {
-			s.applyAddReactionLocked(slot, pr.msg, pr.actor, pr.icon, pr.at)
+			s.applyAddReactionLocked(slot, pr.msg, pr.actor, pr.icon, pr.at, pr.reactMsgID)
 		}
 	}
 }
 
-func (s *Store) applyAddReactionLocked(slot int, msg, actor model.ID, icon string, at time.Time) bool {
+func (s *Store) applyAddReactionLocked(slot int, msg, actor model.ID, icon string, at time.Time, envelope string) bool {
 	key := identity{slot, msg}
 	if _, gone := s.recalled[key]; gone {
 		return false
@@ -346,12 +354,15 @@ func (s *Store) applyAddReactionLocked(slot int, msg, actor model.ID, icon strin
 		if stamp > old.When {
 			old.When = stamp
 		}
+		if compareMsgID(envelope, old.Envelope) > 0 {
+			old.Envelope = envelope
+		}
 		people[idx] = old
 	} else {
 		if len(people) >= 512 {
 			people = slices.Delete(people, 0, 1)
 		}
-		people = append(people, Reactor{User: actor, Emoji: icon, Count: 1, When: stamp})
+		people = append(people, Reactor{User: actor, Emoji: icon, Count: 1, When: stamp, Envelope: envelope})
 	}
 	s.reactions[key] = people
 	if actor == SelfReactor {
@@ -454,6 +465,9 @@ func (s *Store) reactionsForMessageLocked(slot int, m Message) []Reactor {
 			idx := slices.IndexFunc(merged, func(cur Reactor) bool { return cur.User == p.User && cur.Emoji == p.Emoji })
 			if idx >= 0 {
 				merged[idx].Count = min(max(1, merged[idx].Count)+max(1, p.Count), maxReactionCount)
+				if compareMsgID(p.Envelope, merged[idx].Envelope) > 0 {
+					merged[idx].Envelope = p.Envelope
+				}
 				if p.When > merged[idx].When {
 					merged[idx].When = p.When
 				}
@@ -548,12 +562,15 @@ func (s *Store) SelfReactionForMessage(slot int, m Message) string {
 }
 
 func applyReactions(m *Message, people []Reactor) {
-	m.Reaction, m.ReactionCount = "", 0
+	m.Reaction, m.ReactionCount, m.LastPeerReaction = "", 0, ""
 	bestWhen := int64(-1)
 	for _, p := range people {
 		if p.Emoji != "" {
 			n := max(1, p.Count)
 			m.ReactionCount += n
+			if p.User != SelfReactor && compareMsgID(p.Envelope, m.LastPeerReaction) > 0 {
+				m.LastPeerReaction = p.Envelope
+			}
 			if m.Reaction == "" || p.When >= bestWhen {
 				bestWhen = p.When
 				m.Reaction = p.Emoji

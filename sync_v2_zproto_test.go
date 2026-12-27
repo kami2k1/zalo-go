@@ -425,8 +425,13 @@ func TestSyncV2RealTwoPhaseConversationToMessageAndGIDResolution(t *testing.T) {
 	if reqs[0].dbType != "conversation" || reqs[0].ussIdx != 0 || reqs[0].tempKey != "one-time-qr-key" {
 		t.Fatalf("unexpected Phase 1 request: %+v", reqs[0])
 	}
-	if reqs[1].dbType != "message" || reqs[1].ussIdx != 1 || reqs[1].tempKey != "" || len(reqs[1].queries) != 2 {
+	if reqs[1].dbType != "message" || reqs[1].ussIdx != 1 || reqs[1].tempKey != "one-time-qr-key" || len(reqs[1].queries) != 2 {
 		t.Fatalf("unexpected Phase 2 request: %+v", reqs[1])
+	}
+	for _, r := range reqs {
+		if len(r.queries) == 0 || r.queries[0]["limit"] != syncV2All || r.queries[0]["from"] != int64(0) {
+			t.Fatal("an arbitrary local page limit truncated the remote prepare query")
+		}
 	}
 	if reqs[0].ik != reqs[1].ik {
 		t.Fatal("persistent identity key (ik) must stay identical across Sync V2 phases")
@@ -629,5 +634,92 @@ func TestSyncV1NativeZDB4ContainerReturnsExplicitUnsupportedError(t *testing.T) 
 		if strings.Contains(lbl, "db-cross-v4") || strings.Contains(lbl, "ZDB4") || strings.Contains(lbl, "$zdb") {
 			t.Fatalf("UI label leaked technical jargon: %q", lbl)
 		}
+	}
+}
+
+func TestSyncV2IntermediateSessionNeverAdvertisesFinalACK(t *testing.T) {
+	testV2IntermediateSession(t, false)
+}
+
+func TestSyncV2FailedIntermediateACKStopsAndCanBeClosed(t *testing.T) {
+	testV2IntermediateSession(t, true)
+}
+
+func testV2IntermediateSession(t *testing.T, reject bool) {
+	_, store, api, mgr, _ := openTestTransferSetup(t, "10001")
+	var requests, disposals int
+	keys := make([]string, 31)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("oneone/%d", 101+i)
+	}
+	api.onRequestV2 = func(payload map[string]any) (json.RawMessage, error) {
+		sid, ik, ek, req := assertValidSyncV2Request(t, payload)
+		batch := req["queries"].([]map[string]any)
+		if requests == 0 && len(batch) != 30 || requests == 1 && len(batch) != 1 {
+			t.Fatalf("bad partition count %d", len(batch))
+		}
+		wantKey := ""
+		if requests == 0 {
+			wantKey = "first-only"
+		}
+		if payload["data"].(map[string]any)["tempKey"] != wantKey {
+			t.Fatal("unexpected key on a later request within one database")
+		}
+		requests++
+		p := newRealMobileSyncV2Peer(t)
+		blob := p.sealMetadataMsgChunk(t, ik, ek, Sync2MessageChunk{
+			Platform: Sync2PlatformMobile,
+			Partitions: []Sync2Partition{{ID: batch[0]["partition"].(string), Messages: []Sync2Message{
+				{SenderID: "301", ClientID: uint64(requests), MsgType: Sync2MsgTypeText, Timestamp: 1001, GlobalID: fmt.Sprint(600 + requests), Content: "one partition"},
+			}}},
+		})
+		url := fmt.Sprintf("https://files-wpa.chat.zalo.me/v2/fixture%d.bin", requests)
+		api.chunks[url] = blob
+		desc := TransferChunkDescriptor{SessionID: sid, ChunkIndex: 0, TotalChunks: 1, IsLast: true, URL: url, BatchType: "2"}
+		out, _ := json.Marshal(map[string]any{"syncId": sid, "chunks": []TransferChunkDescriptor{desc}})
+		return out, nil
+	}
+	api.onSendWS = func(cmd uint16, payload map[string]any) (json.RawMessage, error) {
+		if cmd != WSCmdSyncAckDeleteSession {
+			t.Fatalf("unexpected command %d", cmd)
+		}
+		disposals++
+		var cp TransferCheckpoint
+		if err := store.ReadTransferCheckpoint(transferStatePrefKey, &cp); err != nil {
+			t.Fatal(err)
+		}
+		if reject {
+			if cp.ImportedCommitted || cp.AckSent {
+				t.Fatal("partial transfer was marked complete")
+			}
+			if disposals == 1 {
+				return nil, fmt.Errorf("connection interrupted")
+			}
+			if payload["data"].(map[string]any)["reason"] != SyncDisposeOutDated {
+				t.Fatal("expected cleanup of outdated session")
+			}
+			return json.RawMessage(`{"err":0}`), nil
+		}
+		if cp.ImportedCommitted != (disposals == 2) || cp.AckSent {
+			t.Fatalf("wrong crash recovery during disposal %d: committed=%t, ack=%t", disposals, cp.ImportedCommitted, cp.AckSent)
+		}
+		return json.RawMessage(`{"err":0}`), nil
+	}
+	snap, err := mgr.RunPhoneTransfer(t.Context(), PhoneTransferOptions{Mode: ModePhoneTransferV2, SyncV2Partitions: keys, TempKey: "first-only", SkipConfirmWait: true})
+	if reject {
+		if err == nil || snap.ErrorCode != TransferErrSessionClose || !snap.DisposePending || snap.CanStart || snap.ImportedMessages != 1 || requests != 1 || disposals != 1 {
+			t.Fatalf("session continued after failed disposal: %+v %v", snap, err)
+		}
+		if !strings.Contains(mgr.transferReport(), "WS 591 · intermediate · error") {
+			t.Fatal("missing failed RPC in report")
+		}
+		cp, e := mgr.RecoverOrphanedState()
+		if e != nil || cp == nil || cp.DisposePending || cp.LastErrorCode != TransferErrPartial || disposals != 2 || !mgr.Snapshot().CanStart {
+			t.Fatalf("retry cleanup %v %+v", e, cp)
+		}
+		return
+	}
+	if err != nil || requests != 2 || disposals != 2 || !snap.AckSent || snap.ImportedMessages != 2 {
+		t.Fatalf("partition recovery: requests=%d disposals=%d imported=%d err=%v", requests, disposals, snap.ImportedMessages, err)
 	}
 }

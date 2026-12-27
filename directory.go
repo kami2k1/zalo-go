@@ -217,6 +217,9 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 		v := index[id]
 		gid := model.ID(id)
 		s.DescribeWithAvatar(gid, v.Name, v.TotalMember, v.Avatar)
+		if s.Left(gid) {
+			s.ConfirmJoined(gid)
+		}
 		memberAvts := extractGroupMemberAvatars(v.Raw)
 		if v.Type == 2 || len(memberAvts) > 0 {
 			s.SetGroupMeta(gid, v.Type == 2, memberAvts)

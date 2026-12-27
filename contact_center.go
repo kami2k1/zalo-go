@@ -3891,7 +3891,7 @@ func (p *contactCenterPanel) openGroupRowMenu(choice contactGroupChoice, x, y in
 			notice("Cần kết nối tài khoản để rời nhóm")
 			return
 		}
-		leaveChat(newSheet(leaveLabel, nil), choice.rowID, choice.name, false)
+		beginGroupDeparture(choice.rowID)
 	})
 	popupStyled(x, y, b.items)
 }

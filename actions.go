@@ -2017,6 +2017,7 @@ func drawMenuLevel(lv *menuLevel, isRoot bool) {
 }
 
 func confirm(title, body string, fn func()) {
+	dangerDialog = nil
 	modalTitle = title
 	modalText = body
 	modalAction = fn
@@ -2100,7 +2101,9 @@ func drawOverlays() {
 		ico("caret-down", x+281, y+23, 12, p.fg)
 		ico("Close_24_Line", x+313, y+23, 17, p.sub)
 	}
-	if modalTitle != "" {
+	if modalTitle != "" && dangerDialog != nil {
+		dangerDialog.draw()
+	} else if modalTitle != "" {
 		h := modalHeight()
 		x := (W - 430) / 2
 		y := (H - h) / 2
@@ -2140,6 +2143,10 @@ func drawOverlays() {
 }
 func modalHeight() int { return min(H-60, max(190, 140+21*len(wrapText(modalText, 386, 25)))) }
 func overlayClick(x, y int) bool {
+	if modalTitle != "" && dangerDialog != nil {
+		dangerDialog.click(x, y)
+		return true
+	}
 	if modalTitle != "" {
 		h := modalHeight()
 		xx := x - (W-430)/2
@@ -2934,7 +2941,7 @@ func deleteConversationAction(i int) {
 	r := groups.rows[i]
 	name := people[i].name
 	if local != nil {
-		confirm("Xóa hội thoại", "Xóa toàn bộ tin nhắn trong "+name+" trên máy này?", func() {
+		confirmDanger("Xóa hội thoại", "Bạn có muốn xóa lịch sử trò chuyện với "+name+"?", "Xóa", nil, func() {
 			local.exec("DELETE FROM messages WHERE cid=?", i)
 			local.exec("UPDATE threads SET unread=0 WHERE id=?", i)
 			groups.resetScroll()
@@ -2945,50 +2952,7 @@ func deleteConversationAction(i int) {
 	if online == nil {
 		return
 	}
-	d := newSheet("Xóa hội thoại", nil)
-	writeAction(d, "Xóa hội thoại", "Xóa lịch sử hội thoại với "+name+" ở phía bạn?", func(ctx context.Context, c *zalo.Client) error {
-		cliMsgID, globalMsgID := r.LastClientID, r.LastGlobalID
-		if cliMsgID == "" {
-			cliMsgID = r.LastID
-		}
-		if globalMsgID == "" {
-			globalMsgID = r.LastID
-		}
-		if r.Direct {
-			peer := model.ID(strings.TrimPrefix(r.ID.String(), "u"))
-			_, e := c.Message.DeleteConversationWithIDs(ctx, peer, cliMsgID, globalMsgID, 1)
-			return e
-		}
-		_, e := c.Group.DeleteConversationWithIDs(ctx, r.ID, cliMsgID, globalMsgID, 1)
-		return e
-	}, func() {
-		if online.archive != nil {
-			if err := online.archive.ClearThreadHistory(r.ID); err != nil {
-				notice("Đã xóa trên máy chủ nhưng chưa dọn được lịch sử cục bộ: " + err.Error())
-				return
-			}
-		}
-		if groups != nil && groups.store != nil {
-			groups.store.SetRemoved(r.ID, true)
-			groups.refresh()
-		}
-		if online != nil {
-			delete(online.pins, r.ID)
-			online.saveDraft(r.ID, "")
-		}
-		if selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == r.ID {
-			clearDepartedConversation(r.ID)
-			if groups != nil {
-				for _, slot := range groups.visible() {
-					if slot >= 0 && slot < len(groups.rows) && !groups.rows[slot].Left && !hiddenChat(groups.rows[slot].ID) && chatAccess(groups.rows[slot].ID) {
-						focusConversation(slot)
-						break
-					}
-				}
-			}
-		}
-		notice("Đã xóa hội thoại")
-	})
+	confirmConversationDeletion(i, r, name)
 }
 
 func removeFriendAction(uid model.ID, name string) {
@@ -3279,8 +3243,8 @@ func threadMenu(i, x, y int) {
 			if isComm {
 				leaveTitle = "Rời cộng đồng"
 			}
-			b.add("", leaveTitle, func() {
-				leaveChat(newSheet(leaveTitle, nil), r.ID, name, false)
+			b.addDanger("", leaveTitle, func() {
+				beginGroupDeparture(r.ID)
 			})
 		}
 		b.add("", "Báo xấu", func() {
@@ -3479,7 +3443,7 @@ func canCopyMessageContent(m inbox.Message, blockShare bool, now int64) (label, 
 		}
 	case model.MsgTypeContact:
 		if phone := contactCardPhone(m); phone != "" {
-			return "Copy số", phone, true
+			return "Copy số " + phone, phone, true
 		}
 	case model.MsgTypeLocation:
 		if addr := strings.TrimSpace(c.Address); addr != "" {
@@ -3657,14 +3621,16 @@ func adminDeleteForEveryone(row inbox.Row, m inbox.Message) {
 	if selected >= 0 && selected < len(people) {
 		name = people[selected].name
 	}
+	encrypted := row.IsE2EE || row.LastE2EE || online != nil && online.isE2EE(row.ID)
 	d := newSheet("Xóa cho cả nhóm", nil)
 	writeAction(d, "Xóa cho cả nhóm", "Xóa tin nhắn của "+m.Sender+" cho tất cả thành viên trong "+name+"?", func(ctx context.Context, c *zalo.Client) error {
 		_, e := c.Group.DeleteMsg(ctx, zalo.GroupDeleteMsgReq{
-			GroupID:  row.ID,
-			MsgID:    model.ID(m.ID),
-			CliMsgID: m.ClientID,
-			OwnerID:  model.ID(m.UID),
-			OnlyMe:   0,
+			Encrypted: encrypted,
+			GroupID:   row.ID,
+			MsgID:     model.ID(m.ID),
+			CliMsgID:  m.ClientID,
+			OwnerID:   model.ID(m.UID),
+			OnlyMe:    0,
 		})
 		return e
 	}, func() {
@@ -3923,7 +3889,7 @@ func messageMenu(m inbox.Message, x, y int) {
 					local.reload()
 				})
 			} else if online != nil {
-				op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m}
+				op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m, encrypted: row.IsE2EE || row.LastE2EE}
 				confirm("Xóa chỉ ở phía tôi", "Xóa tin này ở phía bạn trong "+rowName+"?", func() {
 					if online != nil {
 						online.submit(op)
@@ -3980,53 +3946,29 @@ func messageMenu(m inbox.Message, x, y int) {
 		(m.Image > 0 || mediaURL(c.URL) || mediaURL(c.HDURL) || mediaURL(c.Thumbnail)) {
 		b.add("Photo_24_Line", "Copy hình ảnh", func() { copyMessageImageAction(m) })
 	}
-	if copyLabel, copyVal, ok := canCopyMessageContent(m, blockShare, now); ok {
-		b.add("Copy_24_Line", copyLabel, func() { copyText(copyVal) })
+	// The renderer selects one copy target from the element under the
+	// pointer. Scanning the entire body would copy an unrelated link or
+	// number when the user clicked a different part of the same bubble.
+	var target string
+	if !blockShare && !m.Recalled && !isMessageExpired(m, now) && !isCallMessage(m) && !isSystemOrSpecialCard(m) {
+		target = hoveredMessageLinkTarget(m, x, y)
 	}
-	if !blockShare {
-		hoveredTarget := hoveredMessageLinkTarget(m, x, y)
-		var targetLink, targetEmail, targetPhone string
-		if hoveredTarget != "" {
-			low := strings.ToLower(hoveredTarget)
-			switch {
-			case strings.HasPrefix(low, "mailto:"):
-				targetEmail = strings.TrimSpace(hoveredTarget[len("mailto:"):])
-			case strings.HasPrefix(low, "tel:"):
-				targetPhone = strings.TrimSpace(hoveredTarget[len("tel:"):])
-			default:
-				targetLink = hoveredTarget
+	if target != "" {
+		switch low := strings.ToLower(target); {
+		case strings.HasPrefix(low, "mailto:"):
+			if email := strings.TrimSpace(target[7:]); email != "" {
+				b.add("Copy_24_Line", "Copy email", func() { copyText(email) })
 			}
+		case strings.HasPrefix(low, "tel:"):
+			if phone := strings.TrimSpace(target[4:]); phone != "" {
+				b.add("Copy_24_Line", "Copy số "+phone, func() { copyText(phone) })
+			}
+		default:
+			b.add("Copy_24_Line", "Copy link", func() { copyText(target) })
+			b.add("Link_24_Line", "Mở bằng trình duyệt", func() { openInlineLinkDirect(target) })
 		}
-		if kind == model.MsgTypeText {
-			if targetLink == "" {
-				if links := messageLinks(m); len(links) > 0 {
-					targetLink = links[0]
-				}
-			}
-			if targetEmail == "" {
-				targetEmail = extractFirstEmail(m.Text)
-			}
-			if targetPhone == "" {
-				targetPhone = extractFirstPhone(m.Text)
-			}
-		}
-		if targetLink != "" {
-			openTarget := targetLink
-			if hoveredTarget != "" {
-				b.add("Link_24_Line", "Mở liên kết", func() { openInlineLinkDirect(openTarget) })
-			}
-			if kind == model.MsgTypeText || hoveredTarget != "" {
-				b.add("Link_24_Line", "Copy link", func() { copyText(openTarget) })
-			}
-		}
-		if targetEmail != "" {
-			email := targetEmail
-			b.add("Copy_24_Line", "Copy email", func() { copyText(email) })
-		}
-		if targetPhone != "" {
-			phone := targetPhone
-			b.add("Copy_24_Line", "Copy số", func() { copyText(phone) })
-		}
+	} else if copyLabel, copyVal, ok := canCopyMessageContent(m, blockShare, now); ok && (strings.TrimSpace(selText) == "" || copyLabel != "Copy tin nhắn") {
+		b.add("Copy_24_Line", copyLabel, func() { copyText(copyVal) })
 	}
 
 	// Group 2: Translate (promoted top-level Dịch with Translate_24_Line)
@@ -4046,7 +3988,7 @@ func messageMenu(m inbox.Message, x, y int) {
 	}
 
 	// Group 3: Common Actions (Ghim, Đánh dấu, Sticker pack, Lưu về máy, Chỉnh sửa ảnh,
-	// Hiển thị trong thư mục, Đi tới tin nhắn gốc, Chọn nhiều tin nhắn, Xem chi tiết, Tùy chọn khác ▸)
+	// Hiển thị trong thư mục, Xem tin nhắn gốc, Chọn nhiều tin nhắn, Xem chi tiết, Tùy chọn khác ▸)
 	b.sep()
 	if pinned, ok := canPinMessage(m, row, policy, now); ok {
 		label, action := "Ghim tin nhắn", "pin"
@@ -4103,12 +4045,12 @@ func messageMenu(m inbox.Message, x, y int) {
 		})
 	}
 	if m.Pinned && m.ID != "" && groups != nil && slot >= 0 && slot < len(groups.rows) {
-		b.add("Jumpmsg_24_Line", "Đi tới tin nhắn gốc", func() { jumpToMessage(slot, row.ID, m.ID, m.Text) })
+		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { jumpToMessage(slot, row.ID, m.ID, m.Text) })
 		if online != nil {
 			b.add("Pin_24_Line", "Quản lý ghim", func() { managePins(slot) })
 		}
 	} else if qid := messageQuoteTargetID(m); qid != "" && qid != m.ID && groups != nil && slot >= 0 && slot < len(groups.rows) {
-		b.add("Jumpmsg_24_Line", "Đi tới tin nhắn gốc", func() { jumpToMessage(slot, row.ID, qid, m.Quote) })
+		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { jumpToMessage(slot, row.ID, qid, m.Quote) })
 	}
 	if (local != nil || online != nil) && canSelectMessage(m, now) && groups != nil {
 		for _, msg := range groups.page {
@@ -4164,7 +4106,7 @@ func messageMenu(m inbox.Message, x, y int) {
 				})
 			})
 		} else if online != nil {
-			op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m}
+			op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m, encrypted: row.IsE2EE || row.LastE2EE}
 			b.addDanger("Trash_24_Line", "Xóa chỉ ở phía tôi", func() {
 				confirm("Xóa chỉ ở phía tôi", "Xóa tin này ở phía bạn trong "+rowName+"?", func() {
 					if online != nil {
@@ -4314,7 +4256,7 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int) {
 					})
 				})
 			} else if online != nil {
-				op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m}
+				op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m, encrypted: row.IsE2EE || row.LastE2EE}
 				b.addDanger("Trash_24_Line", "Xóa chỉ ở phía tôi", func() {
 					confirm("Xóa chỉ ở phía tôi", "Xóa tin này ở phía bạn trong "+rowName+"?", func() {
 						if online != nil {

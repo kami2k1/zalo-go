@@ -2682,11 +2682,9 @@ func (s *settingsModalState) drawTabSync(x, y, w, clipTop, clipBot int) int {
 		y += bannerH + 10
 	}
 	var activeSnap TransferSnapshot
-	hasTransferSnap := false
 	if mgr := existingPhoneTransferForNetwork(online); mgr != nil {
 		activeSnap = mgr.Snapshot()
-		if activeSnap.State != TransferIdle {
-			hasTransferSnap = true
+		if activeSnap.State != TransferIdle || activeSnap.RecoveryPending || activeSnap.DisposePending {
 			bannerH := 40
 			bg := p.infoBg
 			ink := p.accent
@@ -2719,189 +2717,74 @@ func (s *settingsModalState) drawTabSync(x, y, w, clipTop, clipBot int) int {
 		}
 	}
 
-	y = s.drawCardHeader(x, y, w, "Chọn phương thức:", "")
-
-	gap := 12
-	halfW := (w - gap) / 2
-	cardH := 162
-	if w < 380 {
-		halfW = w
+	// sync-msg-setting-popup has one vertical stack. The version picker is
+	// opened by the sync card only, so there is no duplicate row of actions.
+	cfg := currentPhonePolicy()
+	showBackup := cfg.BackupEnabled
+	if showBackup {
+		y = s.drawCardHeader(x, y, w, "Chọn phương thức:", "")
 	}
-
-	transferReady := phoneTransferAvailableForNetwork(online)
-
-	drawMethodCard := func(cx, cy, cw int, id, icon, title, desc, btnLabel string, ready bool, unavailHint string, act func()) {
-		cardR := rr(cx, cy, cw, cardH)
-		hovered := s.isHover(id, cardR)
-		s.drawCardBox(cx, cy, cw, cardH)
-		if hovered {
-			strokeBox(cx, cy, cw, cardH, 6, p.accent)
+	ready := phoneTransferAvailableForNetwork(online)
+	card := func(key, icon, title, desc string, backup bool) {
+		const h = 176
+		r := rr(x, y, w, h)
+		s.drawCardBox(x, y, w, h)
+		if s.isHover(key, r) {
+			strokeBox(x, y, w, h, 8, p.accent)
 		}
-		box(cx+16, cy+16, 36, 36, 18, p.infoBg)
-		ico(icon, cx+34, cy+34, 20, p.accent)
-		str(cx+62, cy+34, 14, trim(title, cw-76, 14, 1), p.fg, 1)
-		shownDesc := desc
-		descInk := p.sub
-		if !ready && unavailHint != "" {
-			shownDesc = unavailHint
-			descInk = p.err
+		lines := wrapText(desc, w-32, 3)
+		middle := x + w/2
+		top := y + (h-40-16-21-2-20*len(lines))/2
+		ico(icon, middle, top+20, 40, p.accent)
+		center(middle, top+66, 14, title, p.fg, 1)
+		for i, line := range lines {
+			center(middle, top+89+i*20, 13, line, p.sub, 0)
 		}
-		for i, ln := range wrapText(shownDesc, cw-32, 3) {
-			str(cx+16, cy+66+i*17, 12, ln, descInk, 0)
-		}
-		btnR := rr(cx+16, cy+cardH-42, cw-32, 30)
-		bg := p.btnTonal
-		fg := p.btnTonalFG
-		if !ready {
-			bg = p.tile
-			fg = p.sub
-		} else if hovered {
-			bg = p.btnTonalHover
-		}
-		box(int(btnR.X), int(btnR.Y), int(btnR.W), int(btnR.H), 4, bg)
-		center(int(btnR.X+btnR.W/2), int(btnR.Y+btnR.H/2), 13, btnLabel, fg, 1)
-		if cy+cardH > clipTop && cy < clipBot {
-			s.addHit(cardR, id, act)
-		}
-	}
-
-	// Card 1: Đồng bộ tin nhắn (exact Real Zalo PC card — live status when running, direct background start).
-	syncDesc := "Nhận lịch sử từ điện thoại. Có thể chọn V1 hoặc V2."
-	syncBtn := "Đồng bộ ngay"
-	if hasTransferSnap && isActiveTransferState(activeSnap.State) && activeSnap.Mode != ModePCBackupUpload {
-		syncDesc = activeSnap.StatusLabel
-		if activeSnap.ProgressPercent > 0 {
-			syncDesc = fmt.Sprintf("%s (%d%%)", activeSnap.StatusLabel, activeSnap.ProgressPercent)
-		}
-		syncBtn = "Xem tiến trình"
-	}
-	drawMethodCard(x, y, halfW, "sync:phone2pc", "Backup_24_Line", "Đồng bộ tin nhắn",
-		syncDesc, syncBtn, transferReady,
-		"Cần đăng nhập với chế độ lưu lịch sử trên máy để đồng bộ tin nhắn", func() {
-			if !phoneTransferAvailableForNetwork(online) {
-				s.statusMsg = "Cần đăng nhập với chế độ lưu lịch sử để đồng bộ tin nhắn"
-				s.statusErr = true
-				notice(s.statusMsg)
-				return
-			}
-			mgr := phoneTransferForNetwork(online)
-			if mgr == nil {
-				return
-			}
-			closeSettingsModal()
-			snap := mgr.Snapshot()
-			if isActiveTransferState(snap.State) || snap.CanRetryAck {
-				if snap.Mode == ModePCBackupUpload {
-					notice("Không thể thực hiện do đang sao lưu hoặc đồng bộ tin nhắn")
-				}
-				openPhoneTransferStatusSheet(mgr)
-				return
-			}
-			openPhoneProtocolSheet(mgr, phoneSyncSettings)
-		})
-
-	// Card 2: Sao lưu tin nhắn (exact Real Zalo PC card — direct background backup).
-	c2x, c2y := x+halfW+gap, y
-	if w < 380 {
-		c2x, c2y = x, y+cardH+gap
-	}
-	backupDesc := "Tạo bản sao lưu tin nhắn văn bản trên Zalo PC để khôi phục trên điện thoại"
-	backupBtn := "Sao lưu ngay"
-	if hasTransferSnap && isActiveTransferState(activeSnap.State) && activeSnap.Mode == ModePCBackupUpload {
-		backupDesc = activeSnap.StatusLabel
-		if activeSnap.ProgressPercent > 0 {
-			backupDesc = fmt.Sprintf("%s (%d%%)", activeSnap.StatusLabel, activeSnap.ProgressPercent)
-		}
-		backupBtn = "Xem tiến trình"
-	}
-	drawMethodCard(c2x, c2y, halfW, "sync:pc2phone", "CloudUpload_24_Line", "Sao lưu tin nhắn",
-		backupDesc, backupBtn, transferReady,
-		"Cần đăng nhập với chế độ lưu lịch sử trên máy để tạo bản sao lưu", func() {
-			if mgr := phoneTransferForNetwork(online); mgr != nil {
-				closeSettingsModal()
-				if isActiveTransferState(mgr.Snapshot().State) {
-					if mgr.Snapshot().Mode != ModePCBackupUpload {
-						notice("Không thể thực hiện do đang sao lưu hoặc đồng bộ tin nhắn")
-					}
-					openPhoneTransferStatusSheet(mgr)
+		if y+h > clipTop && y < clipBot {
+			s.addHit(rr(x, max(y, clipTop), w, min(clipBot, y+h)-max(y, clipTop)), key, func() {
+				if !ready || !phoneTransferAvailableForNetwork(online) {
+					s.statusMsg, s.statusErr = "Cần đăng nhập với chế độ lưu lịch sử trên máy để đồng bộ tin nhắn", true
 					return
 				}
-				startBackgroundPCBackupUpload(mgr)
-			} else {
-				s.statusMsg = "Cần đăng nhập với chế độ lưu lịch sử để tạo bản sao lưu"
-				s.statusErr = true
-				notice(s.statusMsg)
-			}
-		})
-	if w < 380 {
-		y += cardH*2 + gap + 18
-	} else {
-		y += cardH + 18
-	}
-	if transferReady && !isActiveTransferState(activeSnap.State) && !activeSnap.CanRetryAck {
-		y = s.drawCardHeader(x, y, w, "Đồng bộ từ điện thoại", "")
-		bw := (w - 16) / 3
-		for i, opt := range []struct {
-			label string
-			mode  TransferMode
-		}{
-			{"Tự động", ModePhoneTransferAutomatic}, {"V1", ModePhoneTransferV1}, {"V2", ModePhoneTransferV2},
-		} {
-			bx := x + i*(bw+8)
-			r := rr(bx, y, bw, 34)
-			key := "sync:version:" + opt.label
-			bg := p.btnTonal
-			if s.isHover(key, r) {
-				bg = p.btnTonalHover
-			}
-			box(bx, y, bw, 34, 6, bg)
-			center(bx+bw/2, y+17, 13, opt.label, p.btnTonalFG, 1)
-			if y+34 > clipTop && y < clipBot {
-				s.addHit(r, key, func() {
-					m := phoneTransferForNetwork(online)
-					if m == nil {
-						notice("Chưa mở được kho lịch sử trên máy")
-						return
-					}
-					closeSettingsModal()
-					if m.Snapshot().State == TransferIdle {
-						if _, err := m.RecoverOrphanedState(); err != nil {
-							notice("Không thể kiểm tra phiên đồng bộ trước")
-							return
-						}
-					}
-					startBackgroundPhoneTransferFrom(m, opt.mode, phoneSyncSettings)
-				})
-			}
-		}
-		y += 46
-	}
-	if online != nil && online.reloadProgress.Load() != nil {
-		pg := online.reloadProgress.Load()
-		label, _ := pg.heading()
-		r := rr(x, y, w, 48)
-		s.drawCardBox(x, y, w, 48)
-		str(x+12, y+15, 13, "Tin nhắn khi máy tắt", p.fg, 1)
-		str(x+12, y+33, 12, trim(label, w-100, 12, 0), p.sub, 0)
-		end(x+w-14, y+24, 13, "Chi tiết", p.accent, 1)
-		if y+48 > clipTop && y < clipBot {
-			s.addHit(r, "sync:offline", func() {
+				m := phoneTransferForNetwork(online)
+				if m == nil {
+					return
+				}
+				snap := m.Snapshot()
 				closeSettingsModal()
-				if online != nil {
-					online.showReloadSheet()
+				if isActiveTransferState(snap.State) || snap.CanRetryAck || snap.DisposePending || snap.RecoveryPending {
+					if backup != (snap.Mode == ModePCBackupUpload) {
+						notice("Không thể thực hiện do đang sao lưu hoặc đồng bộ tin nhắn")
+					}
+					openPhoneTransferStatusSheet(m)
+					return
+				}
+				if backup {
+					showBackupConfirmation(m)
+				} else {
+					openPhoneProtocolSheet(m, phoneSyncSettings)
 				}
 			})
 		}
-		y += 58
+		y += h + 12
 	}
-	y = s.drawToggleRow(x, y, w, "sync:autoLogin", "Tự đồng bộ khi đăng nhập", "Khi điện thoại yêu cầu và máy chưa có lịch sử", s.prefs.AutoSync, !transferReady, clipTop, clipBot, func() {
-		if transferReady {
-			s.prefs.AutoSync = !s.prefs.AutoSync
-			saveSettingsModalPrefs()
-		}
-	})
+	// An old snapshot may have no flags. Keep its sync card available for
+	// refreshing the config on demand. Explicit denials are respected.
+	if canShowSyncSettings(cfg) {
+		card("sync:phone2pc", "Backup_24_Line", "Đồng bộ tin nhắn", "Đồng bộ tin nhắn từ điện thoại sang Zalo PC", false)
+	}
+	if showBackup {
+		card("sync:pc2phone", "CloudUpload_24_Line", "Sao lưu tin nhắn", "Tạo bản sao lưu tin nhắn văn bản trên Zalo PC để khôi phục trên điện thoại", true)
+	}
+	if !showBackup && !canShowSyncSettings(cfg) {
+		center(x+w/2, y+22, 13, trim("Tài khoản chưa được bật đồng bộ tin nhắn", w-24, 13, 0), p.sub, 0)
+		y += 44
+	}
 	return y
 }
+
+// The login confirmation is governed by the account and the existing
+// saved preference. It is not another settings action on the PC sync tab.
 
 // --- Tab 4: Quản lý dữ liệu ---
 func (s *settingsModalState) drawTabStorage(x, y, w, clipTop, clipBot int) int {

@@ -857,7 +857,7 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 		item.status = "Liên kết đã hết hạn hoặc tệp không còn trên máy chủ"
 	}
 	if m.ID != "" {
-		item.add("Jumpmsg_24_Line", "Đi tới tin nhắn gốc", time.UnixMilli(m.At).Format("15:04 · 02/01/2006"), func() {
+		item.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", time.UnixMilli(m.At).Format("15:04 · 02/01/2006"), func() {
 			jumpMessage(l.slot, l.id, m.ID, m.Text)
 		})
 	}

@@ -161,13 +161,18 @@ func (p *forwardDialog) noteHint() string {
 	if p.broadcast != nil {
 		return "Nhập nội dung tin nhắn"
 	}
-	return "Nhập lời nhắn"
+	return "Nhập tin nhắn..."
 }
 
 // The renderer checks UTF-8 bytes, and prefers breaking at a word boundary.
 // Never split a multi-byte character, even with a long word or emoji.
 func broadcastTextParts(text string) []inbox.Message {
-	const maxBytes = 3000
+	return messageTextParts(text, sharingConfig().MaxMessageBytes)
+}
+func messageTextParts(text string, maxBytes int) []inbox.Message {
+	if maxBytes < utf8.UTFMax {
+		maxBytes = 3000
+	}
 	var parts []inbox.Message
 	for text = strings.TrimSpace(text); text != ""; {
 		end := min(maxBytes, len(text))

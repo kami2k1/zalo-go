@@ -515,7 +515,7 @@ func parseStickerMetaList(data json.RawMessage) []stickerMeta {
 		if depth > 3 || len(out) >= stickerMaxParsedPerPack {
 			return
 		}
-		for _, row := range objects(raw, "stickers", "stickerList", "items", "results", "list", "categories", "recommends", "stickerIds", "data_list", "data") {
+		for _, row := range objects(raw, "sugg_sticker", "searchData", "stickers", "stickerList", "items", "results", "list", "categories", "recommends", "stickerIds", "data_list", "data") {
 			ci, _ := strconv.Atoi(field(row, "cateId", "catId", "cate_id", "categoryId", "cid", "packId", "pack_id"))
 			if ci == 0 {
 				ci = category
@@ -3071,6 +3071,12 @@ func (c *stickerSearchController) Drain() bool {
 // (compact-app-pc.pretty.js:796113-796149). Groups missing stickers by cateId
 // for 1-RTT pack hydration before falling back to per-sticker GetDetail (11279).
 func hydrateStickerMetaListCore(ctx context.Context, c *zalo.Client, items []stickerMeta) []stickerMeta {
+	return hydrateStickerMeta(ctx, c, items, lookupStickerMetaInMemory)
+}
+
+// A background suggestion lookup must not read the live SDL panel or another
+// account's UI state. The shared detail cache is already synchronized.
+func hydrateStickerMeta(ctx context.Context, c *zalo.Client, items []stickerMeta, lookup func(int) (stickerMeta, bool)) []stickerMeta {
 	if len(items) == 0 {
 		return items
 	}
@@ -3096,10 +3102,12 @@ func hydrateStickerMetaListCore(ctx context.Context, c *zalo.Client, items []sti
 			out[i] = mergeStickerMeta(cached, out[i])
 			continue
 		}
-		if found, ok := lookupStickerMetaInMemory(sid); ok && (found.staticURL() != "" || found.spriteURL() != "") {
-			stickerDetails.put(found)
-			out[i] = mergeStickerMeta(found, out[i])
-			continue
+		if lookup != nil {
+			if found, ok := lookup(sid); ok && (found.staticURL() != "" || found.spriteURL() != "") {
+				stickerDetails.put(found)
+				out[i] = mergeStickerMeta(found, out[i])
+				continue
+			}
 		}
 		missingIdx = append(missingIdx, i)
 		cid := out[i].cateID()

@@ -2801,7 +2801,7 @@ func (rp *rightPanelState) drawGeneral(x, y, w, h, slot int, row inbox.Row) {
 		curY = rp.drawSimpleActionRow(x, curY, w, bodyY, bodyH, "icon-outline-report", "Báo xấu", p.iconPrimary, p.fg, func(int, int) {
 			rp.openReportFlow(slot, row)
 		})
-		curY = rp.drawSimpleActionRow(x, curY, w, bodyY, bodyH, "outline-trash", "Xóa lịch sử trò chuyện", p.err, p.err, func(int, int) {
+		curY = rp.drawSimpleActionRow(x, curY, w, bodyY, bodyH, "outline-trash", "Xoá lịch sử trò chuyện", p.err, p.err, func(int, int) {
 			deleteConversationAction(slot)
 		})
 		if !direct && !row.Left {
@@ -3219,29 +3219,16 @@ func (rp *rightPanelState) openReportFlow(slot int, row inbox.Row) {
 }
 
 func (rp *rightPanelState) triggerLeaveGroup(slot int, row inbox.Row) {
-	name := row.Name
-	if slot >= 0 && slot < len(people) && people[slot].name != "" {
-		name = people[slot].name
+	if row.Direct || row.Left {
+		return
 	}
 	if local != nil {
-		confirm("Rời nhóm", "Bạn có chắc muốn rời nhóm "+name+"?", func() {
-			markLeft(row.ID)
-			notice("Đã rời nhóm")
-		})
+		showGroupDeparture(row.ID, nil, personChoice{}, row.IsCommunity, row.Members == 1)
 		return
 	}
-	if online == nil || online.c == nil {
-		return
+	if online != nil && online.c != nil {
+		beginGroupDeparture(row.ID)
 	}
-	gid := row.ID
-	confirm("Rời nhóm", "Bạn sẽ ngừng nhận tin mới từ "+name+". Lịch sử trên máy vẫn được giữ.", func() {
-		rp.runAsyncAction("leave", 0, func(ctx context.Context, c *zalo.Client) (string, func(), error) {
-			if err := leaveGroupChecked(ctx, c, gid, false); err != nil {
-				return "", nil, err
-			}
-			return "Đã rời nhóm", func() { markLeft(gid) }, nil
-		})
-	})
 }
 
 // --- View 1: rpMembers (← Thành viên) ---
@@ -3913,7 +3900,7 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 				rp.media.multiSelect = false
 			}
 		}
-		drawBarIcon(x+w-120, "icon-outline-share", "Chuyển tiếp", false, func(int, int) {
+		drawBarIcon(x+w-120, "icon-outline-share", "Chia sẻ", false, func(int, int) {
 			openForwardDialog(row.ID, rp.pickedMediaItems(), nil, clearPicked)
 		})
 		drawBarIcon(x+w-84, "Download_24_Line", "Tải về", false, func(int, int) {
@@ -3995,7 +3982,7 @@ func (rp *rightPanelState) openMediaItemContextMenu(m inbox.Message, mx, my int)
 		return
 	}
 	var b menuBuilder
-	b.add("icon-outline-share", "Chuyển tiếp", func() { forwardMenu(m, mx, my) })
+	b.add("icon-outline-share", "Chia sẻ", func() { forwardMenu(m, mx, my) })
 	if m.ID != "" {
 		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { jumpMessage(slot, row.ID, m.ID, m.Text) })
 	}

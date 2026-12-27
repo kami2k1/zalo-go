@@ -523,7 +523,13 @@ func (n *network) storeDraft(id model.ID, text, raw string) {
 	}
 	n.draftMarks[id] = raw
 }
-func (n *network) saveDraft(id model.ID, text string) { n.storeDraft(id, text, draftMetadata(text)) }
+func (n *network) saveDraft(id model.ID, text string) {
+	if pc := selectedPopout(); pc != nil && pc.threadID == id {
+		withChildChatContext(pc, func() { n.storeDraft(id, draft, draftMetadata(draft)) })
+		return
+	}
+	n.storeDraft(id, text, draftMetadata(text))
+}
 func (n *network) openDraft(id model.ID) {
 	raw := n.draftMarks[id]
 	openDraft(n.drafts[id], raw)

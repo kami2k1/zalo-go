@@ -263,6 +263,9 @@ const (
 	TransferErrMobileLowStorage      TransferErrorCode = "mobile_low_storage"
 	TransferErrMobileLogout          TransferErrorCode = "mobile_logout"
 	TransferErrNetwork               TransferErrorCode = "network_error"
+	TransferErrServerRejected        TransferErrorCode = "server_rejected"
+	TransferErrSessionClose          TransferErrorCode = "session_close_failed"
+	TransferErrPartial               TransferErrorCode = "partial_transfer"
 	TransferErrConfirmTimeout        TransferErrorCode = "confirm_timeout"
 	TransferErrReceiveTimeout        TransferErrorCode = "receive_timeout"
 	TransferErrV1Format              TransferErrorCode = "v1_format_unsupported"
@@ -271,6 +274,7 @@ const (
 	TransferErrFeatureDisabled       TransferErrorCode = "feature_disabled"
 	TransferErrSyncConfigUnavailable TransferErrorCode = "sync_config_unavailable"
 	TransferErrInterrupted           TransferErrorCode = "interrupted_after_crash"
+	TransferErrRecoveryRead          TransferErrorCode = "recovery_read_failed"
 )
 
 // Sentinel errors for callers and tests.
@@ -391,12 +395,22 @@ type TransferImportReport struct {
 	SkippedE2EE    int
 	SkippedTTL     int
 	SkippedInvalid int
+	SkippedDeleted int
 	ThreadsTouched int
 }
 
 // TransferCheckpoint is durably persisted in the account's encrypted preferences
 // atomically alongside imported messages, enabling safe crash/error recovery.
 type TransferCheckpoint struct {
+	recoveryAttempted bool // transient, suppress repeat notices for a previously closed session
+	ReceivedBytes     int64
+	PriorChunks       int
+	LastSignal        string
+	LastSignalCode    string
+	LastSignalMS      int64
+	Confirmed         bool
+	DisposePending    bool
+
 	SessionID         string            `json:"sessionId"`
 	Mode              TransferMode      `json:"mode"`
 	AccountID         model.ID          `json:"accountId"`
@@ -440,6 +454,10 @@ type BackupUploadCheckpoint struct {
 
 // TransferSnapshot is an immutable UI/caller view of the state machine.
 type TransferSnapshot struct {
+	RecoveryPending bool
+	InterruptedAtMS int64
+	DisposePending  bool
+
 	Mode              TransferMode      `json:"mode"`
 	Domain            StorageDomain     `json:"domain"`
 	State             TransferState     `json:"state"`
@@ -959,6 +977,10 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 			rep.SkippedInvalid++
 			continue
 		}
+		if b, ok := a.deletion(tid); ok && b.Covers(m.At, m.ID) {
+			rep.SkippedDeleted++
+			continue
+		}
 		if m.ThreadID == "" {
 			m.ThreadID = tid.String()
 		}
@@ -976,7 +998,7 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 		}
 
 		if m.Recalled {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO history(thread,mid,ts,hidden) VALUES(?,?,?,1) ON CONFLICT(thread,mid) DO UPDATE SET hidden=1,body=NULL", threadTag, midTag, m.At); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO history(thread,mid,ts,hidden) VALUES(?,?,?,1) ON CONFLICT(thread,mid) DO UPDATE SET hidden=MAX(history.hidden,1),body=NULL", threadTag, midTag, m.At); err != nil {
 				return TransferImportReport{}, &TransferError{Code: TransferErrImportRollback, Message: "apply recall tombstone failed", Err: errors.Join(ErrTransferImportRollback, err)}
 			}
 			rep.RecallsApplied++
@@ -1573,6 +1595,14 @@ type PCBackupUploadOptions struct {
 // Invariant: No transfer request API is ever called unless ValidateReady() passes,
 // proving receive, verify, decrypt, import, ACK, and cancel handlers are all bound.
 type PhoneTransferManager struct {
+	recoveryPending bool
+	recoveryChecked bool
+	recoveryFailed  bool
+	lastPhoneResult savedPhoneResult
+	recoveryNotice  string
+	interruptedAtMS int64
+	disposePending  bool
+
 	mu                   sync.Mutex
 	selfID               model.ID
 	rawUIN               model.ID
@@ -1629,6 +1659,7 @@ type PhoneTransferManager struct {
 	requestStarted        time.Time
 	crossDBPending        bool
 	transferTrace         []transferTraceEntry
+	requestErrorCode      int
 	bannerDismissed       bool
 	lastWakeAt            time.Time
 	wakePending           bool
@@ -1969,22 +2000,15 @@ func phoneTransferMenu() {
 		return
 	}
 	snap := mgr.Snapshot()
-	if snap.State == TransferIdle {
-		_, _ = mgr.RecoverOrphanedState()
+	if snap.State == TransferIdle && mgr.needsRecovery() {
+		online.recoverPhoneTransfer(mgr)
 		snap = mgr.Snapshot()
 	}
-	if isActiveTransferState(snap.State) || snap.CanRetryAck || snap.State == TransferCompleted || snap.State == TransferFailed {
+	if snap.RecoveryPending || (isActiveTransferState(snap.State) || snap.CanRetryAck || snap.State == TransferCompleted || snap.State == TransferFailed) {
 		openPhoneTransferStatusSheet(mgr)
 		return
 	}
-	d := newSheet("Đồng bộ tin nhắn", syncMenu)
-	d.add("Backup_24_Line", "Đồng bộ tin nhắn", "Chọn tự động theo cấu hình tài khoản", func() {
-		startBackgroundPhoneTransferFrom(mgr, ModePhoneTransferAutomatic, phoneSyncManual)
-	})
-	addVersionChoices(d, mgr, phoneSyncManual)
-	d.add("CloudUpload_24_Line", "Sao lưu tin nhắn", "Tạo bản sao lưu tin nhắn văn bản trên Zalo PC để khôi phục trên điện thoại", func() {
-		startBackgroundPCBackupUpload(mgr)
-	})
+	openPhoneProtocolSheet(mgr, phoneSyncManual)
 }
 
 func confirmPhoneTransferStop(mgr *PhoneTransferManager) {
@@ -2052,6 +2076,11 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 	}
 
 	switch {
+	case snap.RecoveryPending:
+		d.add("icon-outline-sync", "Đang kiểm tra lần đồng bộ trước", "Đang đọc trạng thái đã lưu trên máy", nil)
+	case snap.ErrorCode == TransferErrRecoveryRead:
+		d.add("Warning_Circle_24_Line", "Chưa kiểm tra được phiên cũ", snap.StatusLabel, nil)
+		d.add("icon-outline-sync", "Kiểm tra lại", "Đọc lại trạng thái trong kho tin nhắn", func() { online.recoverPhoneTransfer(mgr) })
 	case isActiveTransferState(snap.State):
 		headline, detail, _ := transferActivityText(snap, mgr.IsMobileIdle())
 		d.add("icon-outline-sync", headline, detail, nil)
@@ -2134,7 +2163,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		if snap.Mode == ModePCBackupUpload {
 			errHeadline = "Sao lưu không thành công"
 			retryDetail = "Thử tạo lại bản sao lưu tin nhắn"
-			retryFn = func() { startBackgroundPCBackupUpload(mgr) }
+			retryFn = func() { showBackupConfirmation(mgr) }
 		} else if snap.ErrorCode == TransferErrV1Format {
 			retryAction = "Thử đồng bộ V2"
 			retryDetail = "Yêu cầu điện thoại gửi lại theo từng cuộc trò chuyện"
@@ -2142,9 +2171,22 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		}
 		d.add("Warning_Circle_24_Line", errHeadline, snap.StatusLabel, nil)
 		addTransferCounters(d, snap)
+		if snap.ErrorCode == TransferErrInterrupted || snap.ErrorCode == TransferErrSessionClose {
+			title := "Lần đồng bộ trước"
+			if snap.InterruptedAtMS > 0 {
+				title += " · " + time.UnixMilli(snap.InterruptedAtMS).Format("02/01 15:04:05")
+			}
+			if snap.DisposePending {
+				d.add("icon-outline-sync", title, "Chưa xác nhận đóng phiên cũ · Kiểm tra lại", func() { online.recoverPhoneTransfer(mgr) })
+			} else {
+				d.add("Info_24_Line", title, "Máy chủ đã xác nhận đóng phiên cũ", nil)
+			}
+		}
 		addTransferTraceButton(d, mgr, snap)
-		d.add("icon-outline-sync", retryAction, retryDetail, retryFn)
-		if snap.Mode != ModePCBackupUpload {
+		if !snap.DisposePending {
+			d.add("icon-outline-sync", retryAction, retryDetail, retryFn)
+		}
+		if !snap.DisposePending && snap.Mode != ModePCBackupUpload {
 			d.add("Backup_24_Line", "Chọn phiên bản", "Tự động, V1 hoặc V2", func() { openPhoneProtocolSheet(mgr, phoneSyncManual) })
 		}
 		d.add("Close_24_Line", "Đóng", "", func() {
@@ -2157,9 +2199,9 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		d.add("Backup_24_Line", "Đồng bộ tin nhắn", "Đồng bộ tin nhắn từ điện thoại sang Zalo PC", func() {
 			openPhoneProtocolSheet(mgr, phoneSyncManual)
 		})
-		d.add("CloudUpload_24_Line", "Sao lưu tin nhắn", "Tạo bản sao lưu tin nhắn văn bản trên Zalo PC để khôi phục trên điện thoại", func() {
-			startBackgroundPCBackupUpload(mgr)
-		})
+		if currentPhonePolicy().BackupEnabled {
+			d.add("CloudUpload_24_Line", "Sao lưu tin nhắn", "Tạo bản sao lưu tin nhắn văn bản trên Zalo PC để khôi phục trên điện thoại", func() { showBackupConfirmation(mgr) })
+		}
 	}
 }
 
@@ -2317,7 +2359,7 @@ func runPhoneTransferSheet(mgr *PhoneTransferManager, mode TransferMode) {
 }
 
 func runPCBackupUploadSheet(mgr *PhoneTransferManager) {
-	startBackgroundPCBackupUpload(mgr)
+	showBackupConfirmation(mgr)
 }
 
 // releasePhoneTransferForNetwork detaches listeners, stops any active
@@ -2407,6 +2449,12 @@ func (m *PhoneTransferManager) Snapshot() TransferSnapshot {
 }
 
 func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
+	if m.recoveryPending {
+		return TransferSnapshot{Mode: m.mode, State: TransferInspecting, RecoveryPending: true, StatusLabel: "Đang kiểm tra lần đồng bộ trước"}
+	}
+	if m.recoveryFailed {
+		return TransferSnapshot{Mode: m.mode, State: TransferFailed, ErrorCode: TransferErrRecoveryRead, StatusLabel: transferFriendlyError(TransferErrRecoveryRead)}
+	}
 	if m.uiStartPending && !m.uiStartCancelled && !isActiveTransferState(m.state) {
 		return TransferSnapshot{Mode: m.mode, Domain: m.domain, State: TransferInspecting,
 			AccountID: m.selfID, StatusLabel: transferStatusLabel(TransferInspecting, TransferErrNone), CanCancel: true}
@@ -2443,6 +2491,7 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 		AccountID:       m.selfID,
 		SessionID:       m.sessionID,
 		BackupID:        m.backupID,
+		InterruptedAtMS: m.interruptedAtMS, DisposePending: m.disposePending,
 		ProgressPercent: progress,
 		ReceivedBytes:   m.receivedBytes + m.chunkBytes,
 		ChunkBytes:      m.chunkBytes, ChunkSize: m.chunkSize,
@@ -2463,10 +2512,10 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 		WaitStartedMS:     transferMillis(m.waitStarted),
 		WaitDeadlineMS:    transferMillis(m.waitDeadline),
 		CrossDBPending:    m.crossDBPending,
-		StatusLabel:       transferStatusLabel(m.state, m.errCode),
+		StatusLabel:       m.transferLabelLocked(),
 		ErrorCode:         m.errCode,
 		ErrorDetail:       m.errDetail,
-		CanStart:          !active && !m.workerActive && !m.cancelInProgress,
+		CanStart:          !active && !m.workerActive && !m.cancelInProgress && !m.disposePending && m.state != TransferAckPending,
 		CanCancel:         active,
 		CanRetryAck:       !m.workerActive && !m.cancelInProgress && m.state == TransferAckPending && m.importedCommitted && !m.ackSent,
 	}
@@ -2492,6 +2541,12 @@ func transferFriendlyError(code TransferErrorCode) string {
 		return "Giải phóng một ít dung lượng trên điện thoại của bạn và thử lại"
 	case TransferErrMobileLogout:
 		return "Tài khoản trên điện thoại đã đăng xuất trong quá trình đồng bộ"
+	case TransferErrPartial:
+		return "Đã đóng phiên V2. Hãy đồng bộ lại để tải phần còn thiếu."
+	case TransferErrServerRejected:
+		return "Máy chủ từ chối yêu cầu V2 (WS 590)"
+	case TransferErrSessionClose:
+		return "Chưa đóng được phiên V2. Các tin đã lưu vẫn được giữ."
 	case TransferErrNetwork:
 		return "Hãy kiểm tra kết nối mạng và thử lại"
 	case TransferErrConfirmTimeout:
@@ -2510,8 +2565,10 @@ func transferFriendlyError(code TransferErrorCode) string {
 		return "Gói dữ liệu nhận được không hợp lệ. Hãy thử đồng bộ lại."
 	case TransferErrCancelled:
 		return "Bạn đã dừng đồng bộ tin nhắn"
+	case TransferErrRecoveryRead:
+		return "Không đọc được trạng thái đồng bộ đã lưu trên máy."
 	case TransferErrInterrupted:
-		return "Ứng dụng đã đóng khi đồng bộ đang chạy. Phiên cũ đã được dọn, hãy thử lại."
+		return "Ứng dụng đã đóng giữa phiên đồng bộ. Cần yêu cầu lại từ điện thoại."
 	case TransferErrAlreadyRunning:
 		return "Không thể thực hiện do đang sao lưu hoặc đồng bộ tin nhắn"
 	case TransferErrSizeLimit:
@@ -2589,10 +2646,14 @@ func (m *PhoneTransferManager) emitSnapshot() {
 // exits, the next login can dispose the orphaned server session instead of
 // leaving the phone waiting against a PC that no longer exists.
 func (m *PhoneTransferManager) persistRuntimeCheckpoint() {
-	if m == nil || m.store == nil || m.mode == ModePCBackupRestore || m.mode == ModePCBackupUpload {
+	if m == nil || m.store == nil {
 		return
 	}
 	m.mu.Lock()
+	if m.mode == ModePCBackupRestore || m.mode == ModePCBackupUpload || m.sessionID == "" {
+		m.mu.Unlock()
+		return
+	}
 	cp := m.buildCheckpointLocked()
 	m.mu.Unlock()
 	_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
@@ -2858,7 +2919,7 @@ func isSyncFromMobileDevice(raw json.RawMessage) bool {
 		return n == zalo.SyncV2DeviceMobile
 	}
 	s := strings.ToLower(parseSyncFlexibleString(trimmed))
-	return s == "" || s == "mobile" || s == "0"
+	return s == "mobile" || s == "0"
 }
 
 func (m *PhoneTransferManager) wakeUpMobileOnIdle(syncID string) {
@@ -2879,10 +2940,20 @@ func (m *PhoneTransferManager) wakeUpMobileOnIdle(syncID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_, _ = m.api.SendSyncCommand(ctx, WSCmdSyncRequestMobileWakeUp, map[string]any{
+		_, err := m.api.SendSyncCommand(ctx, WSCmdSyncRequestMobileWakeUp, map[string]any{
 			"syncId":   syncID,
 			"toDevice": zalo.SyncV2DeviceMobile,
 		})
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if !m.matchesV2ControlLocked(syncID) {
+			return
+		}
+		if err == nil {
+			m.traceLocked("WS 592 · server_ack", "")
+		} else {
+			m.syncRPCErrorLocked("WS 592", err)
+		}
 	}()
 }
 
@@ -2939,9 +3010,12 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				m.setMobileIdleLocked(false)
 			}
 			idleChanged := wasIdle != m.mobileIdle
+			renewed := status == MobileStatusActive && !wasIdle && ev.SyncID != "" &&
+				ev.SyncID == m.sessionID && parseSyncFlexibleString(ev.FromDevice) != "" &&
+				m.renewActiveWaitLocked(m.lastControlAt)
 			m.sendConfirmationLocked(status)
 			m.mu.Unlock()
-			if idleChanged || statusChanged {
+			if idleChanged || statusChanged || renewed {
 				m.emitSnapshot()
 			}
 			if status == MobileStatusIdle {
@@ -2949,84 +3023,16 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 			}
 			return
 		case "upload_batch":
-			var ev struct {
-				SyncID       string              `json:"syncId"`
-				FromDevice   json.RawMessage     `json:"fromDevice"`
-				Idx          int                 `json:"idx"`
-				TotalChunks  int                 `json:"totalChunks"`
-				IsLast       bool                `json:"isLast"`
-				UID          model.ID            `json:"uid"`
-				MsgURL       string              `json:"msgUrl"`
-				URL          string              `json:"url"`
-				BatchType    json.RawMessage     `json:"batchType"`
-				Scopes       []event.SyncV2Scope `json:"scopes"`
-				FileName     string              `json:"file_name"`
-				Checksum     string              `json:"checksum"`
-				ChecksumCode string              `json:"checksum_code"`
-				PublicKey    string              `json:"public_key"`
-				EncryptedKey string              `json:"encrypted_key"`
-				Err          int                 `json:"err"`
-				ErrorCode    int                 `json:"errorCode"`
-			}
-			if json.Unmarshal(data, &ev) != nil || !isSyncFromMobileDevice(ev.FromDevice) {
-				return
-			}
-			m.mu.Lock()
-			if !m.matchesV2ControlLocked(ev.SyncID) {
-				m.mu.Unlock()
-				return
-			}
-			if ev.Err != 0 || ev.ErrorCode != 0 {
-				code := ev.Err
-				if code == 0 {
-					code = ev.ErrorCode
-				}
-				m.recordControlLocked("transfer_sync2", act, strconv.Itoa(code))
-				m.sendBatchErrorLocked(&TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("mobile batch error %d", code)})
-				m.mu.Unlock()
-				return
-			}
-			cs := ev.Checksum
-			if cs == "" {
-				cs = ev.ChecksumCode
-			}
-			chunkURL := firstTransferNonEmpty(ev.MsgURL, ev.URL)
-			if strings.TrimSpace(chunkURL) == "" {
-				m.sendBatchErrorLocked(&TransferError{Code: TransferErrPayloadInvalid, Message: "missing upload_batch URL"})
-				m.mu.Unlock()
-				return
-			}
-			queued := m.pushChunkLocked(TransferChunkDescriptor{
-				SessionID:    m.sessionID,
-				ChunkIndex:   ev.Idx,
-				TotalChunks:  ev.TotalChunks,
-				IsLast:       ev.IsLast,
-				AccountID:    ev.UID,
-				PublicKey:    ev.PublicKey,
-				FileName:     ev.FileName,
-				URL:          chunkURL,
-				BatchType:    parseSyncFlexibleString(ev.BatchType),
-				Scopes:       ev.Scopes,
-				Checksum:     cs,
-				EncryptedKey: ev.EncryptedKey,
-			})
-			if queued {
-				m.recordControlLocked("transfer_sync2", act, "")
-				m.mobileIdle = false
-				if m.state == TransferWaitingConfirm || m.state == TransferRequesting {
-					m.mobileStatus = MobileStatusConfirmed
-					m.sendConfirmationLocked(MobileStatusConfirmed)
-				}
-			}
-			m.mu.Unlock()
+			m.handleV2Batch(data)
 			return
 		case "transfer_error":
 			var ev struct {
 				SyncID     string          `json:"syncId"`
 				FromDevice json.RawMessage `json:"fromDevice"`
-				ErrorCode  int             `json:"error_code"`
-				Code       int             `json:"errorCode"`
-				Status     int             `json:"status"`
+				ErrorCode  json.RawMessage `json:"error_code"`
+				Code       json.RawMessage `json:"errorCode"`
+				Err        json.RawMessage `json:"err"`
+				Status     json.RawMessage `json:"status"`
 				Message    string          `json:"message"`
 			}
 			if json.Unmarshal(data, &ev) != nil || !isSyncFromMobileDevice(ev.FromDevice) {
@@ -3037,20 +3043,28 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				m.mu.Unlock()
 				return
 			}
-			code := ev.ErrorCode
+			code, _ := parseSyncFlexibleInt(ev.ErrorCode)
 			if code == 0 {
-				code = ev.Code
+				code, _ = parseSyncFlexibleInt(ev.Code)
 			}
-			if code == 0 && ev.Message == "" && (ev.Status == 1 || ev.Status == 2) {
-				m.recordControlLocked("transfer_sync2", act, strconv.Itoa(ev.Status))
-				m.setMobileIdleLocked(ev.Status == 2)
+			if code == 0 {
+				code, _ = parseSyncFlexibleInt(ev.Err)
+			}
+			status, _ := parseSyncFlexibleInt(ev.Status)
+			if code == 0 && ev.Message == "" && (status == MobileStatusActive || status == MobileStatusIdle) {
+				m.recordControlLocked("transfer_sync2", act, strconv.Itoa(status))
+				m.setMobileIdleLocked(status == MobileStatusIdle)
+				syncID := m.sessionID
 				m.mu.Unlock()
 				m.emitSnapshot()
+				if status == MobileStatusIdle {
+					m.wakeUpMobileOnIdle(syncID)
+				}
 				return
 			}
 			if code != 0 || ev.Message != "" {
 				m.recordControlLocked("transfer_sync2", act, strconv.Itoa(code))
-				m.sendBatchErrorLocked(&TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("mobile transfer_error %d: %s", code, ev.Message)})
+				m.sendBatchErrorLocked(&TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("mobile transfer_error %d", code)})
 			}
 			m.mu.Unlock()
 			return
@@ -3692,14 +3706,7 @@ func (m *PhoneTransferManager) Cancel(ctx context.Context, reason string) (resul
 				"imei":       m.imei,
 			})
 		case ModePhoneTransferV2:
-			m.traceCall("WS 591 · cancel")
-			_, serverErr = m.api.SendSyncCommand(cancelCtx, WSCmdSyncAckDeleteSession, map[string]any{
-				"data": map[string]any{
-					"syncId":   sessionID,
-					"toDevice": zalo.SyncV2DeviceMobile,
-					"reason":   SyncDisposeUserCancel,
-				},
-			})
+			serverErr = m.disposeV2(cancelCtx, sessionID, SyncDisposeUserCancel, "cancel")
 		}
 	}
 
@@ -3736,7 +3743,7 @@ func (m *PhoneTransferManager) Cancel(ctx context.Context, reason string) (resul
 // RecoverOrphanedState inspects persisted checkpoints on startup, removes any
 // stale temporary staging directories from crashed runs, and restores pending
 // ACK state if a prior import committed right before crash.
-func (m *PhoneTransferManager) RecoverOrphanedState() (*TransferCheckpoint, error) {
+func (m *PhoneTransferManager) recoverSavedTransfer(parent context.Context) (*TransferCheckpoint, error) {
 	if err := m.ValidateReady(); err != nil {
 		return nil, err
 	}
@@ -3758,59 +3765,45 @@ func (m *PhoneTransferManager) RecoverOrphanedState() (*TransferCheckpoint, erro
 	if !cp.AccountID.IsEmpty() && cp.AccountID != m.selfID {
 		return nil, &TransferError{Code: TransferErrAccountMismatch, Message: "saved transfer checkpoint belongs to another account", Err: ErrTransferAccountMismatch}
 	}
-	if isActiveTransferState(cp.State) && !cp.ImportedCommitted && !cp.AckSent {
-		// The previous process could not resume because its ephemeral session
-		// key was intentionally kept in memory only. Dispose the server session
-		// before exposing a retry button, so the phone is not left waiting for a
-		// crashed PC instance.
-		if m.api != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			if cp.Mode == ModePhoneTransferV2 {
-				_, _ = m.api.SendSyncCommand(ctx, WSCmdSyncAckDeleteSession, map[string]any{
-					"data": map[string]any{
-						"syncId": cp.SessionID, "toDevice": zalo.SyncV2DeviceMobile,
-						"reason": SyncDisposeOutDated,
-					},
-				})
-			} else if cp.Mode == ModePhoneTransferV1 {
-				_, _ = m.api.CancelPullMobileMsg(ctx, map[string]any{
-					"pc_name": m.pcName, "public_key": cp.PublicKey, "imei": m.imei,
-				})
-			}
-			cancel()
-		}
-		m.mu.Lock()
-		m.mode = cp.Mode
-		m.sessionID = cp.SessionID
-		m.pubKeyEncoded = cp.PublicKey
-		m.totalChunks = cp.TotalChunks
-		m.importedMessages = cp.ImportedMessages
-		m.deduplicatedMsgs = cp.DeduplicatedMsgs
-		m.recallsApplied = cp.RecallsApplied
-		m.setStateLocked(TransferFailed, TransferErrInterrupted, "ứng dụng đã đóng giữa phiên đồng bộ")
-		m.mu.Unlock()
+	interrupted := isActiveTransferState(cp.State) && !cp.ImportedCommitted && !cp.AckSent
+	if (interrupted || cp.DisposePending) && (cp.Mode == ModePhoneTransferV1 || cp.Mode == ModePhoneTransferV2) {
+		ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+		err := m.disposeOldTransfer(ctx, cp)
+		cancel()
+		cp.DisposePending = err != nil
 		cp.State = TransferFailed
-		cp.LastErrorCode = TransferErrInterrupted
-		cp.LastError = "ứng dụng đã đóng giữa phiên đồng bộ"
-		cp.UpdatedAtMS = time.Now().UnixMilli()
-		_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
-		m.emitSnapshot()
+		if cp.LastErrorCode != TransferErrSessionClose {
+			cp.LastErrorCode = TransferErrInterrupted
+			cp.LastError = "ứng dụng đã đóng giữa phiên đồng bộ"
+		} else if !cp.DisposePending {
+			cp.LastErrorCode = TransferErrPartial
+			cp.LastError = "đã đóng phiên đồng bộ chưa hoàn tất"
+		}
+		cp.recoveryAttempted = true
+		m.mu.Lock()
+		m.restoreTransferProgressLocked(cp)
+		m.uiRequestedMode = cp.Mode
+		m.interruptedAtMS = cp.UpdatedAtMS
+		m.disposePending = cp.DisposePending
+		m.setStateLocked(TransferFailed, cp.LastErrorCode, cp.LastError)
+		if cp.DisposePending {
+			m.traceLocked("old_session_cleanup_failed", "")
+		} else {
+			m.traceLocked("old_session_closed", "")
+		}
+		m.mu.Unlock()
+		if err := m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+			return &cp, err
+		}
 		return &cp, nil
 	}
 	if cp.ImportedCommitted && !cp.AckSent {
 		m.mu.Lock()
-		m.mode = cp.Mode
-		m.sessionID = cp.SessionID
-		m.pubKeyEncoded = cp.PublicKey
-		m.totalChunks = cp.TotalChunks
-		m.importedMessages = cp.ImportedMessages
-		m.deduplicatedMsgs = cp.DeduplicatedMsgs
-		m.recallsApplied = cp.RecallsApplied
+		m.restoreTransferProgressLocked(cp)
 		m.importedCommitted = true
 		m.ackSent = false
 		m.setStateLocked(TransferAckPending, TransferErrAckFailed, "recovered uncommitted ACK after restart")
 		m.mu.Unlock()
-		m.emitSnapshot()
 	}
 	return &cp, nil
 }
@@ -4843,6 +4836,7 @@ func isSyncV2MetadataPartition(scopes []event.SyncV2Scope) bool {
 }
 
 func (m *PhoneTransferManager) requestSyncV2Session(ctx context.Context, sessionID, dbType string, partitions []string, tempKey string, ussIdx int) ([]TransferChunkDescriptor, string, error) {
+	cfg := m.phonePolicy()
 	if dbType == "" {
 		dbType = "conversation"
 	}
@@ -4851,42 +4845,19 @@ func (m *PhoneTransferManager) requestSyncV2Session(ctx context.Context, session
 	ekPub := slices.Clone(m.sync2EK.PublicKey)
 	m.sync2DBType = dbType
 	m.sync2USSIdx = ussIdx
+	policy := cfg.V2ManualQuery
+	if m.uiPhoneSyncSourceSet && m.uiPhoneSyncSource == phoneSyncAuto {
+		policy = cfg.V2AutoQuery
+	}
 	m.mu.Unlock()
 
 	if len(ikPub) == 0 || len(ekPub) == 0 {
 		return nil, sessionID, &TransferError{Code: TransferErrDecryptFailed, Message: "missing Sync V2 ek/ik public keys", Err: ErrTransferDecryptFailed}
 	}
 
-	priority := zalo.SyncV2PriorityHigh
-	var queries []map[string]any
-	if dbType == "conversation" {
-		queries = []map[string]any{{
-			"partition": "",
-			"from":      int64(0),
-			"to":        syncV2MaxSafeTS,
-			"limit":     5000,
-		}}
-	} else {
-		priority = zalo.SyncV2PriorityNormal
-		if len(partitions) > 0 {
-			n := min(len(partitions), syncV2MaxPartitionsPerReq)
-			queries = make([]map[string]any, 0, n)
-			for _, p := range partitions[:n] {
-				queries = append(queries, map[string]any{
-					"partition": p,
-					"from":      int64(0),
-					"to":        syncV2MaxSafeTS,
-					"limit":     1000,
-				})
-			}
-		} else {
-			queries = []map[string]any{{
-				"partition": "",
-				"from":      int64(0),
-				"to":        syncV2MaxSafeTS,
-				"limit":     2000,
-			}}
-		}
+	queries, priority, err := syncV2Plan(policy, dbType, partitions, time.Now())
+	if err != nil {
+		return nil, sessionID, err
 	}
 
 	reqID := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -4902,20 +4873,36 @@ func (m *PhoneTransferManager) requestSyncV2Session(ctx context.Context, session
 			"type":      dbType,
 			"priority":  priority,
 			"queries":   queries,
-			"batchSize": 2000,
+			"batchSize": cfg.V2TransferBatchSize,
 		},
 		"ver":    zalo.SyncV2ProtocolVersion,
 		"ussidx": ussIdx,
 	}
-	m.traceCall("WS 590 · request_sync")
+	phase := "conversation"
+	if dbType == "message" {
+		phase = "message"
+	}
+	m.traceCall(fmt.Sprintf("WS 590 · request_sync · %s · queries=%d · batchSize=%d · ussidx=%d · limit=%d · priority=%d", phase, len(queries), cfg.V2TransferBatchSize, ussIdx, queries[0]["limit"], priority))
 	raw, err := m.api.RequestTransferSyncV2(ctx, map[string]any{
 		"reqId": reqID,
 		"data":  reqData,
 	})
 	if err != nil {
+		err = m.syncRPCError("WS 590", err)
+		var apiErr *zalo.APIError
+		if errors.As(err, &apiErr) {
+			m.mu.Lock()
+			m.requestErrorCode = apiErr.ErrorCode
+			m.mu.Unlock()
+			return nil, sessionID, &TransferError{Code: TransferErrServerRejected, Message: "WS 590 rejected", Err: err}
+		}
 		return nil, sessionID, &TransferError{Code: TransferErrNetwork, Message: "RequestTransferSyncV2 failed", Err: err}
 	}
-	return parseChunksFromResponse(raw, sessionID, m.selfID, "")
+	chunks, resolvedID, parseErr := parseChunksFromResponse(raw, sessionID, m.selfID, "")
+	if parseErr == nil {
+		m.traceCall("WS 590 · server_ack")
+	}
+	return chunks, resolvedID, parseErr
 }
 
 func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTransferOptions, initialSessionID string) (string, error) {
@@ -4978,7 +4965,7 @@ func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTran
 	}
 	defer m.cleanupSessionStaging(sessionID)
 
-	discoveredConvs, err := m.receiveVerifyDecryptImportV2(ctx, sessionID, stageDir, chunks, dbType)
+	discoveredConvs, err := m.receiveVerifyDecryptImportV2(ctx, sessionID, stageDir, chunks, dbType, dbType == "message" && len(extraPartitions) == 0)
 	if err != nil {
 		return sessionID, err
 	}
@@ -4992,14 +4979,9 @@ func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTran
 
 	// Phase 2+: Pull message partitions in batches of <= 30 (Real Zalo PC MAX_CONVERSATIONS_PER_SESSION).
 	if len(followUpPartitions) > 0 {
-		// Dispose Phase 1 session before opening Phase 2 message sessions.
-		_, _ = m.api.SendSyncCommand(ctx, WSCmdSyncAckDeleteSession, map[string]any{
-			"data": map[string]any{
-				"syncId":   sessionID,
-				"toDevice": zalo.SyncV2DeviceMobile,
-				"reason":   SyncDisposeSyncSuccess,
-			},
-		})
+		if err := m.closeIntermediateSession(ctx, sessionID); err != nil {
+			return sessionID, err
+		}
 
 		totalBatches := (len(followUpPartitions) + syncV2MaxPartitionsPerReq - 1) / syncV2MaxPartitionsPerReq
 		for bIdx := 0; bIdx < totalBatches; bIdx++ {
@@ -5032,7 +5014,13 @@ func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTran
 			sessionID = nextSID
 
 			m.transition(TransferRequesting)
-			msgChunks, resolvedMsgSID, err := m.requestSyncV2Session(ctx, nextSID, "message", partBatch, "", ussIdx)
+			// The conversation and message databases have separate session
+			// managers. Each consumes the login hint on its first request only.
+			firstMessageKey := ""
+			if bIdx == 0 && dbType == "conversation" {
+				firstMessageKey = opts.TempKey
+			}
+			msgChunks, resolvedMsgSID, err := m.requestSyncV2Session(ctx, nextSID, "message", partBatch, firstMessageKey, ussIdx)
 			if err != nil {
 				return sessionID, err
 			}
@@ -5049,19 +5037,15 @@ func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTran
 			}
 			defer m.cleanupSessionStaging(sessionID)
 
-			if _, err := m.receiveVerifyDecryptImportV2(ctx, sessionID, msgStageDir, msgChunks, "message"); err != nil {
+			if _, err := m.receiveVerifyDecryptImportV2(ctx, sessionID, msgStageDir, msgChunks, "message", bIdx == totalBatches-1); err != nil {
 				return sessionID, err
 			}
 
 			// Dispose intermediate sessions; final session is ACKed in Step 8 (sendCompletionACK).
 			if bIdx < totalBatches-1 {
-				_, _ = m.api.SendSyncCommand(ctx, WSCmdSyncAckDeleteSession, map[string]any{
-					"data": map[string]any{
-						"syncId":   sessionID,
-						"toDevice": zalo.SyncV2DeviceMobile,
-						"reason":   SyncDisposeSyncSuccess,
-					},
-				})
+				if err := m.closeIntermediateSession(ctx, sessionID); err != nil {
+					return sessionID, err
+				}
 			}
 		}
 	}
@@ -5167,7 +5151,7 @@ func (m *PhoneTransferManager) decryptSyncV2Blob(ctx context.Context, batchType 
 	return protoPayloads, nil
 }
 
-func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context, sessionID, stageDir string, initial []TransferChunkDescriptor, dbType string) ([]string, error) {
+func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context, sessionID, stageDir string, initial []TransferChunkDescriptor, dbType string, finalSession bool) ([]string, error) {
 	m.transition(TransferReceiving)
 
 	queue := slices.Clone(initial)
@@ -5250,7 +5234,9 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 				cp.ReceivedChunks = make(map[int]string)
 			}
 			cp.ReceivedChunks[desc.ChunkIndex] = dedupKey
-			if m.totalChunks > 0 && len(cp.ReceivedChunks) >= m.totalChunks && dbType != "conversation" {
+			// An intermediate session's last chunk is not the end of the
+			// transfer. A crash here must not offer a completion ACK.
+			if finalSession && m.totalChunks > 0 && len(cp.ReceivedChunks) == m.totalChunks && dbType == "message" {
 				cp.ImportedCommitted = true
 			}
 			m.mu.Unlock()
@@ -5534,14 +5520,7 @@ func (m *PhoneTransferManager) sendCompletionACK(ctx context.Context, mode Trans
 			"syncId": sessionID,
 		})
 	case ModePhoneTransferV2:
-		m.traceCall("WS 591 · completed")
-		if _, err := m.api.SendSyncCommand(ctx, WSCmdSyncAckDeleteSession, map[string]any{
-			"data": map[string]any{
-				"syncId":   sessionID,
-				"toDevice": zalo.SyncV2DeviceMobile,
-				"reason":   SyncDisposeSyncSuccess,
-			},
-		}); err != nil {
+		if err := m.disposeV2(ctx, sessionID, SyncDisposeSyncSuccess, "completed"); err != nil {
 			return err
 		}
 		if len(mediaSyncActions) > 0 {
@@ -5571,12 +5550,15 @@ func (m *PhoneTransferManager) buildCheckpointLocked() TransferCheckpoint {
 		seen[k] = v
 	}
 	return TransferCheckpoint{
-		SessionID:         m.sessionID,
-		Mode:              m.mode,
-		AccountID:         m.selfID,
-		PublicKey:         m.pubKeyEncoded,
-		State:             m.state,
-		TotalChunks:       m.totalChunks,
+		SessionID:     m.sessionID,
+		Mode:          m.mode,
+		AccountID:     m.selfID,
+		PublicKey:     m.pubKeyEncoded,
+		State:         m.state,
+		TotalChunks:   m.totalChunks,
+		ReceivedBytes: m.receivedBytes + m.chunkBytes, PriorChunks: m.previousChunks,
+		LastSignal: m.lastControlEvent, LastSignalCode: m.lastControlCode, LastSignalMS: transferMillis(m.lastControlAt),
+		Confirmed: m.mobileConfirmed, DisposePending: m.disposePending,
 		ReceivedChunks:    seen,
 		ImportedMessages:  m.importedMessages,
 		DeduplicatedMsgs:  m.deduplicatedMsgs,
@@ -5610,7 +5592,7 @@ func (m *PhoneTransferManager) transition(st TransferState) {
 func (m *PhoneTransferManager) beginTransferWorker(ctx context.Context, cancel context.CancelFunc) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) {
+	if m.recoveryPending || m.recoveryFailed || m.disposePending || m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) {
 		return &TransferError{Code: TransferErrAlreadyRunning, Message: "transfer worker is still active", Err: ErrTransferAlreadyRunning}
 	}
 	gen, reserved := ctx.Value(transferStartGenerationKey{}).(uint64)
@@ -5680,7 +5662,7 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 	cp := m.buildCheckpointLocked()
 	m.mu.Unlock()
 
-	if !alreadyCancelled && m.api != nil && (code == TransferErrCancelled || code == TransferErrConfirmTimeout || code == TransferErrReceiveTimeout || code == TransferErrV1Format || code == TransferErrChecksumMismatch || code == TransferErrAccountMismatch || code == TransferErrChunkConflict || code == TransferErrDecryptFailed || code == TransferErrImportRollback) {
+	if !alreadyCancelled && m.api != nil && (code == TransferErrCancelled || code == TransferErrConfirmTimeout || code == TransferErrReceiveTimeout || code == TransferErrV1Format || code == TransferErrChecksumMismatch || code == TransferErrAccountMismatch || code == TransferErrChunkConflict || code == TransferErrDecryptFailed || code == TransferErrImportRollback || code == TransferErrPayloadInvalid) {
 		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		switch mode {
@@ -5692,18 +5674,11 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 				"imei":       m.imei,
 			})
 		case ModePhoneTransferV2:
-			m.traceCall("WS 591 · abort")
 			reason := SyncDisposeError
 			if code == TransferErrCancelled {
 				reason = SyncDisposeUserCancel
 			}
-			_, _ = m.api.SendSyncCommand(abortCtx, WSCmdSyncAckDeleteSession, map[string]any{
-				"data": map[string]any{
-					"syncId":   sessionID,
-					"toDevice": zalo.SyncV2DeviceMobile,
-					"reason":   reason,
-				},
-			})
+			_ = m.disposeV2(abortCtx, sessionID, reason, "abort")
 		}
 	}
 	if sessionID != "" {

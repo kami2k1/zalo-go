@@ -337,6 +337,9 @@ func earliestVisibleMessageExpiryMS() int64 {
 // main SDL event loop sleeps deeply instead of polling at 10 Hz.
 func nextDeadline(now time.Time) time.Time {
 	var dl time.Time
+	if stickerSuggestions.pending {
+		dl = earlierDeadline(dl, stickerSuggestions.due)
+	}
 	if previews != nil {
 		dl = earlierDeadline(dl, previews.imagePrefetchDeadline(now))
 	}
@@ -447,6 +450,9 @@ func nextDeadline(now time.Time) time.Time {
 			}
 			dl = earlierDeadline(dl, time.UnixMilli(exp))
 		}
+	}
+	if online != nil && !connectionDown.Load() {
+		dl = earlierDeadline(dl, online.sharing.reactions.deadline())
 	}
 	if online != nil && online.hasDrainableActivity() {
 		if online.sharing.next.After(now) {

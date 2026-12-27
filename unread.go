@@ -347,6 +347,9 @@ func (u *unreadState) clearLocalRead(id model.ID) {
 // incoming unread count and manual unread mark for the thread while bumping the
 // generation so an older in-flight GetUnreadMarks response cannot restore it.
 func (u *unreadState) applyClearUnread(ev event.ClearUnread) (model.ID, bool) {
+	if !ev.HasMessageCursor() {
+		return "", false
+	}
 	id, ok := clearUnreadThreadID(ev)
 	if !ok {
 		return "", false

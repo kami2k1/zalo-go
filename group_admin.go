@@ -2259,25 +2259,6 @@ func leaveGroupChecked(ctx context.Context, c *zalo.Client, gid model.ID, silent
 	return c.Group.Leave(ctx, gid, silent)
 }
 
-func leaveChat(d *deskSheet, gid model.ID, name string, silent bool) {
-	title := "Rời nhóm"
-	detail := "Bạn sẽ ngừng nhận tin mới từ " + name + ". Lịch sử trên máy vẫn được giữ."
-	if silent {
-		title = "Rời nhóm trong im lặng"
-		detail = "Chỉ trưởng/phó nhóm biết bạn rời nhóm.\nBạn sẽ ngừng nhận tin mới từ " + name + "."
-	}
-	groupWriteAction(d, title, detail, func(ctx context.Context, c *zalo.Client) error {
-		return leaveGroupChecked(ctx, c, gid, silent)
-	}, func() {
-		markLeft(gid)
-		if silent {
-			notice("Đã rời nhóm trong im lặng")
-		} else {
-			notice("Đã rời nhóm")
-		}
-	})
-}
-
 func markLeft(gid model.ID) {
 	if groups == nil || groups.store == nil {
 		return
@@ -2286,6 +2267,7 @@ func markLeft(gid model.ID) {
 	if !validID(gid) {
 		return
 	}
+	closePopoutChat(findPopoutChatByThreadID(gid))
 	groups.store.SetLeft(gid, true)
 	if online != nil {
 		delete(online.pins, gid)
@@ -2297,6 +2279,10 @@ func markLeft(gid model.ID) {
 		for _, slot := range groups.visible() {
 			if slot >= 0 && slot < len(groups.rows) && !groups.rows[slot].Left && !hiddenChat(groups.rows[slot].ID) && chatAccess(groups.rows[slot].ID) {
 				focusConversation(slot)
+				// Choosing a replacement automatically is not a read gesture.
+				if online != nil && selected == slot && online.current == groups.rows[slot].ID {
+					online.passiveRestore = online.current
+				}
 				return
 			}
 		}
@@ -2304,8 +2290,8 @@ func markLeft(gid model.ID) {
 	}
 }
 
-// A stable store slot retains local history after departure. Clearing the
-// current pane only detaches its UI and pending page request, so the last
+// A stable slot survives a membership change. Detach the UI and pending
+// page request before switching away, so the last
 // accessible group can be left without retaining its composer or opening a
 // hidden replacement. The PC GroupWorker similarly removes the active
 // conversation after LEAVE_GROUP (pretty.js:246183-246189,246567-246578).
@@ -2320,8 +2306,9 @@ func clearDepartedConversation(gid model.ID) {
 		// replacement fetch may run for the empty conversation ID.
 		online.schedule("")
 		online.due = time.Time{}
-		online.restore = ""
+		online.restore, online.passiveRestore = "", ""
 	}
+	stickerSuggestionHide()
 	composerTyping.stopForSwitch()
 	closeAllComposerPopovers()
 	clearComposerTray()

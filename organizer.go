@@ -334,7 +334,7 @@ func remindItem(i int, v personalItem, back func()) {
 func messageTools(m inbox.Message) {
 	d := newSheet("Tùy chọn tin nhắn", nil)
 	if id := m.Details().QuoteID; id != "" && id != m.ID && groups != nil && selected >= 0 && selected < len(groups.rows) {
-		d.add("outline-reply", "Đi tới tin nhắn gốc", excerpt(m.Quote), func() {
+		d.add("outline-reply", "Xem tin nhắn gốc", excerpt(m.Quote), func() {
 			if groups != nil && selected >= 0 && selected < len(groups.rows) {
 				jumpMessage(selected, groups.rows[selected].ID, id, "")
 			}

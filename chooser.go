@@ -256,7 +256,7 @@ func jumpToMessage(slot int, id model.ID, mid, fallback string) {
 	}
 	d := sheet
 	if d == nil {
-		d = newSheet("Đi tới tin nhắn gốc", nil)
+		d = newSheet("Xem tin nhắn gốc", nil)
 	}
 	n := online
 	d.asyncFor(false, 12*time.Second, func(ctx context.Context, c *zalo.Client) (func(), error) {

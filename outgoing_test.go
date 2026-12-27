@@ -149,7 +149,7 @@ func TestLiveMenuActions(t *testing.T) {
 	}()
 	local = nil
 	online = &network{hidden: knownHiddenState(), requests: make(chan operation, 4), version: 7, ctx: context.Background()}
-	groups = &groupView{rows: []inbox.Row{{ID: "42"}, {ID: "u23", Direct: true}}, order: []int{0, 1}}
+	groups = &groupView{rows: []inbox.Row{{ID: "42"}, {ID: "u23", Direct: true, At: 10}}, order: []int{0, 1}}
 	people = []thread{{name: "Nhóm thử"}, {name: "Bạn"}}
 	selected = 0
 	m := inbox.Message{ID: "1", ClientID: "2", UID: "12", Plain: true, Text: "thử", Self: true}
@@ -230,6 +230,9 @@ func TestOutgoingT03CoreRoutesAndReceipts(t *testing.T) {
 		mu.Lock()
 		routes = append(routes, r.Method+" "+r.URL.Path)
 		mu.Unlock()
+		if r.URL.Path == "/api/group/getgi/v2" {
+			return mockJSONResponse(r, `{"error_code":0,"data":{"groupId":"23","memberIds":["777","55","56"]}}`), nil
+		}
 		body := `{"error_code":0,"data":{"clientId":"7001","msgId":"9007199254745001","statusInfos":[{"tId":"23","ids":[{"id":"55","seen":"9007199254745005","deliver":"9007199254745005"},{"id":"56","deliver":"9007199254745001","seen":"9007199254744999"}]}]}}`
 		return &http.Response{
 			StatusCode: 200,
@@ -311,6 +314,7 @@ func TestOutgoingT03CoreRoutesAndReceipts(t *testing.T) {
 		"POST /api/group/seen",
 		"POST /api/message/getStatusMsg",
 		"POST /api/group/getStatusMsg",
+		"GET /api/group/getgi/v2",
 		"POST /api/group/getStatusMsg",
 		"GET /keepalive",
 		"POST /api/message/sms",

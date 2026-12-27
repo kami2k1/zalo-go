@@ -13,13 +13,15 @@
 
 ## Đọc trạng thái đồng bộ điện thoại
 
-Mở **Cài đặt → Đồng bộ và sao lưu** để chọn **Tự động**, **V1** hoặc **V2**. Máy chủ có thể thay đổi thời hạn theo cấu hình tài khoản. Khi đã xác nhận nhưng còn 0 byte, điện thoại có thể đang đóng gói. Giao thức không báo phần trăm của bước này.
+Mở **Cài đặt → Đồng bộ và sao lưu** để chọn **Tự động**, **V1** hoặc **V2**. Máy chủ có thể thay đổi thời hạn theo cấu hình tài khoản. Với V2, **mã 5** cho biết được bỏ qua bước xác nhận. **0 byte** nghĩa là PC chưa nhận được nội dung tệp. Chỉ từ hai thông tin đó chưa thể kết luận điện thoại đang đóng gói hay đã ngừng. Giao thức không báo phần trăm của bước này.
+
+Mục **Lần đồng bộ gần nhất** hoặc **Lần trước** dựa trên bản ghi của PC. Khi bị văng, PC kiểm tra bản ghi, gửi lại xác nhận nếu đã nhập tin xong hoặc thử dọn phiên bị gián đoạn. Nếu dọn phiên thất bại, PC giữ trạng thái đó để thử lại. Trong luồng V2 đã đối chiếu, PC nhận sự kiện qua WebSocket. Chưa thấy một lệnh đọc trạng thái trực tiếp của điện thoại sau khi mất phiên.
 
 | Bước | V1 | V2 |
 | --- | --- | --- |
 | Yêu cầu | `pull_mobile_msg`, mặc định chờ xác nhận 180 giây kể từ khi gửi | WS 590, mặc định chờ xác nhận 600 giây theo nguồn thủ công hoặc tự động |
 | Điện thoại phản hồi | `syncmsgmb/user_confirm` có mã 1 hoặc 3 là đồng ý, 2 là bận, 0 là từ chối | `transfer_sync2/transfer_status` có mã 1 hoạt động, 2 tạm dừng, 3 chờ xác nhận, 4 xác nhận, 5 bỏ qua xác nhận, 6 từ chối, 7 hủy, 8 bận, 9 thiếu dung lượng, 10 đăng xuất |
-| Chuẩn bị gói | Sau khi đồng ý, bắt đầu thời hạn riêng mặc định 600 giây. Khi có vé, PC gọi `get_crossdb` và vẫn nhận `syncmsgmb/syncmsg_info` nếu truy vấn bị lỗi tạm thời hoặc chưa có gói | Sau mã 4 hoặc 5, PC chờ `transfer_sync2/upload_batch` trong 10 giây. Nếu điện thoại báo tạm dừng, PC dùng WS 592 và chờ tối đa 180 giây cho lần đánh thức. Mỗi tín hiệu lặp không tự gia hạn bộ đếm |
+| Chuẩn bị gói | Sau khi đồng ý, bắt đầu thời hạn riêng mặc định 600 giây. Khi có vé, PC gọi `get_crossdb` và vẫn nhận `syncmsgmb/syncmsg_info` nếu truy vấn bị lỗi tạm thời hoặc chưa có gói | Sau mã 4 hoặc 5, PC chờ `transfer_sync2/upload_batch` trong 10 giây. Nếu điện thoại báo tạm dừng, PC dùng WS 592 và chờ tối đa 180 giây cho lần đánh thức. Mã 1 từ đúng điện thoại và phiên đang chạy có thể gia hạn thời gian chờ gói trong giới hạn của lượt đó. Lặp mã 4 hoặc 5 không kéo dài lượt chờ |
 | Tải và lưu | Hiển thị số byte, số gói và số tin đã lưu. Khi biết tổng kích thước, hiển thị phần trăm của gói hiện tại | Hiển thị theo từng gói vì tổng số gói ở các phần tiếp theo có thể chưa xác định |
 
 **Sao chép chẩn đoán** lấy tối đa 24 sự kiện gần nhất trong bộ nhớ, kèm thời điểm, lệnh, mã số, giới hạn chờ nếu có và bộ đếm. Báo cáo bỏ qua nội dung tin, tên thiết bị, ID tài khoản, mã phiên, khóa, URL và nội dung lỗi thô. Nút này chỉ chép vào clipboard. Ứng dụng không tự gửi báo cáo.
@@ -28,19 +30,18 @@ Giới hạn hiện tại của V1 là container `$zdb/ZDB4` cần addon native 
 
 ## Kiểm tra hiệu năng F5 trên Windows
 
-Với `GOWORK=off` và core công khai `34e798b`, bộ kiểm thử ứng dụng trên Windows có 758 bài đạt và 7 bài bỏ qua. 26 bài về đồng bộ, trạng thái đã đọc và mở cửa sổ riêng đều đạt thêm 4 lượt liên tiếp. Các ca này dùng dữ liệu giả lập và kho thử nghiệm. Chưa kiểm tra đồng bộ bằng điện thoại hoặc tài khoản thật.
+Kết quả ngày 27-12-2026 dùng `GOWORK=off`, core công khai `1229536` và Core i3-10105F. Mỗi lượt chạy trên một kho SQLite mới với 25 nhóm × 10 trang × 50 tin. Máy chủ giả lập trả thêm 25 bản xem trước trùng với lịch sử. Bài đo kiểm tra số tin duy nhất trên đĩa và số chưa đọc.
 
-Đo ba lượt trên Core i3-10105F, mỗi lượt 25 nhóm × 10 trang × 50 tin. Máy chủ giả lập trả thêm 25 bản xem trước trùng với các trang lịch sử. Cả hai bản dùng kho SQLite mã hóa mới cho từng lượt và cùng bộ dữ liệu. Bản cũ là commit `2002f7d`. Bài đo trên bản cũ ghi lại số đếm sai để so sánh, còn bản mới yêu cầu đủ 12.500 tin duy nhất trên đĩa và đúng 12.500 tin chưa đọc.
+| Chỉ số | Lượt 1 | Lượt 2 | Lượt 3 |
+| --- | ---: | ---: | ---: |
+| Ghi kho, không vẽ | 0,822 giây | 0,842 giây | 0,815 giây |
+| Có SDL phần mềm 1100 × 800 | 2,545 giây | 2,383 giây | 0,831 giây |
+| Số lần vẽ lại khi có SDL | 23 | 21 | 18 |
+| Số lần hộp thư yêu cầu cập nhật UI khi có SDL | 37 | 36 | 34 |
+| Tổng cấp phát trong lượt có SDL | 116,1 MB | 116,1 MB | 115,9 MB |
+| Tin duy nhất và chưa đọc | 12.500 | 12.500 | 12.500 |
 
-| Chỉ số | Bản cũ | Bản sửa |
-| --- | ---: | ---: |
-| Thời gian trung vị, không vẽ giao diện | 1,256 giây | 0,874 giây |
-| Thời gian trung vị, SDL phần mềm 1100 × 800 | 1,423 giây | 0,827 giây |
-| Số khung hình vẽ lại mỗi lượt SDL | 157–162 | 18–20 |
-| Tổng bộ nhớ cấp phát mỗi lượt SDL, trung vị | 872 MB | 115 MB |
-| Số tin chưa đọc sau mỗi lượt | 12.516 | 12.500 |
-
-Đây là số đo tải bù với dữ liệu cố định. Bộ nhớ cấp phát cộng dồn khác với RAM đang dùng. Số khung hình là số lần vẽ trong cả lượt. Kết quả không dự đoán phần trăm CPU của một tài khoản thật.
+Phép đo trước đây trên `2002f7d` với cùng kịch bản ghi nhận 157–162 lần vẽ, tổng cấp phát trung vị 872 MB và đếm thừa 16 tin chưa đọc. Thời gian chạy SDL hiện còn dao động, có lượt chậm hơn trung vị 1,423 giây của bản đó. Tổng cấp phát khác với lượng RAM đang dùng. Cần đo riêng CPU với tài khoản thật khi tải bù.
 
 Để chạy lại trên Windows, đặt SDL2.dll cạnh tệp kiểm thử như trong `build.ps1` rồi chạy trong thư mục dự án.
 
@@ -60,7 +61,7 @@ go test -c -o dist/reload-check.exe .
 | Không thấy cách chọn V1 hoặc V2 | Nút đồng bộ đi thẳng vào chế độ tự chọn. | Vào **Cài đặt → Đồng bộ và sao lưu → Đồng bộ ngay** để chọn **Tự động**, **Đồng bộ V2** hoặc **Đồng bộ V1**. App kiểm tra quyền sử dụng từng giao thức theo cấu hình máy chủ. Có thể đổi phiên bản sau khi thất bại. |
 | Khởi động lại mất dấu chưa đọc và mở nhóm không báo đã xem | Mốc đã nhận có thể mới hơn mốc đã xem. Một số sự kiện xóa dấu chỉ áp dụng cho hội thoại con. | Lưu số chưa đọc theo từng tài khoản. Đối chiếu các hội thoại chưa đọc trước, sau đó kiểm tra thêm tối đa 200 hội thoại gần đây. Chỉ gửi xác nhận khi tin khớp đã hiển thị và cài đặt riêng tư cho phép. |
 | Tin gửi sau bị báo đã xem | Thời điểm nhận biên nhận có thể muộn hơn thời điểm gửi tin tiếp theo. Thành viên nhóm có thể đọc đến các tin khác nhau. | Ưu tiên mã tin gốc, chỉ dùng thời gian khi thiếu mã tin. Lưu mốc riêng từng thành viên và loại biên nhận từ chính tài khoản. |
-| Bấm nhanh làm tách cửa sổ chat | Nhấp đúp vào dòng hội thoại từng kích hoạt cửa sổ riêng. | Nhấp đúp vẫn chọn hội thoại. Dùng **Mở cửa sổ riêng** hoặc **Ctrl+Shift+O** để tách cửa sổ. |
+| Bấm nhanh làm tách cửa sổ chat | Nhấp đúp vào dòng hội thoại từng kích hoạt cửa sổ riêng. | Nhấp đúp vẫn chọn hội thoại. Dùng **Mở cửa sổ riêng** hoặc **Ctrl+Shift+O** để tách. Cửa sổ chính hiện hai nút chuyển cửa sổ và không xác nhận đã xem khi tin nhắn nằm ở cửa sổ riêng. |
 | Camera tắt trên UI nhưng đầu nhận có thể vẫn thấy trạng thái bật | Core có thể chụp trạng thái cũ rồi gửi sau 250 ms, ghi đè thao tác trong app. Đây là một lỗi thứ tự gửi đã xác định. Chưa tái hiện hình ảnh trên thiết bị nhận thật. | App điều phối việc gửi trạng thái mic và camera ngay từ lúc kết nối. Giữ chặn gói camera tại đầu gửi, dừng nguồn hình và bỏ khung chờ. Xử lý thêm khi chủ phòng tắt camera, tạm giữ và dừng chia sẻ. |
 | Chia sẻ màn hình mờ và thiếu lựa chọn âm thanh | Màn hình dùng cùng cấu hình nén với webcam. Giao diện chưa có lựa chọn thu âm thanh đầu ra. | Mã hóa riêng cho màn hình với H.264 tối đa 1920 × 1080, 24 khung/giây, tối đa 5,5 Mb/giây, giữ tỷ lệ và không phóng lớn nguồn nhỏ. Windows cho chọn chỉ hình hoặc kèm âm thanh hệ thống. |
 | Chụp màn hình bị co vào khung chat, khó chọn màn hình phụ | Bản cũ lấy màn hình chính rồi co ảnh về kích thước cửa sổ ứng dụng. | Trên Windows, cửa sổ chọn vùng phủ toàn bộ desktop. Có thể bắt đầu kéo trên màn hình bên trái, bên trên hoặc màn hình chính. Thanh công cụ theo màn hình đang chọn. Esc hoặc chuột phải để hủy. |

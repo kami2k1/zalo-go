@@ -30,6 +30,7 @@ const (
 )
 
 type Row struct {
+	Removed                             bool // hidden until the first message after a deletion
 	ID                                  model.ID
 	Name                                string
 	Members                             int
@@ -65,6 +66,8 @@ type Row struct {
 	Online         bool
 }
 type group struct {
+	membershipChanged bool
+	deleted           DeletionBoundary
 	Row
 	// Friend directory data stays in memory, outside Row, snapshots and
 	// the message journal. Local aliases must never become a shared name.
@@ -130,8 +133,9 @@ type Store struct {
 	reactions           map[identity][]Reactor
 	selfReactIcon       map[identity]string
 	pendingReactions    map[model.ID][]pendingReaction
-	seenReactMsgIDs     map[string]struct{}
-	seenReactOrder      []string
+	seenReactMsgIDs     map[reactionTarget]struct{}
+	seenReactOrder      []reactionTarget
+	seenReactNext       int
 	pendingReactEchoes  map[string]time.Time
 	statuses            map[statusIdentity]DeliveryStatus
 	threadWatermarks    map[model.ID]threadStatusWatermark
@@ -152,6 +156,7 @@ type Store struct {
 	notify              chan struct{}
 	onWake              atomic.Pointer[func()]
 	recalled            map[identity]struct{}
+	deletedMessages     map[identity]struct{}
 	clearedMsgID        map[model.ID]string
 	replayAfter         map[model.ID]string
 	selfID              model.ID
@@ -203,6 +208,43 @@ func (s *Store) SetSink(sink Sink) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	s.sink = sink
+	if src, ok := sink.(membershipSink); ok {
+		changes := src.MembershipChanges()
+		s.mu.Lock()
+		for id, left := range changes {
+			i := s.register(id)
+			if i < 0 || s.groups[i].Direct || s.groups[i].membershipChanged {
+				continue
+			}
+			s.groups[i].Left = left
+			if left {
+				s.groups[i].Pinned = false
+			}
+		}
+		if len(changes) > 0 {
+			s.change()
+		}
+		s.mu.Unlock()
+	}
+	if src, ok := sink.(deletionSource); ok {
+		// Restore before any archive previews or network backfill can run.
+		cuts := src.DeletionBoundaries()
+		s.mu.Lock()
+		for id, b := range cuts {
+			i := s.register(id)
+			if i < 0 {
+				continue
+			}
+			g := &s.groups[i]
+			g.deleted = b
+			g.Removed = g.LastID == "" || b.Covers(g.At, g.LastID)
+			s.rememberClear(id, b.ID)
+		}
+		if len(cuts) > 0 {
+			s.change()
+		}
+		s.mu.Unlock()
+	}
 }
 func (s *Store) Describe(id model.ID, name string, members int) {
 	s.DescribeWithAvatar(id, name, members, "")
@@ -632,16 +674,10 @@ func (s *Store) Bind(c *zalo.Client) func() {
 		if id == "" {
 			return
 		}
-		if v.Subchat {
+		if !v.HasMessageCursor() {
 			return
 		}
-		last := v.LastMsgID.String()
-		if last == "" && len(v.Raw) > 0 {
-			var meta struct{ LastMsgID model.ID }
-			_ = json.Unmarshal(v.Raw, &meta)
-			last = meta.LastMsgID.String()
-		}
-		s.clearUnreadUpTo(id, last, true)
+		s.clearUnreadUpTo(id, v.LastMsgID.String(), true)
 	})
 	undoOff := c.Handle.OnUndo(func(_ context.Context, v event.Undo) {
 		id := v.GroupID
@@ -855,7 +891,12 @@ func (s *Store) markStatus(id, msg model.ID, ts int64, status DeliveryStatus, sp
 		s.change()
 	}
 }
-func (s *Store) Recall(id, msg model.ID) {
+func (s *Store) Recall(id, msg model.ID) { s.removeMessage(id, msg, false) }
+
+// DeleteForMe removes the row from this timeline. Recall leaves a placeholder.
+func (s *Store) DeleteForMe(id, msg model.ID) { s.removeMessage(id, msg, true) }
+
+func (s *Store) removeMessage(id, msg model.ID, onlyMe bool) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	var key model.ID
@@ -863,7 +904,9 @@ func (s *Store) Recall(id, msg model.ID) {
 	defer func() {
 		if key != "" && s.sink != nil {
 			if sink, ok := s.sink.(UnreadSink); ok && badge.ID != "" {
-				sink.PutWithUnread(key, Message{ID: msg.String(), At: time.Now().UnixMilli(), Recalled: true}, badge)
+				sink.PutWithUnread(key, Message{ID: msg.String(), At: time.Now().UnixMilli(), Recalled: true, DeletedForMe: onlyMe}, badge)
+			} else if onlyMe {
+				s.sink.Put(key, Message{ID: msg.String(), At: time.Now().UnixMilli(), Recalled: true, DeletedForMe: true})
 			} else {
 				s.sink.Forget(key, msg.String())
 			}
@@ -887,9 +930,23 @@ func (s *Store) Recall(id, msg model.ID) {
 		msg = mid
 		s.rememberRecalled(i, msg)
 	}
+	if onlyMe {
+		if s.deletedMessages == nil {
+			s.deletedMessages = make(map[identity]struct{})
+		}
+		if len(s.deletedMessages) >= RecentIDs {
+			for old := range s.deletedMessages {
+				delete(s.deletedMessages, old)
+				break
+			}
+		}
+		s.deletedMessages[identity{i, msg}] = struct{}{}
+	}
 	g.RecallVersion++
 	s.removeRecalledUnread(g, msg)
-	if g.LastID == msg.String() {
+	if onlyMe && g.LastID == msg.String() {
+		s.previousPreview(i)
+	} else if g.LastID == msg.String() {
 		g.previewEnd = 0
 		g.Preview = "Tin nhắn đã thu hồi"
 		g.LastRecalled = true
@@ -899,7 +956,59 @@ func (s *Store) Recall(id, msg model.ID) {
 		g.LastUrgency = 0
 	}
 	badge = s.checkpoint(g)
+	if onlyMe && badge.ID == "" && g.LastID == "" && !g.IsE2EE && !s.isSendToMeLocked(g.ID) {
+		badge = UnreadCheckpoint{ID: g.ID, Head: msg.String(), Last: msg.String(), Read: msg.String(), Left: g.Left}
+	}
 	s.change()
+}
+
+// Called while the writer and store locks are held. Never hit disk here.
+func (s *Store) previousPreview(i int) {
+	g := &s.groups[i]
+	g.At, g.LastID, g.Preview, g.previewEnd = 0, "", "", 0
+	g.durableHead, g.durableGlobal, g.durableAt = "", "", 0
+	applyRestoredMessageMeta(g, Message{})
+	g.LastE2EE = false
+	s.outOfOrder = true
+	if s.history == nil {
+		return
+	}
+	for cursor := g.tail; cursor >= 0; {
+		list, next, err := s.history.page(i, cursor, MaxPage)
+		if err != nil || len(list) == 0 {
+			return
+		}
+		for _, m := range list {
+			if s.messageDeleted(i, m) || m.Expired {
+				continue
+			}
+			if s.recalledMessage(i, m) {
+				m.Recall()
+			}
+			g.At, g.LastID, g.Preview, g.previewEnd = m.At, m.ID, short(SanitizeRestoredPreview(m)), m.Expires
+			applyRestoredMessageMeta(g, m)
+			g.rememberDurable(m)
+			return
+		}
+		if next == cursor {
+			return
+		}
+		cursor = next
+	}
+}
+
+func (s *Store) messageDeleted(i int, m Message) bool {
+	if m.DeletedForMe {
+		return true
+	}
+	if i < 0 || i >= len(s.groups) {
+		return false
+	}
+	if s.groups[i].deleted.Covers(m.At, m.ID) {
+		return true
+	}
+	_, ok := s.deletedMessages[identity{i, model.ID(m.ID)}]
+	return ok
 }
 
 func (s *Store) rememberRecalled(i int, msg model.ID) {
@@ -942,6 +1051,9 @@ func (s *Store) Pin(id model.ID, value bool) {
 	if !ok && value {
 		i = s.register(key)
 		ok = i >= 0
+	}
+	if ok && value && (s.groups[i].Left || s.groups[i].Removed) {
+		return
 	}
 	if ok && s.groups[i].Pinned != value {
 		s.groups[i].Pinned = value
@@ -1750,6 +1862,10 @@ func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) 
 	if at == 0 {
 		at = time.Now().UnixMilli()
 	}
+	if _, deleted := s.deletedMessages[key]; deleted || g.deleted.Covers(at, v.MsgID.String()) {
+		s.stats.Duplicates++
+		return
+	}
 	isSendToMe := s.isSendToMeLocked(g.ID)
 	if strings.HasPrefix(g.ID.String(), "u") {
 		g.Direct = true
@@ -1863,6 +1979,7 @@ func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) 
 	if s.sink != nil && item.ID != "" && !item.Transient {
 		persist = g.ID
 	}
+	g.Removed = false
 	g.rememberDurable(item)
 	g.Received++
 	alreadyCleared := false
@@ -2174,7 +2291,17 @@ func (s *Store) Page(i int, cursor int64, limit int) ([]Message, int64, error) {
 		cursor = s.groups[i].tail
 	}
 	page, next, err := s.history.page(i, cursor, min(limit, MaxPage))
+	if b := s.groups[i].deleted; b.At > 0 {
+		old := len(page)
+		page = slices.DeleteFunc(page, func(m Message) bool { return b.Covers(m.At, m.ID) })
+		if len(page) != old {
+			next = -1
+		}
+	}
 	s.decorate(i, page)
+	if len(s.deletedMessages) > 0 {
+		page = slices.DeleteFunc(page, func(m Message) bool { return m.DeletedForMe })
+	}
 	return page, next, err
 }
 func (m *Message) Recall() {
@@ -2204,7 +2331,10 @@ func (s *Store) decorate(i int, page []Message) {
 		if threadID != "" && page[n].ThreadID == "" {
 			page[n].ThreadID = threadID
 		}
-		if s.recalledMessage(i, m) {
+		if s.messageDeleted(i, m) {
+			page[n].Recall()
+			page[n].DeletedForMe = true
+		} else if s.recalledMessage(i, m) {
 			page[n].Recall()
 		} else {
 			if people := s.reactionsForMessageLocked(i, page[n]); len(people) > 0 && !page[n].Recalled {

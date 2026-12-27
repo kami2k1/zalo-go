@@ -67,6 +67,10 @@ func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, t
 			if s.WaitDeadlineMS > 0 && s.MobileConfirmed {
 				title = "Đã xác nhận · Chờ gói dữ liệu"
 				detail = "Điện thoại có thể đang đóng gói tin nhắn"
+				if s.Mode == ModePhoneTransferV2 && s.MobileStatus == MobileStatusBypassConfirmed {
+					title = "Không cần xác nhận · Chờ gói đầu tiên"
+					detail = "Điện thoại đã bỏ qua bước hỏi xác nhận"
+				}
 			} else if s.LastControlEvent == "syncmsgmb/syncmsg_info" || s.LastControlEvent == "transfer_sync2/upload_batch" {
 				title = "Đã có thông tin gói dữ liệu"
 				detail = "Đang kết nối để tải gói đầu tiên"
@@ -127,15 +131,25 @@ func refreshPhoneTransferUI(n *network) bool {
 	}
 	mgr.mu.Lock()
 	dirty := mgr.uiDirty
+	recoveryNotice := mgr.recoveryNotice
+	mgr.recoveryNotice = ""
 	mgr.uiDirty = false
 	mgr.mu.Unlock()
+	if recoveryNotice != "" {
+		notice(recoveryNotice)
+		dirty = true
+	}
 	visible := sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == mgr
 	tick := visible && !windowHidden && !windowMinimized && !transferStatusNextTick.IsZero() && !time.Now().Before(transferStatusNextTick)
 	if !dirty && !tick {
 		return false
 	}
 	if visible {
-		openPhoneTransferStatusSheet(mgr)
+		if mgr.Snapshot().State == TransferIdle {
+			phoneTransferMenu()
+		} else {
+			openPhoneTransferStatusSheet(mgr)
+		}
 	}
 	return true
 }
@@ -166,7 +180,16 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 		count = fmt.Sprintf("Đang nhận gói %d · Đã lưu %d tin", s.ReceivedChunks+1, s.ImportedMessages)
 	} else if s.ReceivedBytes == 0 && s.ReceivedChunks == 0 && s.ImportedMessages == 0 {
 		count = "Chưa nhận được gói dữ liệu nào"
-		if s.ErrorCode == TransferErrReceiveTimeout && s.MobileConfirmed {
+		switch {
+		case s.LastControlEvent == "transfer_sync2/upload_batch" && s.ErrorCode == TransferErrPayloadInvalid:
+			count = "Đã nhận upload_batch nhưng dữ liệu không hợp lệ"
+		case s.LastControlEvent == "transfer_sync2/upload_batch" && s.LastControlCode != "":
+			count = "Điện thoại báo lỗi gửi gói · mã " + s.LastControlCode
+		case s.LastControlEvent == "transfer_sync2/upload_batch" || s.LastControlEvent == "syncmsgmb/syncmsg_info":
+			count = "Đã có thông tin gói · Chưa tải được dữ liệu"
+		case s.ErrorCode == TransferErrReceiveTimeout && s.MobileStatus == MobileStatusBypassConfirmed:
+			count = "Đã bỏ qua xác nhận · Chưa có gói dữ liệu"
+		case s.ErrorCode == TransferErrReceiveTimeout && s.MobileConfirmed:
 			count = "Đã xác nhận · PC chưa nhận được gói nào"
 		}
 	}
@@ -205,6 +228,9 @@ func transferWaitDetail(s TransferSnapshot) string {
 	if s.Mode == ModePhoneTransferV2 {
 		if confirm {
 			return "WS 590 → transfer_status"
+		}
+		if s.ReceivedChunks > 0 {
+			return "Đang chờ gói tiếp theo · upload_batch"
 		}
 		return "Chưa có transfer_sync2/upload_batch"
 	}

@@ -16,6 +16,7 @@ import (
 var openingLocalHistory = reloadProgress{stage: "Đang mở lịch sử trên máy…"}
 
 type previewResult struct {
+	reactionReads   []event.ReactionRead
 	valid           bool
 	received, added int
 	groups          map[model.ID]string
@@ -183,6 +184,7 @@ func (n *network) reloadMessages(s *inbox.Store, a *archive, overflow map[string
 	result := previewResult{}
 	if err == nil {
 		result = applyPreviewsSnapshot(raw, n.c.SelfID(), cloudOfMeUID(n.c), s, cursors)
+		result.dispatchReactionReads(req, n.c)
 	}
 	cancel()
 	cursors.ctx = n.ctx // overflow IDs can arrive after the initial HTTP request

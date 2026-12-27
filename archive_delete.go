@@ -1,0 +1,163 @@
+package main
+
+import (
+	"crypto/hmac"
+	"encoding/json"
+	"errors"
+	"github.com/kami2k1/zalo-api/model"
+	"slices"
+	"time"
+	"zalo-go/internal/inbox"
+)
+
+type archiveDeletion struct {
+	ID  model.ID
+	Cut inbox.DeletionBoundary
+}
+
+func (a *archive) deletion(id model.ID) (inbox.DeletionBoundary, bool) {
+	if a != nil {
+		if v, ok := a.deletions.Load(model.ID(id.StripGroupPrefix())); ok {
+			return v.(inbox.DeletionBoundary), true
+		}
+	}
+	return inbox.DeletionBoundary{}, false
+}
+
+func (a *archive) DeletionBoundaries() map[model.ID]inbox.DeletionBoundary {
+	cuts := make(map[model.ID]inbox.DeletionBoundary)
+	a.deletions.Range(func(k, v any) bool { cuts[k.(model.ID)] = v.(inbox.DeletionBoundary); return true })
+	return cuts
+}
+
+func (a *archive) loadDeletions() error {
+	rows, err := a.db.Query("SELECT thread,body FROM thread_deletions")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tag, enc []byte
+		if err := rows.Scan(&tag, &enc); err != nil {
+			return err
+		}
+		raw, err := a.aead.Open(nil, nil, enc, append([]byte("deleted/"), tag...))
+		if err != nil {
+			return err
+		}
+		var d archiveDeletion
+		err = json.Unmarshal(raw, &d)
+		clear(raw)
+		if err != nil || d.Cut.At <= 0 || d.ID == "" || !hmac.Equal(a.tag(d.ID.String())[:12], tag) {
+			return errors.New("invalid archive deletion boundary")
+		}
+		a.deletions.Store(d.ID, d.Cut)
+	}
+	return rows.Err()
+}
+
+func (a *archive) ClearThreadHistory(id model.ID) error {
+	return a.ClearHistoryThrough(id, inbox.DeletionBoundary{At: time.Now().UnixMilli()})
+}
+
+// ClearHistoryThrough serializes the boundary with history writes. The
+// timestamp index handles the bulk delete. Only ties require reading the
+// original ID because SQL stores a keyed hash, not the sortable message ID.
+func (a *archive) ClearHistoryThrough(id model.ID, b inbox.DeletionBoundary) error {
+	id = model.ID(id.StripGroupPrefix())
+	if a == nil || a.db == nil || id == "" || b.At <= 0 {
+		return errors.New("invalid archive deletion")
+	}
+	if err := a.Flush(); err != nil {
+		return err
+	}
+	a.flushMu.Lock()
+	defer a.flushMu.Unlock()
+	if prev, ok := a.deletion(id); ok && prev.Covers(b.At, b.ID) {
+		return nil
+	}
+	tag := a.tag(id.String())[:12:12]
+	raw, err := json.Marshal(archiveDeletion{id, b})
+	if err != nil {
+		return err
+	}
+	sealed := a.aead.Seal(nil, nil, raw, append([]byte("deleted/"), tag...))
+	clear(raw)
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT OR REPLACE INTO thread_deletions(thread,body) VALUES(?,?)", tag, sealed); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM history WHERE thread=? AND ts<?", tag, b.At); err != nil {
+		return err
+	}
+	rows, err := tx.Query("SELECT mid,body FROM history WHERE thread=? AND ts=?", tag, b.At)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var victims [][]byte
+	for rows.Next() {
+		var mid, enc []byte
+		if err = rows.Scan(&mid, &enc); err != nil {
+			return err
+		}
+		if len(enc) == 0 || b.ID == "" {
+			victims = append(victims, mid)
+			continue
+		}
+		raw, err := a.aead.Open(nil, nil, enc, append(tag, mid...))
+		if err != nil {
+			return err
+		}
+		var m inbox.Message
+		err = json.Unmarshal(raw, &m)
+		clear(raw)
+		if err != nil {
+			return err
+		}
+		if b.Covers(m.At, m.ID) {
+			victims = append(victims, mid)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	for _, mid := range victims {
+		if _, err = tx.Exec("DELETE FROM history WHERE thread=? AND mid=?", tag, mid); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range []string{
+		"DELETE FROM thread_unread WHERE thread=?",
+		"DELETE FROM cloud_segments WHERE thread=?",
+		"DELETE FROM thread_keys WHERE thread=?1 AND NOT EXISTS (SELECT 1 FROM history WHERE thread=?1 AND hidden=0)",
+	} {
+		if _, err = tx.Exec(stmt, tag); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec("DELETE FROM preferences WHERE k=?", a.checkpointKey(id)); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	a.deletions.Store(id, b)
+	return nil
+}
+
+// A response already in flight when the deletion committed must not get
+// merged into the visible timeline, even when the write path rejected it.
+func (a *archive) afterDeletion(id model.ID, list []inbox.Message) []inbox.Message {
+	if b, ok := a.deletion(id); ok {
+		return slices.DeleteFunc(list, func(m inbox.Message) bool { return b.Covers(m.At, m.ID) })
+	}
+	return list
+}

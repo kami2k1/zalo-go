@@ -29,11 +29,16 @@ Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài ngu
 
 **F5** tải bù tin từ máy chủ. Khi có kho lịch sử trên máy, ứng dụng tiếp tục các trang còn thiếu sau khi khởi động lại. Bảng tiến độ cho biết số nhóm đã tải xong, số trang, số tin mới sau khi lọc trùng và lý do nếu còn thiếu dữ liệu. Nhấn F5 nhiều lần trong lúc tải chỉ xếp thêm một lượt kiểm tra.
 
-**Đồng bộ từ điện thoại** nằm trong **Cài đặt → Đồng bộ và sao lưu**. Chọn **Tự động**, **V1** hoặc **V2**. Sau khi điện thoại xác nhận, PC hiển thị thời gian còn lại, tín hiệu cuối và số byte đã nhận. Với V2, PC chờ gói đầu tiên 10 giây và chỉ chuyển sang bộ đếm đánh thức 180 giây khi điện thoại báo tạm dừng. Giai đoạn chuẩn bị gói trên điện thoại không cung cấp phần trăm. Khi tải gói có kích thước xác định, PC hiển thị phần trăm của gói đó.
+**Đồng bộ từ điện thoại** nằm trong **Cài đặt → Đồng bộ và sao lưu**. Chọn **Tự động**, **V1** hoặc **V2**. PC hiển thị tín hiệu cuối, thời gian chờ còn lại và số byte đã nhận. Mã V2 5 cho phép bỏ qua xác nhận, chưa cho biết điện thoại đã gửi tệp. Mặc định V2 chờ gói 10 giây, có thể gia hạn khi có tín hiệu đang hoạt động của đúng phiên. Khi điện thoại báo tạm dừng, PC gửi lệnh đánh thức và chờ tối đa 180 giây. Khi mở lại, PC kiểm tra lần đồng bộ trước đã lưu trên máy và xử lý xác nhận hoặc dọn phiên còn dở. Giai đoạn chuẩn bị gói trên điện thoại không cung cấp phần trăm. Khi tải gói có kích thước xác định, PC hiển thị phần trăm của gói đó.
 
 Nếu đồng bộ dừng ở 0 byte, chọn **Sao chép chẩn đoán** để xem các lệnh, thời điểm, mã trạng thái và bộ đếm. Xem [cách đọc tín hiệu và các giới hạn](https://github.com/kami2k1/zalo-go/blob/main/docs/DESKTOP-SYNC-CALL-REVIEW.md). V1 đọc được JSON và SQLite `ChatContent`. Container `$zdb/ZDB4` cần addon native x86 chính thức nên bản Go sẽ báo rõ và gợi ý thử V2. WASM cho V2 đã có sẵn trong repo.
 
 [Theo dõi lỗi V1/V2](https://github.com/kami2k1/zalo-go/issues/1) · [Theo dõi lỗi GetLastMsgs](https://github.com/kami2k1/zalo-api/issues/1)
+
+## Đối chiếu với Zalo PC
+
+- [Kiểm tra giao diện và API theo màn hình](docs/API-SCREEN-AUDIT.md) gồm đường dẫn, mã lệnh, vị trí gọi từ Go và các trường hợp chưa xác minh.
+- [Hành vi khi dùng](docs/API-STATE-AUDIT.md) mô tả cách kiểm tra gợi ý sticker, chia sẻ, xóa hội thoại, rời nhóm, tách cửa sổ, xác nhận đã xem và khôi phục đồng bộ.
 
 ## Chạy trên Windows
 
