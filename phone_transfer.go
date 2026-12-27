@@ -409,6 +409,7 @@ type TransferCheckpoint struct {
 	LastSignalCode    string
 	LastSignalMS      int64
 	Confirmed         bool
+	BypassConfirmed   bool
 	DisposePending    bool
 
 	SessionID         string            `json:"sessionId"`
@@ -479,6 +480,7 @@ type TransferSnapshot struct {
 	AckSent           bool              `json:"ackSent"`
 	MobileStatus      int               `json:"mobileStatus,omitempty"`
 	MobileConfirmed   bool              `json:"mobileConfirmed,omitempty"`
+	BypassConfirmed   bool              `json:"bypassConfirmed,omitempty"`
 	LastControlEvent  string            `json:"lastControlEvent,omitempty"`
 	LastControlAtMS   int64             `json:"lastControlAtMs,omitempty"`
 	LastControlCode   string            `json:"lastControlCode,omitempty"`
@@ -1647,6 +1649,7 @@ type PhoneTransferManager struct {
 	mobileStatus          int
 	mobileIdle            bool
 	mobileConfirmed       bool
+	bypassConfirmed       bool
 	waitLimit             time.Time
 	waitBatch             time.Duration
 	waitPaused            time.Duration
@@ -2506,6 +2509,7 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 		AckSent:           m.ackSent,
 		MobileStatus:      m.mobileStatus,
 		MobileConfirmed:   m.mobileConfirmed,
+		BypassConfirmed:   m.bypassConfirmed,
 		LastControlEvent:  m.lastControlEvent,
 		LastControlAtMS:   transferMillis(m.lastControlAt),
 		LastControlCode:   m.lastControlCode,
@@ -3324,6 +3328,8 @@ func (m *PhoneTransferManager) sendConfirmationLocked(status int) {
 			return
 		}
 		m.mobileConfirmed = true
+		// Later active/idle heartbeats change mobileStatus, not the decision.
+		m.bypassConfirmed = status == MobileStatusBypassConfirmed
 	} else if mobileTransferError(status) == nil {
 		return
 	}
@@ -5558,7 +5564,7 @@ func (m *PhoneTransferManager) buildCheckpointLocked() TransferCheckpoint {
 		TotalChunks:   m.totalChunks,
 		ReceivedBytes: m.receivedBytes + m.chunkBytes, PriorChunks: m.previousChunks,
 		LastSignal: m.lastControlEvent, LastSignalCode: m.lastControlCode, LastSignalMS: transferMillis(m.lastControlAt),
-		Confirmed: m.mobileConfirmed, DisposePending: m.disposePending,
+		Confirmed: m.mobileConfirmed, BypassConfirmed: m.bypassConfirmed, DisposePending: m.disposePending,
 		ReceivedChunks:    seen,
 		ImportedMessages:  m.importedMessages,
 		DeduplicatedMsgs:  m.deduplicatedMsgs,

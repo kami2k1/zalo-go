@@ -67,7 +67,7 @@ func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, t
 			if s.WaitDeadlineMS > 0 && s.MobileConfirmed {
 				title = "Đã xác nhận · Chờ gói dữ liệu"
 				detail = "Điện thoại có thể đang đóng gói tin nhắn"
-				if s.Mode == ModePhoneTransferV2 && s.MobileStatus == MobileStatusBypassConfirmed {
+				if s.Mode == ModePhoneTransferV2 && (s.BypassConfirmed || s.MobileStatus == MobileStatusBypassConfirmed) {
 					title = "Không cần xác nhận · Chờ gói đầu tiên"
 					detail = "Điện thoại đã bỏ qua bước hỏi xác nhận"
 				}
@@ -187,7 +187,7 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 			count = "Điện thoại báo lỗi gửi gói · mã " + s.LastControlCode
 		case s.LastControlEvent == "transfer_sync2/upload_batch" || s.LastControlEvent == "syncmsgmb/syncmsg_info":
 			count = "Đã có thông tin gói · Chưa tải được dữ liệu"
-		case s.ErrorCode == TransferErrReceiveTimeout && s.MobileStatus == MobileStatusBypassConfirmed:
+		case s.ErrorCode == TransferErrReceiveTimeout && s.Mode == ModePhoneTransferV2 && (s.BypassConfirmed || s.MobileStatus == MobileStatusBypassConfirmed):
 			count = "Đã bỏ qua xác nhận · Chưa có gói dữ liệu"
 		case s.ErrorCode == TransferErrReceiveTimeout && s.MobileConfirmed:
 			count = "Đã xác nhận · PC chưa nhận được gói nào"

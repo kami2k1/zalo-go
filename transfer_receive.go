@@ -68,6 +68,7 @@ func (m *PhoneTransferManager) resetTransferSignalsLocked() {
 	m.wakePending = false
 	m.waitIdleSeen = false
 	m.mobileConfirmed = false
+	m.bypassConfirmed = false
 	m.crossDBPending = false
 }
 

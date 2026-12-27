@@ -343,6 +343,28 @@ func TestTransferBypassConfirmationIsNotUploadProgress(t *testing.T) {
 	}
 }
 
+func TestV2BypassSurvivesActivityAndRestart(t *testing.T) {
+	m := v1ControlReviewManager()
+	m.mode = ModePhoneTransferV2
+	m.api = newMockTransferAPI()
+	for _, code := range []string{"5", "2", "1"} {
+		m.HandleControlEvent("transfer_sync2", "transfer_status", []byte(`{"syncId":"current-v1","status":`+code+`,"fromDevice":0}`))
+	}
+	cp := m.buildCheckpointLocked()
+	recovered := v1ControlReviewManager()
+	recovered.restoreTransferProgressLocked(cp)
+	for _, s := range []TransferSnapshot{m.Snapshot(), recovered.Snapshot()} {
+		if !s.MobileConfirmed || !s.BypassConfirmed || s.MobileStatus != MobileStatusActive || s.LastControlCode != "1" {
+			t.Fatalf("lost the V2 confirmation decision or heartbeat: %#v", s)
+		}
+		s.State, s.WaitDeadlineMS = TransferReceiving, 1000
+		title, _, _ := transferActivityText(s, false)
+		if !strings.Contains(title, "Không cần xác nhận") {
+			t.Fatalf("wrong confirmation after heartbeat: %s", title)
+		}
+	}
+}
+
 func TestPhoneImportDoesNotRestoreClearedConversation(t *testing.T) {
 	a, store, _, _, _ := openTestTransferSetup(t, "10001")
 	if err := a.ClearHistoryThrough("23", inbox.DeletionBoundary{At: 100, ID: "8"}); err != nil {

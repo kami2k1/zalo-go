@@ -24,7 +24,7 @@ func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 	s := TransferSnapshot{
 		Mode: cp.Mode, State: state, ErrorCode: cp.LastErrorCode,
 		StatusLabel:     transferStatusLabel(state, cp.LastErrorCode),
-		MobileConfirmed: m.mobileConfirmed, MobileStatus: m.mobileStatus,
+		MobileConfirmed: m.mobileConfirmed, BypassConfirmed: m.bypassConfirmed, MobileStatus: m.mobileStatus,
 		LastControlEvent: m.lastControlEvent, LastControlCode: m.lastControlCode, LastControlAtMS: transferMillis(m.lastControlAt),
 		ReceivedBytes: m.receivedBytes, ReceivedChunks: m.previousChunks + len(m.seenChunks), ImportedMessages: m.importedMessages,
 	}
@@ -146,6 +146,7 @@ func (m *PhoneTransferManager) restoreTransferProgressLocked(cp TransferCheckpoi
 	m.receivedBytes, m.previousChunks, m.chunkBytes = cp.ReceivedBytes, cp.PriorChunks, 0
 	m.importedMessages, m.deduplicatedMsgs, m.recallsApplied = cp.ImportedMessages, cp.DeduplicatedMsgs, cp.RecallsApplied
 	m.mobileConfirmed = cp.Confirmed
+	m.bypassConfirmed = cp.BypassConfirmed || (cp.Mode == ModePhoneTransferV2 && cp.LastSignal == "transfer_sync2/transfer_status" && cp.LastSignalCode == "5")
 	// Diagnostics expose strictly known event names and short numeric codes.
 	switch cp.LastSignal {
 	case "transfer_sync2/transfer_status", "transfer_sync2/upload_batch", "transfer_sync2/transfer_error", "syncmsgmb/user_confirm", "syncmsgmb/syncmsg_info", "syncmsgmb/transfer_error":

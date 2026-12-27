@@ -1373,6 +1373,13 @@ func handleSubWindowEvent(sub *sdlSubWindow, ev [64]byte) bool {
 	}
 	// Common OS window lifecycle handling for Photo / Call / generic sub-windows.
 	if evType == 0x200 {
+		if sub.kind == subWinCall && sub == callSubWin && activeCall != nil {
+			switch ev[12] {
+			case sdlWindowEventHidden, sdlWindowEventMinimized, sdlWindowEventFocusLost:
+				// SDL can deliver Space-up to another window after focus changes.
+				activeCall.handlePTTUp()
+			}
+		}
 		switch ev[12] {
 		case sdlWindowEventShown, sdlWindowEventExposed:
 			sub.hidden = false

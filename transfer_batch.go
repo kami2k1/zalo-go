@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	zalo "github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/event"
 	"github.com/kami2k1/zalo-api/model"
 )
@@ -15,18 +16,24 @@ func (m *PhoneTransferManager) handleV2Batch(data json.RawMessage) {
 	var control struct {
 		SyncID     string          `json:"syncId"`
 		FromDevice json.RawMessage `json:"fromDevice"`
+		BatchType  json.RawMessage `json:"batchType"`
 	}
 	if json.Unmarshal(data, &control) != nil || !isSyncFromMobileDevice(control.FromDevice) {
 		return
 	}
+	// The shared worker routes typed upload batches to their own syncId.
+	// A descriptor from an interrupted run must not confirm a newer session.
+	// The untyped legacy envelope has no such field.
+	if len(control.BatchType) != 0 && control.SyncID == "" {
+		return
+	}
 	var meta struct {
-		UID          model.ID        `json:"uid"`
-		BatchType    json.RawMessage `json:"batchType"`
-		FileName     string          `json:"file_name"`
-		Checksum     string          `json:"checksum"`
-		ChecksumCode string          `json:"checksum_code"`
-		PublicKey    string          `json:"public_key"`
-		EncryptedKey string          `json:"encrypted_key"`
+		UID          model.ID `json:"uid"`
+		FileName     string   `json:"file_name"`
+		Checksum     string   `json:"checksum"`
+		ChecksumCode string   `json:"checksum_code"`
+		PublicKey    string   `json:"public_key"`
+		EncryptedKey string   `json:"encrypted_key"`
 	}
 	b, err := (event.SyncState{Data: data}).DecodeUploadBatch()
 	m.mu.Lock()
@@ -64,10 +71,24 @@ func (m *PhoneTransferManager) handleV2Batch(data json.RawMessage) {
 		invalid("inconsistent_index")
 		return
 	}
+	batchType := parseSyncFlexibleString(control.BatchType)
+	switch parseSyncV2BatchType(batchType) {
+	case zalo.SyncV2BatchMetadataEmbedded:
+		// shared-worker.onReceiveMetaBatch assigns the metadata partition
+		// locally, even if the wire scope names a normal conversation.
+		for i := range b.Scopes {
+			b.Scopes[i].Partition = "metadata_" + control.SyncID
+		}
+	case 0:
+		if len(control.BatchType) != 0 {
+			invalid("invalid_batch_type")
+			return
+		}
+	}
 	queued := m.pushChunkLocked(TransferChunkDescriptor{
 		SessionID: m.sessionID, ChunkIndex: b.Idx, TotalChunks: b.TotalChunks, IsLast: b.IsLast,
 		AccountID: meta.UID, PublicKey: meta.PublicKey, FileName: meta.FileName, URL: url,
-		BatchType: parseSyncFlexibleString(meta.BatchType), Scopes: b.Scopes,
+		BatchType: batchType, Scopes: b.Scopes,
 		Checksum: firstTransferNonEmpty(meta.Checksum, meta.ChecksumCode), EncryptedKey: meta.EncryptedKey,
 	})
 	if queued {

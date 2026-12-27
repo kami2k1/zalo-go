@@ -2400,7 +2400,9 @@ func (a *callState) handleSignal(s event.CallSignal) bool {
 
 	case "holdreq", "hold_req":
 		a.mu.Lock()
+		releasedPTT := false
 		if a.phase == callConnected || a.phase == callHeld {
+			releasedPTT = a.releasePTTLocked()
 			a.remoteHold = true
 			a.phase = callHeld
 			a.status = "Đối phương đang giữ cuộc gọi"
@@ -2411,6 +2413,9 @@ func (a *callState) handleSignal(s event.CallSignal) bool {
 		a.bridge.connected.Store(false)
 		a.stopSharingKeepCameraOff()
 		a.reconcileVideoGate()
+		if releasedPTT {
+			a.sendLocalMediaState()
+		}
 		if tr != nil && !a.sample && peer != "" {
 			go func() {
 				ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -2532,13 +2537,20 @@ func (a *callState) handleGroupControlSignal(action string, data map[string]any,
 		}
 	case "mute_audio", "force_mute", "mute":
 		if target == a.selfID || target == "all" {
-			a.bridge.muted.Store(true)
 			a.mu.Lock()
+			releasedPTT := a.releasePTTLocked()
+			a.bridge.muted.Store(true)
+			if a.localHold {
+				a.preHoldMuted = true
+			}
 			a.warning = "Người tổ chức đã tắt micrô của bạn"
 			if p := a.findParticipantLocked(a.selfID); p != nil {
 				p.MicMuted = true
 			}
 			a.mu.Unlock()
+			if releasedPTT {
+				a.sendLocalMediaState()
+			}
 			a.update()
 			return true
 		}
@@ -3032,8 +3044,14 @@ func (a *callState) setHold(hold bool) error {
 		a.mu.Unlock()
 		return nil
 	}
+	releasedPTT := hold && a.releasePTTLocked()
 	tr, peer, isGroup, cid, host, sample := a.transport, a.peerID, a.isGroup, a.callID, a.hostID, a.sample
 	a.mu.Unlock()
+	if releasedPTT {
+		// Restore mute before the hold request, which can block or fail.
+		a.sendLocalMediaState()
+		a.update()
+	}
 
 	if !sample && tr != nil {
 		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -3074,6 +3092,7 @@ func (a *callState) setHold(hold bool) error {
 	}
 	a.localHold = hold
 	if hold {
+		a.releasePTTLocked()
 		a.preHoldMuted = a.bridge.muted.Load()
 		a.preHoldPaused = a.bridge.paused.Load() || a.screenSharing || a.screenChange != nil && a.screenChange.enable
 		a.bridge.muted.Store(true)
@@ -3724,7 +3743,7 @@ func (a *callState) handlePTTDown(useKeyUp bool) bool {
 	}
 	now := time.Now()
 	a.mu.Lock()
-	if a.phase == callEnded {
+	if a.phase != callConnected || a.localHold || a.remoteHold || a.released.Load() {
 		a.mu.Unlock()
 		return false
 	}
@@ -3763,8 +3782,19 @@ func (a *callState) handlePTTUp() bool {
 		return false
 	}
 	a.mu.Lock()
+	released := a.releasePTTLocked()
+	a.mu.Unlock()
+	if !released {
+		return false
+	}
+	a.sendLocalMediaState()
+	a.update()
+	return true
+}
+
+// releasePTTLocked restores the user's mute state before hold takes a snapshot.
+func (a *callState) releasePTTLocked() bool {
 	if !a.pttActive {
-		a.mu.Unlock()
 		return false
 	}
 	a.pttActive = false
@@ -3774,9 +3804,6 @@ func (a *callState) handlePTTUp() bool {
 	if p := a.findParticipantLocked(a.selfID); p != nil {
 		p.MicMuted = true
 	}
-	a.mu.Unlock()
-	a.sendLocalMediaState()
-	a.update()
 	return true
 }
 

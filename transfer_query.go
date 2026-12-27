@@ -23,7 +23,12 @@ func syncV2Plan(q zalo.PhoneSyncQuery, dbType string, partitions []string, now t
 	default:
 		return nil, 0, &TransferError{Code: TransferErrPayloadInvalid, Message: "invalid V2 database"}
 	}
-	if limit == 0 {
+	// The PC feature gate checks for zero before constructing a range.
+	// A legacy cache without query fields uses the full-history defaults.
+	if !q.Configured {
+		limit, days = -1, -1
+	}
+	if limit == 0 || days == 0 {
 		return nil, 0, &TransferError{Code: TransferErrFeatureDisabled, Message: "server disabled this sync range"}
 	}
 	if limit < 0 {
@@ -31,7 +36,9 @@ func syncV2Plan(q zalo.PhoneSyncQuery, dbType string, partitions []string, now t
 	}
 	from := int64(0)
 	if days > 0 {
-		start := now.AddDate(0, 0, -days)
+		// PC subtracts the elapsed hours first, then rounds to local midnight.
+		// Subtracting calendar days can pick a different date across DST.
+		start := now.Add(-time.Duration(days) * 24 * time.Hour)
 		from = max(int64(0), time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, now.Location()).UnixMilli())
 	}
 	if len(partitions) > syncV2MaxPartitionsPerReq {
