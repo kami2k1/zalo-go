@@ -3445,7 +3445,6 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 	m.batchErrCh = make(chan error, 8)
 	m.mu.Unlock()
 	m.emitSnapshot()
-	m.persistRuntimeCheckpoint()
 
 	defer func() {
 		cancel()
