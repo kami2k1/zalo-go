@@ -440,7 +440,7 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 		if json.Unmarshal(entry, &obj) != nil {
 			continue
 		}
-		msgID := mediaJSONString(obj, "global_msg_id", "globalMsgId", "msgId", "msg_id", "id")
+		msgID := mediaJSONString(obj, "global_msg_id", "globalMsgId", "msgId", "msg_id")
 		if msgID == "" {
 			continue
 		}
@@ -580,6 +580,11 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 			Thumb:    thumbURL,
 			Extra:    inbox.Metadata(m),
 		}
+		if rowID := mediaJSONString(obj, "id", "media_id", "mediaId"); rowID != "" && rowID != "0" {
+			x := im.Details()
+			x.MediaStoreID = rowID
+			im.Extra = x.Encode()
+		}
 		items = append(items, im)
 	}
 	return items, hasMore, lastID, true
@@ -599,9 +604,10 @@ func mergeLibraryItems(localItems, serverItems []inbox.Message) []inbox.Message 
 			anon = append(anon, m)
 			return
 		}
-		cur, exists := byID[m.ID]
+		key := m.GlobalMsgID()
+		cur, exists := byID[key]
 		if !exists {
-			byID[m.ID] = m
+			byID[key] = m
 			return
 		}
 		if cur.Sender == "" && m.Sender != "" {
@@ -628,10 +634,19 @@ func mergeLibraryItems(localItems, serverItems []inbox.Message) []inbox.Message 
 					cur.Thumb = m.Thumb
 				}
 			}
+			// A local card can be richer than its server counterpart. Preserve
+			// that card while retaining the separate row ID for media removal.
+			if rowID := m.Details().MediaStoreID; rowID != "" {
+				x := cur.Details()
+				if x.MediaStoreID != rowID {
+					x.MediaStoreID = rowID
+					cur.Extra = x.Encode()
+				}
+			}
 		} else if cur.Extra == "" && m.Extra != "" {
 			cur.Extra = m.Extra
 		}
-		byID[m.ID] = cur
+		byID[key] = cur
 	}
 	for _, m := range localItems {
 		mergeOne(m, false)
@@ -669,28 +684,29 @@ func mediaStoreTargetID(c *zalo.Client, id model.ID, direct bool) model.ID {
 	return id
 }
 
-// fetchServerMediaStore routes to FileService.ListMediaStore (CORE-0269) for
-// groups or FileService.ListOneOneMedia (CORE-0270) for 1-1 / Cloud of Me.
-func fetchServerMediaStore(ctx context.Context, c *zalo.Client, id model.ID, direct bool, tab, limit int, startTime, endTime int64, lastMsgID model.ID) ([]inbox.Message, bool, model.ID, error) {
-	if c == nil || c.File == nil {
-		return nil, false, "", errors.New("file service unavailable")
+// PC's supportServer excludes ordinary direct chats. The oneone routes
+// refer only to the signed-in account's sendToMeId (Cloud của tôi).
+func supportsMediaStore(c *zalo.Client, id model.ID, direct bool) bool {
+	if c == nil || c.File == nil || id.IsEmpty() {
+		return false
 	}
-	req := zalo.MediaStoreListReq{
-		TargetID:  mediaStoreTargetID(c, id, direct),
-		IsGroup:   !direct,
-		Type:      libraryServerType(tab),
-		Limit:     limit,
-		StartTime: startTime,
-		EndTime:   endTime,
-		LastMsgID: lastMsgID,
+	flags := c.MediaStoreConfig()
+	if !direct {
+		return flags.GroupMediaCloud
 	}
-	var raw json.RawMessage
-	var err error
-	if direct {
-		raw, err = c.File.ListOneOneMedia(ctx, req)
-	} else {
-		raw, err = c.File.ListMediaStore(ctx, req)
+	if flags.MyCloudFromMessages {
+		return false
 	}
+	cloud := c.SendToMeID()
+	return !cloud.IsEmpty() && mediaStoreTargetID(c, id, true) == cloud
+}
+
+func fetchServerMediaStore(ctx context.Context, c *zalo.Client, id model.ID, direct bool, tab, limit int, lastMsgID model.ID) ([]inbox.Message, bool, model.ID, error) {
+	if !supportsMediaStore(c, id, direct) {
+		return nil, false, "", nil
+	}
+	req := zalo.MediaStoreListReq{TargetID: mediaStoreTargetID(c, id, direct), IsGroup: !direct, Type: libraryServerType(tab), Limit: limit, LastMsgID: lastMsgID}
+	raw, err := c.File.ListConversationMedia(ctx, req)
 	if err != nil {
 		return nil, false, "", err
 	}
@@ -701,18 +717,11 @@ func fetchServerMediaStore(ctx context.Context, c *zalo.Client, id model.ID, dir
 	return items, hasMore, nextID, nil
 }
 
-// fetchServerMediaPreview routes to FileService.PreviewMediaStore (CORE-0271)
-// or FileService.PreviewOneOneMedia (CORE-0272).
-func fetchServerMediaPreview(ctx context.Context, c *zalo.Client, id model.ID, direct bool, tab, limit int) ([]inbox.Message, error) {
-	if c == nil || c.File == nil {
-		return nil, errors.New("file service unavailable")
+func fetchServerMediaPreview(ctx context.Context, c *zalo.Client, id model.ID, direct bool) ([]inbox.Message, error) {
+	if !supportsMediaStore(c, id, direct) {
+		return nil, nil
 	}
-	req := zalo.MediaStoreListReq{
-		TargetID: mediaStoreTargetID(c, id, direct),
-		IsGroup:  !direct,
-		Type:     libraryServerType(tab),
-		Limit:    limit,
-	}
+	req := zalo.MediaStoreListReq{TargetID: mediaStoreTargetID(c, id, direct), IsGroup: !direct, Limit: 50}
 	var raw json.RawMessage
 	var err error
 	if direct {
@@ -723,34 +732,11 @@ func fetchServerMediaPreview(ctx context.Context, c *zalo.Client, id model.ID, d
 	if err != nil {
 		return nil, err
 	}
-	items, _, _, ok := parseServerMediaItems(raw, c.SelfID(), tab)
+	items, _, _, ok := parseServerMediaItems(raw, c.SelfID(), libraryTabMedia)
 	if !ok {
 		return nil, errors.New("invalid media preview response")
 	}
 	return items, nil
-}
-
-// removeServerMediaStore routes to FileService.RemoveMediaStore (CORE-0273)
-// or FileService.RemoveOneOneMedia (CORE-0274).
-func removeServerMediaStore(ctx context.Context, c *zalo.Client, id model.ID, direct bool, msgIDs []model.ID) error {
-	if c == nil || c.File == nil {
-		return errors.New("file service unavailable")
-	}
-	if len(msgIDs) == 0 {
-		return errors.New("missing media message ids")
-	}
-	req := zalo.MediaStoreRemoveReq{
-		TargetID: mediaStoreTargetID(c, id, direct),
-		IsGroup:  !direct,
-		MsgIDs:   msgIDs,
-	}
-	var err error
-	if direct {
-		_, err = c.File.RemoveOneOneMedia(ctx, req)
-	} else {
-		_, err = c.File.RemoveMediaStore(ctx, req)
-	}
-	return err
 }
 
 func (l *chatLibrary) collectSenders(list []inbox.Message) {
@@ -901,7 +887,9 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 			if !mediaURL(dlURL) && kind == 1 {
 				dlURL = c.Thumbnail
 			}
-			if mediaURL(dlURL) && !m.Transient {
+			if (kind == 1 || kind == 2) && blockSharingActive(l.id) {
+				item.addDisabled("Download_24_Line", "Tải xuống", "Cuộc trò chuyện đã chặn chia sẻ")
+			} else if mediaURL(dlURL) && !m.Transient {
 				name := c.FileName
 				if name == "" {
 					switch kind {
@@ -914,6 +902,9 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 					}
 				}
 				item.add("Download_24_Line", "Tải xuống", "Downloads/ZaloGo · tối đa 256 MB", func() {
+					if !l.valid() || ((kind == 1 || kind == 2) && blockSharingActive(l.id)) {
+						return
+					}
 					item.asyncFor(false, 3*time.Minute, func(ctx context.Context, _ *zalo.Client) (func(), error) {
 						dir, err := safeDownloadDir()
 						if err != nil {
@@ -935,11 +926,11 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 	if online != nil && online.c != nil && m.ID != "" {
 		direct := l.isDirect()
 		targetID := l.id
-		mid := model.ID(m.ID)
+		a := online.archive
 		item.remove("Xóa khỏi kho lưu trữ", func() {
-			confirm("Xóa khỏi kho lưu trữ", "Xóa mục này khỏi kho lưu trữ phương tiện trên máy chủ?", func() {
+			confirm("Xóa khỏi kho lưu trữ", "Xóa mục này chỉ ở phía bạn?", func() {
 				item.async(true, func(ctx context.Context, client *zalo.Client) (func(), error) {
-					if err := removeServerMediaStore(ctx, client, targetID, direct, []model.ID{mid}); err != nil {
+					if err := removeLibraryItems(ctx, client, a, targetID, direct, []inbox.Message{m}); err != nil {
 						return nil, err
 					}
 					return func() {
@@ -1156,7 +1147,6 @@ func (l *chatLibrary) open() {
 	serverCursor := l.serverLastID
 	direct := l.isDirect()
 	tab := l.tab
-	startMS, endMS := l.dateRangeMS(time.Now())
 	d.asyncFor(false, 30*time.Second, func(ctx context.Context, client *zalo.Client) (func(), error) {
 		var localList []inbox.Message
 		localMore := false
@@ -1218,7 +1208,7 @@ func (l *chatLibrary) open() {
 		var nextServerID model.ID
 		var serverNote string
 		if client != nil && client.File != nil {
-			srv, more, nextID, err := fetchServerMediaStore(ctx, client, l.id, direct, tab, 50, startMS, endMS, serverCursor)
+			srv, more, nextID, err := fetchServerMediaStore(ctx, client, l.id, direct, tab, 50, serverCursor)
 			if err == nil {
 				if a != nil && len(srv) > 0 {
 					_ = a.redact(ctx, l.id, srv)
@@ -1236,6 +1226,9 @@ func (l *chatLibrary) open() {
 		}
 
 		merged := mergeLibraryItems(localList, serverItems)
+		if err := filterRemovedMedia(a, l.id, &merged); err != nil {
+			return nil, err
+		}
 		hasMore := localMore || serverMore
 		return func() {
 			l.serverNote = serverNote
@@ -1375,17 +1368,21 @@ func collectLocalArchiveTab(ctx context.Context, a *archive, id model.ID, tab in
 // from the local archive + FileService PreviewMediaStore/PreviewOneOneMedia for
 // the docked Right Panel GENERAL view.
 func loadThreadMediaPreviews(ctx context.Context, c *zalo.Client, a *archive, id model.ID, direct bool, page []inbox.Message) (media []inbox.Message, files []inbox.Message, links []inbox.Message) {
-	fetchOne := func(tab, limit int) []inbox.Message {
-		loc, _, _ := collectLocalArchiveTab(ctx, a, id, tab, inbox.Message{}, page, limit*2)
-		var srv []inbox.Message
-		if c != nil && c.File != nil && ctx.Err() == nil {
-			if got, err := fetchServerMediaPreview(ctx, c, id, direct, tab, limit); err == nil {
-				if a != nil && len(got) > 0 {
-					_ = a.redact(ctx, id, got)
-				}
-				srv = got
+	var srv []inbox.Message
+	if ctx.Err() == nil {
+		srv, _ = fetchServerMediaPreview(ctx, c, id, direct)
+		if a != nil && len(srv) > 0 {
+			if err := a.redact(ctx, id, srv); err != nil {
+				srv = nil
 			}
 		}
+	}
+	removed, err := removedLibraryItems(a, id)
+	if err != nil {
+		return nil, nil, nil
+	}
+	fetchOne := func(tab, limit int) []inbox.Message {
+		loc, _, _ := collectLocalArchiveTab(ctx, a, id, tab, inbox.Message{}, page, limit*2)
 		merged := mergeLibraryItems(loc, srv)
 		nowMS := time.Now().UnixMilli()
 		filtered := merged[:0]
@@ -1393,7 +1390,7 @@ func loadThreadMediaPreviews(ctx context.Context, c *zalo.Client, a *archive, id
 			if libraryTabForKind(libraryKind(m)) != tab {
 				continue
 			}
-			if m.Recalled || m.Expire(nowMS) {
+			if removed[m.GlobalMsgID()] || m.Recalled || m.Expire(nowMS) {
 				continue
 			}
 			filtered = append(filtered, m)
@@ -1408,14 +1405,14 @@ func loadThreadMediaPreviews(ctx context.Context, c *zalo.Client, a *archive, id
 
 // loadMediaStorePage loads one merged page (local archive + server media store)
 // for the docked rpMedia sub-view.
-func loadMediaStorePage(ctx context.Context, c *zalo.Client, a *archive, id model.ID, direct bool, tab int, start inbox.Message, serverCursor model.ID, startMS, endMS int64, initial []inbox.Message) ([]inbox.Message, bool, model.ID, string) {
+func loadMediaStorePage(ctx context.Context, c *zalo.Client, a *archive, id model.ID, direct bool, tab int, start inbox.Message, serverCursor model.ID, initial []inbox.Message) ([]inbox.Message, bool, model.ID, string) {
 	localList, localMore, _ := collectLocalArchiveTab(ctx, a, id, tab, start, initial, 60)
 	var serverItems []inbox.Message
 	var serverMore bool
 	var nextServerID model.ID
 	var note string
 	if c != nil && c.File != nil && ctx.Err() == nil {
-		srv, more, nextID, err := fetchServerMediaStore(ctx, c, id, direct, tab, 50, startMS, endMS, serverCursor)
+		srv, more, nextID, err := fetchServerMediaStore(ctx, c, id, direct, tab, 50, serverCursor)
 		if err == nil {
 			if a != nil && len(srv) > 0 {
 				_ = a.redact(ctx, id, srv)
@@ -1431,5 +1428,9 @@ func loadMediaStorePage(ctx context.Context, c *zalo.Client, a *archive, id mode
 			}
 		}
 	}
-	return mergeLibraryItems(localList, serverItems), localMore || serverMore, nextServerID, note
+	merged := mergeLibraryItems(localList, serverItems)
+	if err := filterRemovedMedia(a, id, &merged); err != nil {
+		return nil, false, "", "Chưa tải được kho lưu trữ"
+	}
+	return merged, localMore || serverMore, nextServerID, note
 }

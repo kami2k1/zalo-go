@@ -1561,8 +1561,6 @@ func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bo
 	direct := row.Direct
 	after := rp.media.after
 	cursor := rp.media.serverCursor
-	tmpLib := &chatLibrary{dateFilter: rp.media.dateFilter}
-	startMS, endMS := tmpLib.dateRangeMS(time.Now())
 	var initial []inbox.Message
 	if !appendPage && groups != nil {
 		for _, m := range groups.page {
@@ -1579,7 +1577,7 @@ func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bo
 	online.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
 		defer cancel()
-		items, more, nextID, note := loadMediaStorePage(ctx, c, a, tid, direct, tab, after, cursor, startMS, endMS, initial)
+		items, more, nextID, note := loadMediaStorePage(ctx, c, a, tid, direct, tab, after, cursor, initial)
 		ch <- rpMediaResult{
 			threadID:     tid,
 			tab:          tab,
@@ -2207,6 +2205,9 @@ func rpOpenMediaMessage(m inbox.Message) {
 }
 
 func rpDownloadMediaItem(m inbox.Message) {
+	if !canSaveMedia(m, blockSharingActive(rightPanel.threadID), time.Now().UnixMilli()) || libraryItemExpired(m, time.Now().UnixMilli()) {
+		return
+	}
 	c := m.Card()
 	kind := libraryKind(m)
 	dlURL := c.HDURL
@@ -3907,16 +3908,11 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 			downloadSelectedMedia(rp.pickedMediaItems(), row.ID, clearPicked)
 		})
 		drawBarIcon(x+w-48, "outline-trash", "Xóa chỉ ở phía tôi", true, func(int, int) {
-			var ids []model.ID
-			for _, m := range rp.media.items {
-				if rp.media.picked[rp.mediaPickKey(m)] && m.ID != "" {
-					ids = append(ids, model.ID(m.ID))
-				}
-			}
-			if len(ids) == 0 {
+			picked := rp.pickedMediaItems()
+			if len(picked) == 0 {
 				return
 			}
-			confirm("Xóa khỏi kho lưu trữ", fmt.Sprintf("Xóa %d mục đã chọn chỉ ở phía bạn?", len(ids)), func() {
+			confirm("Xóa khỏi kho lưu trữ", fmt.Sprintf("Xóa %d mục đã chọn chỉ ở phía bạn?", len(picked)), func() {
 				rp.media.multiSelect = false
 				rp.media.picked = map[string]bool{}
 				if online == nil || online.c == nil {
@@ -3924,11 +3920,12 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 				}
 				direct := row.Direct
 				tid := row.ID
+				a := online.archive
 				rp.runAsyncAction("rmMedia", rpMedia, func(ctx context.Context, c *zalo.Client) (string, func(), error) {
-					if err := removeServerMediaStore(ctx, c, tid, direct, ids); err != nil {
+					if err := removeLibraryItems(ctx, c, a, tid, direct, picked); err != nil {
 						return "", nil, err
 					}
-					return "Đã xóa khỏi kho lưu trữ", nil, nil
+					return "Đã xóa khỏi kho lưu trữ", func() { rp.invalidateRemovedMedia(tid) }, nil
 				})
 			})
 		})
@@ -3976,19 +3973,48 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 	})
 }
 
+// Both the general preview and the full library can remove a row. Refresh
+// the visible preview now and invalidate the off-screen one for the next visit.
+func (rp *rightPanelState) invalidateRemovedMedia(id model.ID) {
+	if rp.threadID != id {
+		return
+	}
+	rp.generalLoaded = false
+	if rp.current() == rpGeneral {
+		rp.reloadScreen(rpGeneral)
+	}
+}
+
 func (rp *rightPanelState) openMediaItemContextMenu(m inbox.Message, mx, my int) {
 	slot, row, ok := rp.currentSlotAndRow()
 	if !ok {
 		return
 	}
 	var b menuBuilder
-	b.add("icon-outline-share", "Chia sẻ", func() { forwardMenu(m, mx, my) })
+	blocked := blockSharingActive(row.ID)
+	if blocked {
+		b.addDisabled("icon-outline-share", "Chia sẻ", nil)
+	} else {
+		b.add("icon-outline-share", "Chia sẻ", func() {
+			if !blockSharingActive(row.ID) {
+				openForwardMessageSheet(m, row.ID)
+			}
+		})
+	}
 	if m.ID != "" {
 		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { jumpMessage(slot, row.ID, m.ID, m.Text) })
 	}
 	kind := libraryKind(m)
 	if kind == 1 || kind == 2 || kind == 3 {
-		b.add("Download_24_Line", "Tải về", func() { rpDownloadMediaItem(m) })
+		if !canSaveMedia(m, blocked, time.Now().UnixMilli()) || libraryItemExpired(m, time.Now().UnixMilli()) {
+			b.addDisabled("Download_24_Line", "Tải về", nil)
+		} else {
+			b.add("Download_24_Line", "Tải về", func() {
+				if rp.threadID == row.ID {
+					rpDownloadMediaItem(m)
+				}
+			})
+		}
 	}
 	if kind == 4 {
 		c := m.Card()
@@ -3997,7 +4023,16 @@ func (rp *rightPanelState) openMediaItemContextMenu(m inbox.Message, mx, my int)
 			link = links[0]
 		}
 		if link != "" {
-			b.add("icon-outline-copy", "Sao chép liên kết", func() { copyText(link); notice("Đã sao chép liên kết") })
+			if blocked {
+				b.addDisabled("icon-outline-copy", "Sao chép liên kết", nil)
+			} else {
+				b.add("icon-outline-copy", "Sao chép liên kết", func() {
+					if !blockSharingActive(row.ID) {
+						copyText(link)
+						notice("Đã sao chép liên kết")
+					}
+				})
+			}
 		}
 	}
 	if online != nil && online.c != nil && m.ID != "" {
@@ -4006,12 +4041,15 @@ func (rp *rightPanelState) openMediaItemContextMenu(m inbox.Message, mx, my int)
 			confirm("Xóa khỏi kho lưu trữ", "Xóa mục này chỉ ở phía bạn?", func() {
 				tid := row.ID
 				direct := row.Direct
-				mid := model.ID(m.ID)
+				if online == nil || rp.threadID != tid {
+					return
+				}
+				a := online.archive
 				rp.runAsyncAction("rmOneMedia", rpMedia, func(ctx context.Context, c *zalo.Client) (string, func(), error) {
-					if err := removeServerMediaStore(ctx, c, tid, direct, []model.ID{mid}); err != nil {
+					if err := removeLibraryItems(ctx, c, a, tid, direct, []inbox.Message{m}); err != nil {
 						return "", nil, err
 					}
-					return "Đã xóa khỏi kho lưu trữ", nil, nil
+					return "Đã xóa khỏi kho lưu trữ", func() { rp.invalidateRemovedMedia(tid) }, nil
 				})
 			})
 		})

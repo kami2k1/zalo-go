@@ -411,22 +411,18 @@ func TestRightPanelDockedNavigationWheelBoardPinsAndInstantCheckboxes(t *testing
 
 func TestRightPanelMediaPreviewsMergeLocalAndServer(t *testing.T) {
 	testSocialState(t)
-	client := newSocialMockClient(t, func(req *http.Request) (*http.Response, error) {
-		switch req.URL.Path {
-		case "/api/file/previewmediastore", "/api/file/previewoneonemedia", "/api/message/mediastore/preview":
-			return mockJSONResp(req, `{
-				"error_code": 0,
-				"data": {
-					"items": [
-						{"global_msg_id": "2001", "type": "photo", "send_dttm": 1700000100000, "src_url": "https://f.zadn.vn/2001.jpg", "thumb_url": "https://f.zadn.vn/2001_t.jpg"}
-					]
-				}
-			}`), nil
-		default:
-			return mockJSONResp(req, `{"error_code": 0, "data": {"items": []}}`), nil
+	calls := 0
+	client := makeMockFileClient(t, func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.Method != "POST" || req.URL.Path != "/api/mediastore/preview" {
+			t.Errorf("unexpected preview %s %s", req.Method, req.URL.Path)
 		}
+		return mockJSONResp(req, `{"error_code":0,"data":[
+ {"id":"1","global_msg_id":"2001","type":"media","sub_type":1,"created_time":1700000100000,"src_url":"https://f.zadn.vn/2001.jpg","thumb_url":"https://f.zadn.vn/2001_t.jpg"},
+ {"id":"2","global_msg_id":"2002","type":"file","title":"2.pdf","src_url":"https://f.zadn.vn/2.pdf"},
+ {"id":"3","global_msg_id":"2003","type":"link","src_url":"https://zalo.me/pc"}
+ ]}`), nil
 	})
-
 	nowMS := time.Now().UnixMilli()
 	page := []inbox.Message{
 		{ID: "1001", At: nowMS - 1000, Text: "[Hình ảnh]", Thumb: "https://f.zadn.vn/1001.jpg", Extra: inbox.Metadata(model.Message{MsgType: model.MsgTypePhoto, RawContent: json.RawMessage(`{"href":"https://f.zadn.vn/1001.jpg","thumb":"https://f.zadn.vn/1001.jpg"}`)})},
@@ -436,7 +432,7 @@ func TestRightPanelMediaPreviewsMergeLocalAndServer(t *testing.T) {
 	}
 
 	media, files, links := loadThreadMediaPreviews(t.Context(), client, nil, "500", false, page)
-	if len(media) == 0 || len(files) != 1 || len(links) != 1 {
+	if calls != 1 || len(media) != 2 || len(files) != 2 || len(links) != 2 || media[1].ID != "2001" || files[1].ID != "2002" || links[1].ID != "2003" {
 		t.Fatalf("unexpected previews: media=%d files=%d links=%d", len(media), len(files), len(links))
 	}
 	for _, m := range media {

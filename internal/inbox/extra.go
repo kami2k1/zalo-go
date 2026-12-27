@@ -23,9 +23,11 @@ type QuotePreview struct {
 // Extra is optional. Ordinary text retains the original compact journal
 // representation and needs neither another JSON parse nor a bigger header.
 type Extra struct {
-	Version        int               `json:"v,omitempty"`
-	Type           model.MsgType     `json:"type,omitempty"`
-	Payload        json.RawMessage   `json:"payload,omitempty"`
+	Version int             `json:"v,omitempty"`
+	Type    model.MsgType   `json:"type,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+	// Set only by the media-store decoder, never by a chat attachment.
+	MediaStoreID   string            `json:"mediaStoreId,omitempty"`
 	PayloadOmitted bool              `json:"payloadOmitted,omitempty"`
 	Quote          *model.QuoteData  `json:"quote,omitempty"`
 	QuotePreview   *QuotePreview     `json:"quotePreview,omitempty"`
@@ -44,6 +46,7 @@ func (x Extra) isEmpty() bool {
 		len(x.Styles)+len(x.Mentions) == 0 &&
 		x.Urgency == 0 &&
 		x.Type == "" &&
+		x.MediaStoreID == "" &&
 		len(x.Payload) == 0 &&
 		!x.PayloadOmitted &&
 		x.Quote == nil &&

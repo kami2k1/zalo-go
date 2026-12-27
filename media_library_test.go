@@ -86,6 +86,8 @@ func makeMockFileClient(t *testing.T, fn func(r *http.Request) (*http.Response, 
 	snap := zalo.SessionSnapshot{
 		Version:        1,
 		SelfID:         "777",
+		Send2MeID:      "999000",
+		MediaStore:     zalo.MediaStoreConfig{GroupMediaCloud: true},
 		DecryptKey:     "MDEyMzQ1Njc4OWFiY2RlZg==",
 		ServiceDomains: map[string]string{},
 	}
@@ -906,7 +908,7 @@ func TestLibraryServerMediaStoreAPIs(t *testing.T) {
 		var body string
 		switch r.URL.Path {
 		case "/api/mediastore/list", "/api/media/oneone/list":
-			body = `{"error_code":0,"data":{"items":[{"global_msg_id":"9007199254740993501","owner_id":"9","type":"media","sub_type":1,"src_url":"https://photo.zadn.vn/s1.jpg","thumb_url":"https://photo.zadn.vn/s1-t.jpg","send_dttm":1734500000000}],"has_more":false,"last_id":"9007199254740993501"}}`
+			body = `{"error_code":0,"data":{"items":[{"id":9007199254740993588,"global_msg_id":"9007199254740993501","owner_id":"9","type":"media","sub_type":1,"src_url":"https://photo.zadn.vn/s1.jpg","thumb_url":"https://photo.zadn.vn/s1-t.jpg","send_dttm":1734500000000}],"has_more":false,"last_id":"9007199254740993501"}}`
 		case "/api/mediastore/preview", "/api/media/oneone/preview":
 			body = `{"error_code":0,"data":[{"global_msg_id":"9007199254740993502","owner_id":"9","type":"file","file_name":"Spec.pdf","src_url":"https://files.zadn.vn/spec.pdf","send_dttm":1734500001000}]}`
 		case "/api/mediastore/remove", "/api/media/oneone/remove":
@@ -919,31 +921,43 @@ func TestLibraryServerMediaStoreAPIs(t *testing.T) {
 	})
 
 	// Group routes: CORE-0269, CORE-0271, CORE-0273
-	items, _, _, err := fetchServerMediaStore(t.Context(), client, "44", false, libraryTabMedia, 30, 0, 0, "")
+	items, _, _, err := fetchServerMediaStore(t.Context(), client, "44", false, libraryTabMedia, 30, "")
 	if err != nil || len(items) != 1 || items[0].ID != "9007199254740993501" {
 		t.Fatalf("ListMediaStore failed: err=%v items=%+v", err, items)
 	}
-	prev, err := fetchServerMediaPreview(t.Context(), client, "44", false, libraryTabFile, 8)
+	prev, err := fetchServerMediaPreview(t.Context(), client, "44", false)
 	if err != nil || len(prev) != 1 || prev[0].Card().FileName != "Spec.pdf" {
 		t.Fatalf("PreviewMediaStore failed: err=%v prev=%+v", err, prev)
 	}
-	if err := removeServerMediaStore(t.Context(), client, "44", false, []model.ID{"9007199254740993501"}); err != nil {
+	if err := removeLibraryItems(t.Context(), client, nil, "44", false, items); err != nil {
 		t.Fatalf("RemoveMediaStore failed: %v", err)
 	}
 
-	// Direct 1-1 routes: CORE-0270, CORE-0272, CORE-0274
-	items, _, _, err = fetchServerMediaStore(t.Context(), client, "u88", true, libraryTabMedia, 30, 0, 0, "")
+	// Only Cloud of Me uses these routes: CORE-0270, CORE-0272, CORE-0274
+	items, _, _, err = fetchServerMediaStore(t.Context(), client, "u999000", true, libraryTabMedia, 30, "")
 	if err != nil || len(items) != 1 {
 		t.Fatalf("ListOneOneMedia failed: err=%v", err)
 	}
-	prev, err = fetchServerMediaPreview(t.Context(), client, "u88", true, libraryTabFile, 8)
+	prev, err = fetchServerMediaPreview(t.Context(), client, "u999000", true)
 	if err != nil || len(prev) != 1 {
 		t.Fatalf("PreviewOneOneMedia failed: err=%v", err)
 	}
-	if err := removeServerMediaStore(t.Context(), client, "u88", true, []model.ID{"9007199254740993502"}); err != nil {
+	if err := removeLibraryItems(t.Context(), client, nil, "u999000", true, items); err != nil {
 		t.Fatalf("RemoveOneOneMedia failed: %v", err)
 	}
 
+	if items[0].Details().MediaStoreID != "9007199254740993588" {
+		t.Fatal("media row id lost")
+	}
+	if got, _, _, err := fetchServerMediaStore(t.Context(), client, "u88", true, libraryTabMedia, 30, ""); err != nil || len(got) > 0 {
+		t.Fatalf("unexpected DM list: %v %v", got, err)
+	}
+	if got, err := fetchServerMediaPreview(t.Context(), client, "u88", true); err != nil || len(got) > 0 {
+		t.Fatalf("unexpected DM preview: %v %v", got, err)
+	}
+	if err := removeLibraryItems(t.Context(), client, nil, "u88", true, items); err == nil {
+		t.Fatal("ordinary DM tried to remove a Cloud row")
+	}
 	wantRoutes := []string{
 		"GET /api/mediastore/list",
 		"POST /api/mediastore/preview",
@@ -1023,5 +1037,74 @@ func TestLibraryJumpToOriginalMessageAndSDLTabs(t *testing.T) {
 	sheet.selectAt(0) // jumpMessage(0, "44", "502", ...)
 	if sheet != nil || groups.highlightID != "502" {
 		t.Fatalf("jump to original message failed: sheet=%v highlight=%q", sheet, groups.highlightID)
+	}
+}
+
+func TestLibraryRemovalPersistsWithoutDeletingChat(t *testing.T) {
+	dir := t.TempDir()
+	a, err := openArchive(dir, "777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if a != nil {
+			_ = a.Close()
+		}
+	}()
+	local := inbox.Message{ID: "21", GlobalID: "60001", Text: "[Tệp] Spec.pdf", Extra: inbox.Metadata(model.Message{MsgType: model.MsgTypeFile, RawContent: json.RawMessage(`{"fileName":"Spec.pdf","mediaStoreId":"forged","href":"https://files.zadn.vn/doc.pdf"}`)})}
+	if local.Details().MediaStoreID != "" {
+		t.Fatal("chat attachment supplied a store row id")
+	}
+	calls := 0
+	c := makeMockFileClient(t, func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Path != "/api/mediastore/remove" {
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+		}
+		body := `{"error_code":212,"error_message":"missing"}`
+		if calls == 2 {
+			body = `{"error_code":500,"error_message":"failed"}`
+		}
+		return mockJSONResp(r, body), nil
+	})
+	if err := removeLibraryItems(t.Context(), c, a, "u88", true, []inbox.Message{local}); err != nil || calls != 0 {
+		t.Fatalf("local remove: calls %d err %v", calls, err)
+	}
+	rows, _, _, _ := parseServerMediaItems(json.RawMessage(`[{"id":"42","global_msg_id":"60001","type":"file","src_url":"https://files.zadn.vn/doc.pdf"},{"id":"43","global_msg_id":"60002","type":"file","src_url":"https://files.zadn.vn/other.pdf"}]`), "777", libraryTabFile)
+	if len(rows) != 2 {
+		t.Fatal("fixture")
+	}
+	merged := mergeLibraryItems([]inbox.Message{local}, rows[:1])
+	if len(merged) != 1 || merged[0].ID != "21" || merged[0].Details().MediaStoreID != "42" {
+		t.Fatalf("merged row identity: %+v", merged)
+	}
+	if err := removeLibraryItems(t.Context(), c, a, "g88", false, append(merged, rows[1])); err == nil || calls != 2 {
+		t.Fatalf("partial remove: calls=%d err=%v", calls, err)
+	}
+	if err = a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a, err = openArchive(dir, "777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _, _, _ := loadMediaStorePage(t.Context(), nil, a, "u88", true, libraryTabFile, inbox.Message{}, "", []inbox.Message{local})
+	if len(files) != 0 {
+		t.Fatal("removed local row returned after restart")
+	}
+	_, preview, _ := loadThreadMediaPreviews(t.Context(), nil, a, "u88", true, []inbox.Message{local})
+	if len(preview) != 0 {
+		t.Fatal("removed row returned in preview")
+	}
+	group := append([]inbox.Message(nil), rows...)
+	if err := filterRemovedMedia(a, "g88", &group); err != nil || len(group) != 1 || group[0].ID != "60002" {
+		t.Fatalf("successful or failed row handled incorrectly: %+v err=%v", group, err)
+	}
+	other := []inbox.Message{local}
+	if err := filterRemovedMedia(a, "u89", &other); err != nil || len(other) != 1 {
+		t.Fatal("other conversation was affected")
+	}
+	if err := a.redact(t.Context(), "u88", other); err != nil || other[0].Recalled || other[0].DeletedForMe {
+		t.Fatal("deleting media removed the original chat message")
 	}
 }
