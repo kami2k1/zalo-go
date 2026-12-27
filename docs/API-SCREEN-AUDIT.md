@@ -16,6 +16,7 @@ Kiểm tra này lần theo lời gọi từ UI Go đến service của core, đ�
 | Core tests | `go test -count=1 ./...` pass |
 | App internal tests | `go test -count=1 ./internal/...` pass |
 | Static vet | `go vet ./...` pass với app và core |
+| Full SDL suite | 759 test cấp cao pass. Một lần chạy toàn suite có 1 lỗi timing ở keepalive, chạy riêng 5 lần và chạy cả nhóm `TestSync.*` đều pass |
 | Live account/device | Chưa xác minh trong lượt này vì không mở tài khoản và không thao tác điện thoại thật |
 
 ## Ma trận màn hình
