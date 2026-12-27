@@ -480,6 +480,51 @@ func (a *archive) Forget(id model.ID, mid string) {
 		a.enqueue(record{id: id, msg: inbox.Message{ID: mid, At: time.Now().UnixMilli()}, recall: true})
 	}
 }
+
+// ClearThreadHistory removes all local history and unread/checkpoint metadata
+// for a conversation after the server accepted DeleteConversation. The queue
+// is flushed first so a delayed archive write cannot resurrect the deleted
+// messages after this transaction commits.
+func (a *archive) ClearThreadHistory(id model.ID) error {
+	if a == nil || a.db == nil {
+		return errors.New("archive unavailable")
+	}
+	if err := a.Flush(); err != nil {
+		return err
+	}
+	tags := make(map[string][]byte, 2)
+	add := func(raw model.ID) {
+		v := strings.TrimSpace(raw.String())
+		if v == "" {
+			return
+		}
+		tag := a.tag(v)[:12:12]
+		tags[string(tag)] = tag
+	}
+	add(id)
+	add(model.ID(id.StripGroupPrefix()))
+	if len(tags) == 0 {
+		return errors.New("empty conversation id")
+	}
+	a.flushMu.Lock()
+	defer a.flushMu.Unlock()
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	rollback := func(e error) error {
+		_ = tx.Rollback()
+		return e
+	}
+	for _, tag := range tags {
+		for _, table := range []string{"history", "thread_unread", "thread_keys", "cloud_segments"} {
+			if _, err := tx.Exec("DELETE FROM "+table+" WHERE thread=?", tag); err != nil {
+				return rollback(err)
+			}
+		}
+	}
+	return tx.Commit()
+}
 func (a *archive) SetStatus(id model.ID, mid string, status inbox.DeliveryStatus) {
 	if mid != "" && status != inbox.StatusNone {
 		a.enqueue(record{id: id, msg: inbox.Message{ID: mid}, status: status})

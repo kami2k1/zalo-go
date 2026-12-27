@@ -1208,6 +1208,7 @@ func (e *draftEditor) replace(a, b int, text string) {
 	e.move(n, false)
 	if !e.standalone {
 		syncComposerLinkPreview()
+		stickerSuggestionOnDraftChanged()
 	}
 }
 func (e *draftEditor) insert(text string) {

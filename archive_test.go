@@ -103,6 +103,28 @@ func TestArchiveReopenAndIsolation(t *testing.T) {
 		t.Fatal("accepted corrupt ciphertext")
 	}
 }
+
+func TestArchiveClearThreadHistoryDoesNotTouchOtherThreads(t *testing.T) {
+	a, err := openArchive(t.TempDir(), "clear-owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	a.Put("23", inbox.Message{ID: "g-1", At: 10, Text: "nhóm"})
+	a.Put("u23", inbox.Message{ID: "u-1", At: 11, Text: "riêng"})
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.ClearThreadHistory("23"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := a.page(t.Context(), "23", inbox.Message{}); err != nil || len(got) != 0 {
+		t.Fatalf("deleted thread still has history: len=%d err=%v", len(got), err)
+	}
+	if got, err := a.page(t.Context(), "u23", inbox.Message{}); err != nil || len(got) != 1 || got[0].ID != "u-1" {
+		t.Fatalf("clear removed another thread: got=%+v err=%v", got, err)
+	}
+}
 func TestArchiveLivePaging(t *testing.T) {
 	oldG, oldNet, oldSel, oldLive, oldPeople, oldInfo, oldW, oldH := groups, online, selected, live, people, infoOpen, W, H
 	oldOff, oldHov, oldQ, oldU := offset, hovering, query, unread

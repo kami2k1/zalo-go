@@ -2669,10 +2669,17 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		return "", err
 	case "deleteConversation":
 		var err error
+		cliMsgID, globalMsgID := m.ClientID, m.GlobalID
+		if cliMsgID == "" {
+			cliMsgID = m.ID
+		}
+		if globalMsgID == "" {
+			globalMsgID = m.ID
+		}
 		if op.direct {
-			_, err = c.Message.DeleteConversation(ctx, resolveDirectPeer(c, op.id), m.ID, 1)
+			_, err = c.Message.DeleteConversationWithIDs(ctx, resolveDirectPeer(c, op.id), cliMsgID, globalMsgID, 1)
 		} else {
-			_, err = c.Group.DeleteConversation(ctx, op.id, m.ID, 1)
+			_, err = c.Group.DeleteConversationWithIDs(ctx, op.id, cliMsgID, globalMsgID, 1)
 		}
 		return "", err
 	case "multiUndo":

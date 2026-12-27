@@ -2947,15 +2947,46 @@ func deleteConversationAction(i int) {
 	}
 	d := newSheet("Xóa hội thoại", nil)
 	writeAction(d, "Xóa hội thoại", "Xóa lịch sử hội thoại với "+name+" ở phía bạn?", func(ctx context.Context, c *zalo.Client) error {
-		lastID := r.LastID
+		cliMsgID, globalMsgID := r.LastClientID, r.LastGlobalID
+		if cliMsgID == "" {
+			cliMsgID = r.LastID
+		}
+		if globalMsgID == "" {
+			globalMsgID = r.LastID
+		}
 		if r.Direct {
 			peer := model.ID(strings.TrimPrefix(r.ID.String(), "u"))
-			_, e := c.Message.DeleteConversation(ctx, peer, lastID, 1)
+			_, e := c.Message.DeleteConversationWithIDs(ctx, peer, cliMsgID, globalMsgID, 1)
 			return e
 		}
-		_, e := c.Group.DeleteConversation(ctx, r.ID, lastID, 1)
+		_, e := c.Group.DeleteConversationWithIDs(ctx, r.ID, cliMsgID, globalMsgID, 1)
 		return e
 	}, func() {
+		if online.archive != nil {
+			if err := online.archive.ClearThreadHistory(r.ID); err != nil {
+				notice("Đã xóa trên máy chủ nhưng chưa dọn được lịch sử cục bộ: " + err.Error())
+				return
+			}
+		}
+		if groups != nil && groups.store != nil {
+			groups.store.SetRemoved(r.ID, true)
+			groups.refresh()
+		}
+		if online != nil {
+			delete(online.pins, r.ID)
+			online.saveDraft(r.ID, "")
+		}
+		if selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == r.ID {
+			clearDepartedConversation(r.ID)
+			if groups != nil {
+				for _, slot := range groups.visible() {
+					if slot >= 0 && slot < len(groups.rows) && !groups.rows[slot].Left && !hiddenChat(groups.rows[slot].ID) && chatAccess(groups.rows[slot].ID) {
+						focusConversation(slot)
+						break
+					}
+				}
+			}
+		}
 		notice("Đã xóa hội thoại")
 	})
 }

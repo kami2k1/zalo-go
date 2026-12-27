@@ -1027,6 +1027,7 @@ func choose(i int) {
 	}
 	composerTyping.stopForSwitch()
 	closeAllComposerPopovers()
+	stickerSuggestionHide()
 	clearComposerTray()
 	resetComposerLinkPreview()
 	dragDropOverlay = dragDropOverlayState{}
@@ -1422,6 +1423,8 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 		if chatHeaderClick(x, y) {
 			return true
 		}
+	case stickerSuggestionClick(x, y):
+		return true
 	case (panel() || panelOverlay()) && x >= detailsLeft() && y >= bodyTop:
 		if rightPanelClick(x, y) {
 			return true
@@ -1902,6 +1905,9 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 	}
 	if !mainPhotoOverlayOpen() && focus == "draft" && selected >= 0 && len(people) > 0 && !composerReadOnly() && code == 27 && !currentDraft().composing() && currentDraft().rtfMode {
 		currentDraft().exitRTFMode()
+		return true
+	}
+	if !mainPhotoOverlayOpen() && focus == "draft" && !composerReadOnly() && stickerSuggestionKey(code) {
 		return true
 	}
 	if !mainPhotoOverlayOpen() && focus == "draft" && selected >= 0 && len(people) > 0 && !composerReadOnly() && currentDraft().key(code, ctrl, shift) {

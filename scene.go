@@ -2949,6 +2949,7 @@ func chat() {
 		str(r-chatPad-w+12, bottom-48, pcFontInput, m, p.fg, 0)
 	}
 	clipPop()
+	drawStickerSuggestionStrip()
 
 	// Composer Chrome (.chat-box-bar + .chat-box-input).
 	fill(cl, bottom, r-cl, compH, p.bg)

@@ -58,6 +58,25 @@ func TestReceiptIdentitySpacesStaySeparate(t *testing.T) {
 	}
 }
 
+func TestExplicitReceiptIDDisablesTimestampFallback(t *testing.T) {
+	n := &network{receiptMarks: map[model.ID]threadReceiptWatermark{
+		"51": {
+			seenMaxID: "500",
+			seenMaxTS: 9999,
+			seenPeers: map[model.ID]peerReadCursor{"12": {mid: "500", ts: 9999}},
+		},
+	}}
+	if got := n.threadReceiptStatus("51", inbox.Message{ID: "501", At: 2000, Self: true}); got != inbox.StatusNone {
+		t.Fatalf("explicit ID watermark incorrectly used timestamp fallback: %v", got)
+	}
+	if got := n.threadReceiptStatus("51", inbox.Message{ID: "500", At: 1000, Self: true}); got != inbox.StatusSeen {
+		t.Fatalf("explicit ID watermark did not cover its message: %v", got)
+	}
+	if got := n.threadWatermarkSeenPeers("51", inbox.Message{ID: "501", At: 2000, Self: true}); len(got) != 0 {
+		t.Fatalf("peer receipt incorrectly crossed explicit ID boundary: %v", got)
+	}
+}
+
 func TestHydrationPreservesEachReadersOwnCursor(t *testing.T) {
 	raw := json.RawMessage(`{"statusInfos":[{"tId":"g51","ids":[
 		{"id":12,"seen":"500","deliver":"503"},{"id":13,"seen":"502","deliver":"502"},

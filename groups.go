@@ -523,6 +523,12 @@ func (g *groupView) filter() {
 	g.filtered = g.filtered[:0]
 	for _, i := range g.order {
 		r := g.rows[i]
+		// A departed or deleted conversation remains in the stable inbox slot
+		// so old async work cannot be remapped, but it must leave the visible
+		// conversation list immediately.
+		if r.Left {
+			continue
+		}
 		if hiddenChat(r.ID) {
 			continue
 		}

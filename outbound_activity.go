@@ -49,7 +49,10 @@ type peerReadCursor struct {
 }
 
 func (c peerReadCursor) covers(m inbox.Message) bool {
-	return reachedMessage(c.mid, m.ID) || c.ts > 0 && m.At > 0 && m.At <= c.ts
+	if c.mid != "" {
+		return reachedMessage(c.mid, m.ID)
+	}
+	return c.ts > 0 && m.At > 0 && m.At <= c.ts
 }
 
 type receiptMessage = inbox.ReceiptInfo
@@ -905,7 +908,7 @@ func (n *network) threadReceiptStatus(thread model.ID, m inbox.Message) inbox.De
 	if reachedMessage(wm.seenMaxID, m.ID) {
 		return inbox.StatusSeen
 	}
-	if wm.seenMaxTS > 0 && m.At > 0 && m.At <= wm.seenMaxTS {
+	if wm.seenMaxID == "" && wm.seenMaxTS > 0 && m.At > 0 && m.At <= wm.seenMaxTS {
 		return inbox.StatusSeen
 	}
 	if reachedMessage(wm.deliveredMaxID, m.ID) {
