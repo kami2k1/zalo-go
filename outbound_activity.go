@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -948,7 +947,7 @@ func (n *network) hydrateThreadStatus(id model.ID) {
 	if n == nil || id == "" || n.c == nil || n.wg == nil || n.ctx == nil || n.closed.Load() || connectionDown.Load() {
 		return
 	}
-	if isCloudOfMeThread(n.c, id) || isThreadOAID(id) || n.left(id) {
+	if isCloudOfMeThread(n.c, id) || isThreadOAID(id) || n.left(id) || n.isE2EE(id) {
 		return
 	}
 	now := time.Now()
@@ -974,47 +973,11 @@ func (n *network) hydrateThreadStatus(id model.ID) {
 	n.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 		defer cancel()
-		var maxDeliv, maxSeen string
-		var seenPeers map[model.ID]string
-		if direct {
-			peer := resolveDirectPeer(c, tid)
-			if !validID(peer) {
-				return
-			}
-			st, err := c.Message.GetStatus(ctx, peer, "", "")
-			if err != nil || st == nil {
-				return
-			}
-			maxDeliv, maxSeen, seenPeers = extractStatusWatermarks(st.Raw, peer, map[model.ID]bool{peer: true}, c.SelfID())
-		} else {
-			if c.Group == nil {
-				return
-			}
-			info, err := c.Group.GetInfo(ctx, tid)
-			if err != nil || info == nil || info.GroupID.StripGroupPrefix() != tid.StripGroupPrefix() {
-				return
-			}
-			roster := groupRoster(info, nil)
-			if len(roster) == 0 || len(roster) > 100 {
-				return
-			}
-			ids := make([]model.ID, 0, len(roster))
-			allow := make(map[model.ID]bool, len(roster))
-			for _, p := range roster {
-				if validID(p.id) && p.id != c.SelfID() {
-					ids = append(ids, p.id)
-					allow[p.id] = true
-				}
-			}
-			if len(ids) == 0 {
-				return
-			}
-			raw, err := c.Group.GetMemberStatus(ctx, tid, ids)
-			if err != nil {
-				return
-			}
-			maxDeliv, maxSeen, seenPeers = extractStatusWatermarks(raw, tid, allow, c.SelfID())
+		result := queryMessageStatus(ctx, c, tid, direct, "")
+		if result == nil {
+			return
 		}
+		maxDeliv, maxSeen, seenPeers := result.maxDelivered, result.maxSeen, result.seenPeers
 		updated := false
 		if maxDeliv != "" {
 			if n.recordThreadStatusWatermark(tid, model.ID(maxDeliv), 0, delivered, nil) {
@@ -1037,96 +1000,5 @@ func (n *network) hydrateThreadStatus(id model.ID) {
 		if updated {
 			wakeUI()
 		}
-	})
-}
-
-func serverReceipts(m inbox.Message) {
-	if groups == nil || selected < 0 || selected >= len(groups.rows) {
-		return
-	}
-	r := groups.rows[selected]
-	owner := online
-	d := newSheet("Trạng thái trên tài khoản", func() { messageInfo(m) })
-	if owner != nil && isCloudOfMeThread(owner.c, r.ID) {
-		status := owner.receipt(r.ID, m.ID)
-		if status == "" && m.ID != "" {
-			status = deliveryLabel(deliverySent)
-		}
-		d.add("Cloud_28_Line", cloudOfMeTitle, status, nil)
-		d.add("outline-info", "Tin lưu trữ cá nhân", "Cloud của tôi không có biên nhận từ người nhận khác", nil)
-		return
-	}
-	d.asyncFor(false, time.Minute, func(ctx context.Context, c *zalo.Client) (func(), error) {
-		out := map[model.ID]byte{}
-		if r.Direct {
-			peer := model.ID(strings.TrimPrefix(r.ID.String(), "u"))
-			status, e := c.Message.GetStatus(ctx, peer, model.ID(m.ID), m.ClientID)
-			if e != nil || status == nil {
-				return nil, errors.New("status unavailable")
-			}
-			readStatus(status.Raw, peer, m.ID, map[model.ID]bool{peer: true}, out)
-		} else {
-			var ids []model.ID
-			info, e := c.Group.GetInfo(ctx, r.ID)
-			if e == nil && info != nil && info.GroupID.StripGroupPrefix() == r.ID.StripGroupPrefix() {
-				for _, p := range groupRoster(info, nil) {
-					if validID(p.id) && p.id != c.SelfID() {
-						ids = append(ids, p.id)
-					}
-				}
-			}
-			if len(ids) > 0 {
-				for part := range slices.Chunk(ids, 100) {
-					raw, e := c.Group.GetMemberStatus(ctx, r.ID, part)
-					if e != nil {
-						return nil, e
-					}
-					allow := make(map[model.ID]bool, len(part))
-					for _, id := range part {
-						allow[id] = true
-					}
-					readStatus(raw, r.ID, m.ID, allow, out)
-				}
-			} else {
-				// The group API accepts member IDs. An unavailable roster
-				// cannot be substituted with the current message ID.
-				return func() {
-					if online == owner && sheet == d {
-						d.status = "Chưa có danh sách thành viên để kiểm tra trạng thái"
-					}
-				}, nil
-			}
-		}
-		return func() {
-			if online == nil || online != owner {
-				return
-			}
-			if len(out) == 0 {
-				d.status = "Chưa có xác nhận cho tin này"
-				return
-			}
-			var rows []messagePerson
-			for _, level := range []byte{readByPeer, delivered} {
-				var ids []model.ID
-				for uid, k := range out {
-					if k == level {
-						ids = append(ids, uid)
-					}
-				}
-				if len(ids) == 0 {
-					continue
-				}
-				slices.Sort(ids)
-				owner.recordReceipt(r.ID, model.ID(m.ID), m.ClientID, level, ids)
-				label := "Đã nhận"
-				if level == readByPeer {
-					label = "Đã xem"
-				}
-				for _, id := range ids {
-					rows = append(rows, messagePerson{id, label})
-				}
-			}
-			showMessagePeople(fmt.Sprintf("Đã nhận và đã xem · %d", len(rows)), rows, func() { messageInfo(m) })
-		}, nil
 	})
 }

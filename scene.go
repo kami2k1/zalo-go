@@ -443,8 +443,8 @@ type shellLayout struct {
 
 func computeFilterPillWidth() (pillW int, labelText string, active bool) {
 	if groups != nil {
-		labelText, active = groups.filterPillSummary(unread)
-	} else if unread {
+		labelText, active = groups.filterPillSummary(unread && settingsUI.prefs.PriorityOtherSplit)
+	} else if unread && settingsUI.prefs.PriorityOtherSplit {
 		labelText, active = "Chưa đọc", true
 	} else {
 		labelText, active = "Phân loại", false
@@ -543,30 +543,21 @@ func computeShellLayout(w, h int, info bool) shellLayout {
 	searchField := shellRect{navW + pcSearchPadX, sy, fieldW, fieldH}
 	searchClear := shellRect{searchField.right() - 26, sy + 4, 24, 24}
 
-	// Filter bar: Ưu tiên | Khác (20px gap) when PriorityOtherSplit is enabled, or single Tất cả tab when OFF.
-	// ZERO standalone funnel icon!
-	splitTabs := settingsUI.prefs.PriorityOtherSplit
-	priLabel := "Ưu tiên"
-	if !splitTabs {
-		priLabel = "Tất cả"
-	}
+	// The renderer swaps labels and filtering behavior on both tabs.
+	priLabel, othLabel := conversationTabLabels()
 	priW := width(priLabel, pcFontBody, 1)
 	if priW <= 0 {
 		priW = 49
 	}
-	othW := width("Khác", pcFontBody, 1)
+	othW := width(othLabel, pcFontBody, 1)
 	if othW <= 0 {
 		othW = 34
 	}
 	priX := navW + 16
 	othX := priX + priW + 20
 	priTab := shellRect{priX, contentY + searchH, priW + 10, pcFilterBarH}
-	var othTab shellRect
-	tabRightEdge := priTab.right()
-	if splitTabs {
-		othTab = shellRect{othX - 10, contentY + searchH, othW + 20, pcFilterBarH}
-		tabRightEdge = othTab.right()
-	}
+	othTab := shellRect{othX - 10, contentY + searchH, othW + 20, pcFilterBarH}
+	tabRightEdge := othTab.right()
 	moreBtn := shellRect{convR - 16 - 24, contentY + searchH + (pcFilterBarH-pcFilterPillH)/2, 24, pcFilterPillH}
 	pillW, _, pillActive := computeFilterPillWidth()
 	maxPillW := max(68, min(140, moreBtn.X-4-(tabRightEdge+4)))
@@ -909,44 +900,6 @@ func threadLabelName(i int) string {
 		return name
 	}
 	return ""
-}
-
-func folderUnreadCounts() (priorityUnread, otherUnread uint64) {
-	p, o, _ := folderUnreadSummary()
-	return p, o
-}
-
-func folderUnreadSummary() (priorityUnread, otherUnread uint64, otherAllMuted bool) {
-	if groups == nil {
-		for _, v := range people {
-			if v.pending {
-				priorityUnread++
-			}
-		}
-		return priorityUnread, 0, false
-	}
-	otherHasUnmuted := false
-	for _, r := range groups.rows {
-		if r.Left || hiddenChat(r.ID) {
-			continue
-		}
-		cnt := r.Unread
-		if cnt == 0 && r.MarkOnly {
-			cnt = 1
-		}
-		if cnt == 0 {
-			continue
-		}
-		if groups.otherChat(r.ID) {
-			otherUnread += cnt
-			if !r.Muted && (online == nil || !online.isMuted(r.ID)) {
-				otherHasUnmuted = true
-			}
-		} else {
-			priorityUnread += cnt
-		}
-	}
-	return priorityUnread, otherUnread, otherUnread > 0 && !otherHasUnmuted
 }
 
 func hasHiddenUnread() bool {
@@ -1395,39 +1348,46 @@ func labelFilterPopoverHeight() int {
 	items := labelFilterPopoverItems()
 	// Padding top/bot (12) + Status header (26) + 2 radios (72) + sep (9)
 	// + Tag header (26) + N labels + 1 stranger (36*(N+1)) + sep (9) + Manage footer (40).
-	h := 12 + 26 + 72 + 9 + 26 + (len(items)+1)*36 + 9 + 40
-	return min(max(220, h), max(220, H-listY-16))
+	h := 12 + 26 + (len(items)+1)*36 + 9 + 40
+	if settingsUI.prefs.PriorityOtherSplit {
+		h += 26 + 72 + 9
+	}
+	return min(h, max(150, H-listY-16))
 }
 
 func buildLabelFilterPopoverHits() (shellRect, []filterPopoverHit) {
 	shell := computeShellLayout(W, H, infoOpen)
 	pop := shell.FilterPopup
 	var out []filterPopoverHit
-	y := pop.Y + 6 + 26 // after top padding + "Theo trạng thái" header
-	out = append(out, filterPopoverHit{
-		rect: shellRect{pop.X + 6, y, pop.W - 12, 36},
-		key:  "status:all",
-		onClick: func() {
-			unread = false
-			offset = 0
-			if groups != nil {
-				groups.filter()
-			}
-		},
-	})
-	y += 36
-	out = append(out, filterPopoverHit{
-		rect: shellRect{pop.X + 6, y, pop.W - 12, 36},
-		key:  "status:unread",
-		onClick: func() {
-			unread = true
-			offset = 0
-			if groups != nil {
-				groups.filter()
-			}
-		},
-	})
-	y += 36 + 9 + 26 // sep + "Theo thẻ phân loại" header
+	y := pop.Y + 6
+	if settingsUI.prefs.PriorityOtherSplit {
+		y += 26
+		out = append(out, filterPopoverHit{
+			rect: shellRect{pop.X + 6, y, pop.W - 12, 36},
+			key:  "status:all",
+			onClick: func() {
+				unread = false
+				offset = 0
+				if groups != nil {
+					groups.filter()
+				}
+			},
+		})
+		y += 36
+		out = append(out, filterPopoverHit{
+			rect: shellRect{pop.X + 6, y, pop.W - 12, 36},
+			key:  "status:unread",
+			onClick: func() {
+				unread = true
+				offset = 0
+				if groups != nil {
+					groups.filter()
+				}
+			},
+		})
+		y += 36 + 9
+	}
+	y += 26
 	footerH := 40
 	maxListBottom := pop.bottom() - footerH - 9
 	for _, it := range labelFilterPopoverItems() {
@@ -1483,27 +1443,29 @@ func drawLabelFilterPopover() {
 	strokeBoxAlpha(pop.X, pop.Y, pop.W, pop.H, pcMenuR, p.borderAlpha.rgb, p.borderAlpha.a)
 
 	curY := pop.Y + 6
-	str(pop.X+14, curY+13, pcFontFootnote, "Theo trạng thái", p.sub, 1)
-	curY += 26
+	if settingsUI.prefs.PriorityOtherSplit {
+		str(pop.X+14, curY+13, pcFontFootnote, "Theo trạng thái", p.sub, 1)
+		curY += 26
 
-	drawRadioRow := func(key, label string, selected bool) {
-		r := shellRect{pop.X + 6, curY, pop.W - 12, 36}
-		if labelPopoverHoverKey == key {
-			box(r.X, r.Y, r.W, r.H, pcMenuItemR, p.hover)
+		drawRadioRow := func(key, label string, selected bool) {
+			r := shellRect{pop.X + 6, curY, pop.W - 12, 36}
+			if labelPopoverHoverKey == key {
+				box(r.X, r.Y, r.W, r.H, pcMenuItemR, p.hover)
+			}
+			radioIcon, radioColor := "radio-unchecked", p.label
+			if selected {
+				radioIcon, radioColor = "radio-checked", p.accent
+			}
+			ico(radioIcon, pop.X+22, curY+18, 16, radioColor)
+			str(pop.X+40, curY+18, pcFontBody, label, p.fg, 0)
+			curY += 36
 		}
-		radioIcon, radioColor := "radio-unchecked", p.label
-		if selected {
-			radioIcon, radioColor = "radio-checked", p.accent
-		}
-		ico(radioIcon, pop.X+22, curY+18, 16, radioColor)
-		str(pop.X+40, curY+18, pcFontBody, label, p.fg, 0)
-		curY += 36
+		drawRadioRow("status:all", "Tất cả", !unread)
+		drawRadioRow("status:unread", "Chưa đọc", unread)
+
+		fill(pop.X+12, curY+4, pop.W-24, 1, p.dividerBold)
+		curY += 9
 	}
-	drawRadioRow("status:all", "Tất cả", !unread)
-	drawRadioRow("status:unread", "Chưa đọc", unread)
-
-	fill(pop.X+12, curY+4, pop.W-24, 1, p.dividerBold)
-	curY += 9
 	str(pop.X+14, curY+13, pcFontFootnote, "Theo thẻ phân loại", p.sub, 1)
 	curY += 26
 
@@ -2254,44 +2216,37 @@ func list() {
 	}
 
 	// Filter & Tab Bar (.msg-filters-bar.ver3, height 32px):
-	// STRICTLY 4 controls: Ưu tiên | Khác (or Tất cả when PriorityOtherSplit=false) + dynamic Phân loại ▾ (with inline ×) + ... (NO funnel icon!).
 	tabY := barTop + searchH + pcFilterBarH/2
 	splitTabs := settingsUI.prefs.PriorityOtherSplit
-	isOther := splitTabs && groups != nil && groups.other
+	isOther := splitTabs && groups != nil && groups.other || !splitTabs && unread
 	priX := shell.PriorityTab.X
+	priColor, othColor := p.accent, p.sub
+	if isOther {
+		priColor, othColor = p.sub, p.accent
+	}
+	priLabel, othLabel := conversationTabLabels()
+	priW := width(priLabel, pcFontBody, 1)
+	othX := priX + priW + 20
+	othW := width(othLabel, pcFontBody, 1)
+	str(priX, tabY, pcFontBody, priLabel, priColor, 1)
+	str(othX, tabY, pcFontBody, othLabel, othColor, 1)
 	if splitTabs {
-		priColor, othColor := p.accent, p.sub
-		if isOther {
-			priColor, othColor = p.sub, p.accent
-		}
-		priLabel := "Ưu tiên"
-		othLabel := "Khác"
-		priW := width(priLabel, pcFontBody, 1)
-		othX := priX + priW + 20
-		othW := width(othLabel, pcFontBody, 1)
-		str(priX, tabY, pcFontBody, priLabel, priColor, 1)
-		str(othX, tabY, pcFontBody, othLabel, othColor, 1)
-		priUnread, othUnread, otherAllMuted := folderUnreadSummary()
-		if priUnread > 0 && isOther {
+		dots := chatTabDots()
+		if dots[0] && isOther {
 			circle(priX+priW+4, tabY-7, 6, p.redDot)
 		}
-		if othUnread > 0 && !isOther {
-			othDot := p.redDot
-			if otherAllMuted {
-				othDot = p.badgeMuted
+		if dots[1] && !isOther {
+			dot := p.redDot
+			if online != nil && online.c != nil && online.c.ReceiptConfig().GrayOtherDot {
+				dot = p.badgeMuted
 			}
-			circle(othX+othW+4, tabY-7, 6, othDot)
+			circle(othX+othW+4, tabY-7, 6, dot)
 		}
-		if isOther {
-			fill(othX, listBaseY-1-pcTabIndicatorH, othW, pcTabIndicatorH, p.borderFocus)
-		} else {
-			fill(priX, listBaseY-1-pcTabIndicatorH, priW, pcTabIndicatorH, p.borderFocus)
-		}
+	}
+	if isOther {
+		fill(othX, listBaseY-1-pcTabIndicatorH, othW, pcTabIndicatorH, p.borderFocus)
 	} else {
-		allLabel := "Tất cả"
-		allW := width(allLabel, pcFontBody, 1)
-		str(priX, tabY, pcFontBody, allLabel, p.accent, 1)
-		fill(priX, listBaseY-1-pcTabIndicatorH, allW, pcTabIndicatorH, p.borderFocus)
+		fill(priX, listBaseY-1-pcTabIndicatorH, priW, pcTabIndicatorH, p.borderFocus)
 	}
 
 	// Dynamic "Phân loại ▾" pill (idle hover p.hover; active p.infoBg + p.accent + inline × clear).

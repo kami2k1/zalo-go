@@ -625,11 +625,11 @@ func TestR3ScreensNavSettingsMenusAndLinkRightClick(t *testing.T) {
 		t.Fatalf("DoubleClickReply=true must set replyTo: %+v", replyTo)
 	}
 
-	// 4. PriorityOtherSplit=false merges tabs into single "Tất cả" (OtherTab collapsed) and disables folderFilter!
+	// 4. Turning off Priority/Other exposes All/Unread (renderer 511165–178).
 	settingsUI.prefs.PriorityOtherSplit = false
 	shMerged := computeShellLayout(1280, 720, false)
-	if shMerged.OtherTab.W != 0 || groups.folderFilter() {
-		t.Fatalf("PriorityOtherSplit=false must collapse OtherTab and disable folderFilter: OtherTab=%+v", shMerged.OtherTab)
+	if shMerged.OtherTab.W <= 0 || groups.folderFilter() {
+		t.Fatalf("PriorityOtherSplit=false must expose Unread and disable folderFilter: OtherTab=%+v", shMerged.OtherTab)
 	}
 	settingsUI.prefs.PriorityOtherSplit = true
 

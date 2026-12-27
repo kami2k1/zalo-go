@@ -41,29 +41,30 @@ type ThreadStorageStat struct {
 // LocalStorageBreakdown provides exact on-disk paths, file/cache byte sizes,
 // and per-thread message statistics for Settings -> Quản lý dữ liệu.
 type LocalStorageBreakdown struct {
-	ArchiveDir     string
-	DBPath         string
-	KeyPath        string
-	StagingDir     string
-	DownloadsDir   string
-	ExportsDir     string
-	DBBytes        int64
-	WALBytes       int64
-	SHMBytes       int64
-	KeyBytes       int64
-	ArchiveBytes   int64
-	StagingBytes   int64
-	DownloadsBytes int64
-	ExportsBytes   int64
-	TotalDiskBytes int64
-	TotalMessages  int64
-	TotalRecalled  int64
-	DirectMessages int64
-	GroupMessages  int64
-	CloudMessages  int64
-	TotalThreads   int
-	Threads        []ThreadStorageStat
-	RefreshedAt    int64
+	ArchiveDir             string
+	DBPath                 string
+	KeyPath                string
+	StagingDir             string
+	DownloadsDir           string
+	ExportsDir             string
+	DBBytes                int64
+	WALBytes               int64
+	SHMBytes               int64
+	KeyBytes               int64
+	ArchiveBytes           int64
+	StagingBytes           int64
+	DownloadsBytes         int64
+	ExportsBytes           int64
+	TotalDiskBytes         int64
+	volumeBytes, freeBytes uint64
+	TotalMessages          int64
+	TotalRecalled          int64
+	DirectMessages         int64
+	GroupMessages          int64
+	CloudMessages          int64
+	TotalThreads           int
+	Threads                []ThreadStorageStat
+	RefreshedAt            int64
 }
 
 func dataSize(n int64) string {
@@ -197,6 +198,7 @@ func (a *archive) StorageBreakdown(ctx context.Context) (LocalStorageBreakdown, 
 		StagingDir:  transferStagingRoot(a.dir),
 		RefreshedAt: time.Now().UnixMilli(),
 	}
+	bd.volumeBytes, bd.freeBytes = archiveVolumeSpace(a.dir)
 	bd.DBBytes = fileSize(bd.DBPath)
 	bd.WALBytes = fileSize(filepath.Join(a.dir, "history.db-wal"))
 	bd.SHMBytes = fileSize(filepath.Join(a.dir, "history.db-shm"))
@@ -599,4 +601,39 @@ func (a *archive) exportChatToDir(ctx context.Context, dir string, id model.ID, 
 	}
 	success = true
 	return path, n, nil
+}
+
+type volumeWarningLevel uint8
+
+const (
+	storageNormal volumeWarningLevel = iota
+	storageAlmostFull
+	storageFull
+)
+
+// Renderer getStatus and normalizeStatus (179688, 179909) base the icon
+// on free volume space. The bytes occupied by the app say nothing about
+// whether the disk is full. Only ALMOST_FULL_2 and FULL show icons.
+func (bd LocalStorageBreakdown) diskWarning() volumeWarningLevel {
+	total, free := bd.volumeBytes, bd.freeBytes
+	if total == 0 || free > total {
+		return storageNormal
+	}
+	const gib = 1 << 30
+	var low, critical bool
+	if total < 100*gib {
+		low = free*100 < total*5
+		critical = free*100 < total
+	} else {
+		// Above 1 GiB the PC rounds free space to 0.1 GiB first.
+		low = free < 5*gib && free*20 < 99*gib
+		critical = free < gib
+	}
+	if critical {
+		return storageFull
+	}
+	if low {
+		return storageAlmostFull
+	}
+	return storageNormal
 }

@@ -185,6 +185,7 @@ func extractOfflineFrameMsgIDs(payload json.RawMessage) []model.ID {
 }
 
 type network struct {
+	tabs              chatTabSync
 	suggest           stickerSuggestionCache
 	broadcastUsage    *broadcastUsage
 	outbox            []pendingSend
@@ -866,7 +867,13 @@ func (n *network) signalUpdate(id model.ID) {
 		return
 	}
 	if id == "" {
-		n.globalRefresh.Store(true)
+		// The atomic flag is the queue for global invalidations. Sending the
+		// same signal through updates also schedules a second pass when the
+		// bounded per-thread drain spans multiple frames.
+		if !n.globalRefresh.Swap(true) {
+			wakeUI()
+		}
+		return
 	}
 	if n.updates == nil {
 		wakeUI()
@@ -1039,10 +1046,16 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			}
 		}))
 		addSub(c.Handle.OnClearUnread(func(_ context.Context, v event.ClearUnread) {
-			if !v.HasMessageCursor() || n.closed.Load() {
+			if n.closed.Load() || !v.Subchat && !v.HasMessageCursor() {
 				return
 			}
-			v.Raw = nil
+			if v.Subchat {
+				if _, ok := zalo.DecodeTabSeen(v.Raw); !ok {
+					return
+				}
+			} else {
+				v.Raw = nil
+			}
 			select {
 			case n.clearUnreads <- v:
 				wakeUI()
@@ -1115,7 +1128,6 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			if v.Reconnected {
 				n.reconnects.Add(1)
 				n.reconnectSync.Store(true)
-				n.signalUpdate("")
 			}
 			select {
 			case n.connEvents <- connectionEvent{connected: true, reconnected: v.Reconnected, endpoint: v.Endpoint}:
@@ -1874,6 +1886,12 @@ drain:
 				changed = true
 			}
 		case v := <-n.clearUnreads:
+			if v.Subchat {
+				if seen, ok := zalo.DecodeTabSeen(v.Raw); ok && n.applyTabMarks([]zalo.TabSeen{seen}) {
+					changed = true
+				}
+				continue
+			}
 			if !v.HasMessageCursor() {
 				continue
 			}
@@ -1981,10 +1999,9 @@ drain:
 			if ev.connected {
 				if ev.reconnected {
 					n.sharing.reactions.reconcile = true
-					n.lastPreload = time.Time{}
+					// reconnectSync is lossless even when connEvents overflows.
+					// Scheduling here as well would queue a second full reload.
 					n.sharing.keepAliveNext = now.Add(keepAliveInterval)
-					n.refreshPreviews()
-					n.refreshHidden()
 				}
 				if !screenLock.open() {
 					n.sharing.activePingNext = now.Add(activePingInterval)
@@ -2337,6 +2354,9 @@ func (n *network) tick() bool {
 	if n.tickBackground() {
 		changed = true
 	}
+	if n.pollTabMarks() {
+		changed = true
+	}
 	if n.pollFolders() {
 		changed = true
 	}
@@ -2398,6 +2418,7 @@ func (n *network) tick() bool {
 	select {
 	case ok := <-n.reloaded:
 		n.preloading = false
+		n.tabs.needPull = true
 		changed = true
 		if p := n.reloadProgress.Load(); p != nil {
 			n.reloadBannerUntil = now.Add(10 * time.Second)
@@ -2426,6 +2447,7 @@ func (n *network) tick() bool {
 	needGlobal := n.globalRefresh.Swap(false)
 	needReschedule := false
 	if n.reconnectSync.Swap(false) {
+		n.sendTabMarks()
 		n.recentChecked.Clear()
 		n.lastPreload = time.Time{}
 		needGlobal = true

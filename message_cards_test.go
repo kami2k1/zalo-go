@@ -726,17 +726,9 @@ func TestMessageInfoSnapshotReceiptsTTLAndReactors(t *testing.T) {
 	if sheet == nil || sheet.title != "Thông tin tin nhắn" {
 		t.Fatalf("messageInfo sheet failed to open: %+v", sheet)
 	}
-	foundSent, foundReactSummary := false, false
-	for _, r := range sheet.rows {
-		if r.title == "Thời gian gửi" && strings.Contains(r.detail, ":") {
-			foundSent = true
-		}
-		if r.title == "Cảm xúc (3)" && strings.Contains(r.detail, "❤️ 2") && strings.Contains(r.detail, "👍 1") {
-			foundReactSummary = true
-		}
-	}
-	if !foundSent || !foundReactSummary {
-		t.Fatalf("messageInfo rows missing sent/react breakdown: %+v", sheet.rows)
+	panel, ok := sheet.panel.(*messageInfoPanel)
+	if !ok || panel.snap.sentAtMS != msg.At || panel.snap.totalReactors != 3 || len(sheet.rows) != 0 {
+		t.Fatalf("message info must use the PC preview without extra actions: panel=%+v rows=%+v", panel, sheet.rows)
 	}
 	dismissSheet()
 

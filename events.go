@@ -169,6 +169,15 @@ func resolveTimelineCursor(x, y int) int32 {
 		sheet != nil || social != nil || modalTitle != "" || len(menuItems) > 0 {
 		return sdlCursorArrow
 	}
+	if stickerSuggestions.visible && stickerSuggestions.current() {
+		r := stickerSuggestionRect()
+		if r.contains(x, y) {
+			if suggestionHit(x, y) >= 0 || suggestionSetting(r).contains(x, y) {
+				return sdlCursorHand
+			}
+			return sdlCursorArrow
+		}
+	}
 	if inactiveChatAt(x, y) {
 		if inactiveChatGeometry().action(x, y) != 0 {
 			return sdlCursorHand
@@ -1394,20 +1403,13 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 		case !contactsOnly && y < listTop:
 			switch {
 			case shell.PriorityTab.contains(x, y):
-				if groups != nil {
-					switchFolder(false)
-				}
+				selectConversationTab(false)
 				offset = 0
 			case shell.OtherTab.contains(x, y):
-				if groups != nil {
-					switchFolder(true)
-				}
+				selectConversationTab(true)
 				offset = 0
 			case shell.LabelFilterClearBtn.H > 0 && shell.LabelFilterClearBtn.contains(x, y):
-				unread = false
-				if groups != nil {
-					groups.clearFilterLabelsAndStatus()
-				}
+				clearConversationPill()
 				filter = false
 			case shell.LabelFilterBtn.contains(x, y):
 				convMoreMenuOpen = false
@@ -2224,6 +2226,9 @@ func loop(done <-chan error, stay bool) {
 				groups.refresh()
 				dirty = true
 			}
+			if online != nil {
+				online.pullTabMarks()
+			}
 			if live && len(people) > 0 && !liveSelected {
 				if selected >= 0 && selected < len(groups.rows) {
 					if online != nil {
@@ -2685,6 +2690,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 		case sdlWindowEventFocusLost:
 			wasFocused := windowFocused
 			windowFocused = false
+			stickerSuggestionHide()
 			if online != nil {
 				online.resetTypingDebounce()
 				if wasFocused {
@@ -3227,6 +3233,10 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			break
 		}
 		if userStatusPopoverOpen() || bizToolsPopoverOpen() || zcloudPopoverOpen() {
+			break
+		}
+		if stickerSuggestionWheel(*mouseX, *mouseY, val(20)) {
+			*dirty = true
 			break
 		}
 		if inactiveChatAt(*mouseX, *mouseY) {

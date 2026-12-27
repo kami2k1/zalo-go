@@ -23,6 +23,7 @@ type organizer struct {
 	Sharing                    shareActivity
 	RecentEmoji, FavoriteEmoji []string
 	Folders                    chatFolders
+	TabSeen                    tabMarks
 	Alerts                     alertOptions
 	Calls                      []callLogEntry
 	Items                      []personalItem

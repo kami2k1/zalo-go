@@ -4391,7 +4391,9 @@ func buildSettingsDataMoreSubmenu() []styledMenuEntry {
 
 func buildSettingsDataSubmenu() []styledMenuEntry {
 	var b menuBuilder
-	b.add("", "Đồng bộ và sao lưu", func() { openSettingsModal(settingsTabSync) })
+	if settingsTabVisible(settingsTabSync) {
+		b.add("", "Đồng bộ và sao lưu", func() { openSettingsModal(settingsTabSync) })
+	}
 	b.add("", "Quản lý dữ liệu", func() { openSettingsModal(settingsTabStorage) })
 	b.sep()
 	b.addSubmenuLazy("", "Khác", openExportDataAction, buildSettingsDataMoreSubmenu)

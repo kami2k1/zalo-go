@@ -231,6 +231,29 @@ func TestR2InboxMonotonicReceiptWatermarks(t *testing.T) {
 	}
 }
 
+func TestExplicitSeenCursorOverridesTimestampOnlyReceiptInBothOrders(t *testing.T) {
+	for _, idFirst := range []bool{false, true} {
+		s := NewPrivate()
+		s.DescribeFriend("55", "An", "")
+		byID := func() { s.MarkStatusUpTo("u55", "1001", 4000, StatusSeen) }
+		byTime := func() { s.MarkStatusUpTo("u55", "", 3000, StatusSeen) }
+		if idFirst {
+			byID()
+			byTime()
+		} else {
+			byTime()
+			byID()
+		}
+		s.MarkStatusUpTo("u55", "1002", 0, StatusDelivered)
+		page := []Message{{ID: "1001", At: 1000, Self: true, Status: StatusSent}, {ID: "1002", At: 2000, Self: true, Status: StatusSent}, {ID: "1003", At: 2500, Self: true, Status: StatusSent}}
+		s.ApplyChanges(0, page)
+		s.Close()
+		if page[0].Status != StatusSeen || page[1].Status != StatusDelivered || page[2].Status != StatusSent {
+			t.Fatalf("ID first %t status %v/%v/%v", idFirst, page[0].Status, page[1].Status, page[2].Status)
+		}
+	}
+}
+
 func TestR2InboxOAPreviewAndSendBubbleMessageSanitization(t *testing.T) {
 	// 1. OA chat.list.action JSON array with escaped Unicode (VIB trên Zalo repro).
 	oaRaw := json.RawMessage(`[{"type":"l.a.header.full","title":"\uD83D\uDCB3 \u0110\u1EB7c quy\u1EC1n tr\u1ECDn \u0111\u1EDDi","thumb":"https://oa.zadn.vn/vib.jpg","href":"https://vib.com.vn"},{"type":"l.a.child.full","title":"Xem ngay"}]`)

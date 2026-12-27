@@ -71,15 +71,15 @@ type group struct {
 	Row
 	// Friend directory data stays in memory, outside Row, snapshots and
 	// the message journal. Local aliases must never become a shared name.
-	cardName, cardPhone        string
-	prev, next                 int
-	tail                       int64
-	markOnly                   bool
-	unreadRestored             bool
-	temporaryUnread            uint64
-	previewEnd                 int64
-	durableHead, durableGlobal string
-	durableAt                  int64
+	cardName, cardPhone, cardCover string
+	prev, next                     int
+	tail                           int64
+	markOnly                       bool
+	unreadRestored                 bool
+	temporaryUnread                uint64
+	previewEnd                     int64
+	durableHead, durableGlobal     string
+	durableAt                      int64
 }
 type identity struct {
 	slot int
@@ -340,7 +340,7 @@ func (s *Store) SetOAFlags(id model.ID, isOA, oaVerified bool) {
 	g.IsOA = nextOA
 	g.OAVerified = nextVer
 	if nextOA {
-		g.cardName, g.cardPhone = "", ""
+		g.cardName, g.cardPhone, g.cardCover = "", "", ""
 	}
 	s.change()
 }
@@ -369,7 +369,7 @@ func (s *Store) SetPeerFlags(id model.ID, isOA, oaVerified, blocked, online, isE
 	g.OAVerified = oaVerified
 	g.Blocked = blocked
 	if blocked || isOA || oaVerified {
-		g.cardName, g.cardPhone = "", ""
+		g.cardName, g.cardPhone, g.cardCover = "", "", ""
 	}
 	g.Online = online
 	g.IsE2EE = isE2EE
@@ -391,7 +391,7 @@ func (s *Store) SetBlocked(id model.ID, blocked bool) {
 	if s.groups[i].Blocked != blocked {
 		s.groups[i].Blocked = blocked
 		if blocked {
-			s.groups[i].cardName, s.groups[i].cardPhone = "", ""
+			s.groups[i].cardName, s.groups[i].cardPhone, s.groups[i].cardCover = "", "", ""
 		}
 		s.change()
 	}
@@ -440,7 +440,7 @@ func (s *Store) RemoveFriend(uid model.ID) {
 	defer s.mu.Unlock()
 	if i, ok := s.lookup["u"+uid]; ok {
 		s.groups[i].Friend = false
-		s.groups[i].cardName, s.groups[i].cardPhone = "", ""
+		s.groups[i].cardName, s.groups[i].cardPhone, s.groups[i].cardCover = "", "", ""
 		s.change()
 	}
 }
@@ -448,12 +448,33 @@ func (s *Store) RemoveFriend(uid model.ID) {
 // SetFriendCard stores only fields supplied by the current account's friend
 // list. Empty fields replace old values when a contact hides their number.
 func (s *Store) SetFriendCard(uid model.ID, name, phone string) {
+	s.SetFriendDetails(uid, name, phone, "")
+}
+
+// SetFriendDetails keeps the directory cover in memory, outside Row and archive snapshots.
+func (s *Store) SetFriendDetails(uid model.ID, name, phone, cover string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if i, ok := s.lookup["u"+uid]; ok && s.groups[i].Friend && !s.groups[i].Blocked && !s.groups[i].IsOA && !s.groups[i].OAVerified {
 		s.groups[i].cardName = short(name)
 		s.groups[i].cardPhone = phone
+		if len(cover) > 2048 {
+			cover = ""
+		}
+		if s.groups[i].cardCover != cover {
+			s.groups[i].cardCover = cover
+			s.change()
+		}
 	}
+}
+
+func (s *Store) FriendCover(uid model.ID) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i, ok := s.lookup["u"+uid]; ok && s.groups[i].Friend && !s.groups[i].Blocked && !s.groups[i].IsOA && !s.groups[i].OAVerified {
+		return s.groups[i].cardCover
+	}
+	return ""
 }
 
 func (s *Store) FriendCard(uid model.ID) (name, phone string) {
@@ -500,7 +521,7 @@ func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.groups {
-		s.groups[i].cardName, s.groups[i].cardPhone = "", ""
+		s.groups[i].cardName, s.groups[i].cardPhone, s.groups[i].cardCover = "", "", ""
 	}
 	if s.history == nil {
 		return nil
@@ -1877,7 +1898,7 @@ func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) 
 			g.OAVerified = false
 		} else if v.MsgType == MsgTypeOA {
 			g.IsOA = true
-			g.cardName, g.cardPhone = "", ""
+			g.cardName, g.cardPhone, g.cardCover = "", "", ""
 		}
 	}
 	item = FromModel(v.Message, g.ID, v.IsSelf)
@@ -2351,7 +2372,7 @@ func (s *Store) decorate(i int, page []Message) {
 					numeric := mid != "" && mid != "0" && strings.Trim(mid, "0123456789") == ""
 					if wm.seenMaxID != "" && numeric && compareMsgID(mid, wm.seenMaxID) <= 0 {
 						page[n].Status = MergeStatus(page[n].Status, StatusSeen)
-					} else if wm.seenMaxTS > 0 && page[n].At > 0 && page[n].At <= wm.seenMaxTS {
+					} else if wm.seenMaxID == "" && wm.seenMaxTS > 0 && page[n].At > 0 && page[n].At <= wm.seenMaxTS {
 						page[n].Status = MergeStatus(page[n].Status, StatusSeen)
 					} else if wm.deliveredMaxID != "" && numeric && compareMsgID(mid, wm.deliveredMaxID) <= 0 {
 						page[n].Status = MergeStatus(page[n].Status, StatusDelivered)

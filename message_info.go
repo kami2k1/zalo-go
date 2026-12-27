@@ -306,7 +306,11 @@ func messageInfo(m inbox.Message) {
 	if groups == nil || selected < 0 || selected >= len(groups.rows) {
 		return
 	}
-	id := groups.rows[selected].ID
+	row := groups.rows[selected]
+	id := row.ID
+	if m.ThreadID != "" && normalizeOutboxThread(model.ID(m.ThreadID)) != normalizeOutboxThread(id) {
+		return
+	}
 	threadName := ""
 	if selected < len(people) {
 		threadName = people[selected].name
@@ -321,7 +325,7 @@ func messageInfo(m inbox.Message) {
 		best := inbox.MergeStatus(m.Status, deliveryStatusFromLabel(online.receipt(id, m.ID)))
 		best = inbox.MergeStatus(best, online.threadReceiptStatus(id, m))
 		receiptStatus = labelFromDeliveryStatus(best)
-		detail = online.activity.byMessage[receiptKey{id, model.ID(m.ID)}]
+		detail = messageReceiptDetail(online, row, m)
 	}
 	var reactors []inbox.Reactor
 	if groups.store != nil && (m.ID != "" || m.GlobalID != "") {
@@ -330,71 +334,7 @@ func messageInfo(m inbox.Message) {
 	nowMS := time.Now().UnixMilli()
 	snap := buildMessageInfoSnapshot(m, id, threadName, selfID, nowMS, receiptStatus, detail, reactors)
 
-	d := newSheet("Thông tin tin nhắn", nil)
-	d.add("tab-contact", snap.senderName, snap.cardType+" · "+snap.excerpt, nil)
-	if snap.sentAtMS > 0 {
-		d.add("outline-calendar", "Thời gian gửi", snap.sentExact, func() { calendarAt(time.UnixMilli(snap.sentAtMS)) })
-	}
-	if snap.msgID != "" || snap.globalMsgID != "" {
-		idText := snap.msgID
-		if snap.globalMsgID != "" && snap.globalMsgID != snap.msgID {
-			idText = snap.msgID + " · Global " + snap.globalMsgID
-		}
-		copyVal := snap.globalMsgID
-		if copyVal == "" {
-			copyVal = snap.msgID
-		}
-		d.add("outline-info", "Mã tin nhắn", idText, func() {
-			copyText(copyVal)
-			notice("Đã sao chép mã tin nhắn")
-		})
-	}
-	if snap.expiresAtMS > 0 {
-		d.add("icon-outline-expired-time", "Tự xóa lúc", snap.expiresExact+" · "+snap.ttlRemaining, nil)
-	}
-
-	// Delivery / Seen / Delivered member lists.
-	if m.Self {
-		if online != nil && validID(model.ID(m.ID)) && !snap.recalled && !snap.expired && !m.Transient {
-			d.add("icon-outline-sync", "Lấy trạng thái từ tài khoản", "Cập nhật danh sách đã xem và đã nhận", func() { serverReceipts(m) })
-		}
-		summary := snap.deliveryLabel
-		if len(snap.seenPeers) > 0 || len(snap.deliveredOnly) > 0 {
-			summary = fmt.Sprintf("%s · %d đã xem, %d đã nhận", snap.deliveryLabel, len(snap.seenPeers), len(snap.deliveredOnly))
-		}
-		d.add("outline-info", "Trạng thái gửi", summary, nil)
-		if len(snap.seenPeers) > 0 {
-			seenRows := slices.Clone(snap.seenPeers)
-			d.add("Eye_On_24_Line", fmt.Sprintf("Đã xem (%d)", len(seenRows)), "Xem danh sách thành viên đã đọc", func() {
-				showMessagePeople(fmt.Sprintf("Đã xem (%d)", len(seenRows)), seenRows, func() { messageInfo(m) })
-			})
-		}
-		if len(snap.deliveredOnly) > 0 {
-			delivRows := slices.Clone(snap.deliveredOnly)
-			d.add("Duo_Check_24_Line", fmt.Sprintf("Đã nhận (%d)", len(delivRows)), "Xem danh sách thành viên đã nhận", func() {
-				showMessagePeople(fmt.Sprintf("Đã nhận (%d)", len(delivRows)), delivRows, func() { messageInfo(m) })
-			})
-		}
-	}
-
-	// Per-emoji reactor summary and drill-down rows.
-	if snap.totalReactors > 0 {
-		d.add("chatbar-emoji", fmt.Sprintf("Cảm xúc (%d)", snap.totalReactors), formatReactorBreakdown(snap.reactorGroups), func() { showReactors(m) })
-		for _, g := range snap.reactorGroups {
-			grp := g
-			d.add("chatbar-emoji", fmt.Sprintf("%s  %d lượt", grp.emoji, grp.count), "Xem người thả cảm xúc này", func() {
-				showReactorsByEmoji(m, grp.emoji, func() { messageInfo(m) })
-			})
-		}
-	}
-
-	if snap.hasQuote {
-		d.add("outline-reply", "Xem tin nhắn gốc", snap.quoteText, func() { jumpMessage(selected, id, snap.quoteID, "") })
-	}
-	if snap.hasAttachment {
-		d.add("chatbar-attach", "Tệp đính kèm", "", func() { attachmentMenu(m) })
-	}
-	d.add("tab-msg-act", "Xem trong hội thoại", threadName, func() { jumpMessage(selected, id, m.ID, "") })
+	openMessageInfoPanel(row, m, snap)
 }
 
 func reactorPeopleRows(list []inbox.Reactor) []messagePerson {

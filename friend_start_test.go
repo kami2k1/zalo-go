@@ -69,7 +69,7 @@ func TestFriendExtraProfileScopedCache(t *testing.T) {
 		t.Fatal("looked up cloud or self")
 	}
 	bad := decodeFriendExtras(json.RawMessage(`{"photos":["https://photo.zadn.vn/a","https://bad.invalid/p","https://photo.zadn.vn/3"],"cover":"//photo.zadn.vn/back"}`))
-	if bad.photos[0] != "" || bad.cover != "https://photo.zadn.vn/back" {
+	if bad.photos[0] != "" {
 		t.Fatal("bad photo list was retained")
 	}
 }

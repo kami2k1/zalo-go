@@ -170,20 +170,21 @@ type settingsDropdownState struct {
 }
 
 type settingsModalState struct {
-	open          bool
-	tab           int
-	subpage       string // "", "PASSWORD", "LOCK_MAIN", "LOCK_COMP", "LOCK_REMOVE", "2FA_OTP", "DEVICES", "BLOCK_MEMBER", "CHAT_DATA"
-	compactInPane bool   // when modal width <= 406px, false = nav list, true = right content
-	scroll        int
-	maxScroll     int
-	hoverX        int
-	hoverY        int
-	hoverNav      int
-	hoverHitID    string
-	hits          []settingsHit
-	dropdown      settingsDropdownState
-	prefs         settingsModalPrefs
-	prefsLoaded   bool
+	open                    bool
+	tab                     int
+	subpage                 string // "", "PASSWORD", "LOCK_MAIN", "LOCK_COMP", "LOCK_REMOVE", "2FA_OTP", "DEVICES", "BLOCK_MEMBER", "CHAT_DATA"
+	compactInPane           bool   // when modal width <= 406px, false = nav list, true = right content
+	scroll                  int
+	maxScroll               int
+	navScroll, navMaxScroll int
+	hoverX                  int
+	hoverY                  int
+	hoverNav                int
+	hoverHitID              string
+	hits                    []settingsHit
+	dropdown                settingsDropdownState
+	prefs                   settingsModalPrefs
+	prefsLoaded             bool
 
 	// Hydrated async state
 	statusMsg     string
@@ -1099,6 +1100,12 @@ func appLockModalTextInput(text string) bool {
 // 2-Column 10-Tab Settings Modal (#setting) — Cross-Wave Contract for 5A
 // ============================================================================
 
+// The PC settings rail includes SYNC only when a source is available
+// for SETTINGS. Retain the old-session fallback until flags are loaded.
+func settingsTabVisible(tab int) bool {
+	return tab >= 0 && tab < settingsTabCount && (tab != settingsTabSync || canShowSyncSettings(currentPhonePolicy()))
+}
+
 func openSettingsModal(tab int) {
 	closeMenu()
 	closeUserStatusPopover()
@@ -1108,14 +1115,21 @@ func openSettingsModal(tab int) {
 	if !settingsUI.prefsLoaded {
 		loadSettingsModalPrefs()
 	}
-	if tab < 0 || tab >= settingsTabCount {
+	if !settingsTabVisible(tab) {
 		tab = settingsTabGeneral
 	}
 	if settingsUI.results == nil {
 		settingsUI.results = make(chan func(), 32)
 	}
+	if settingsUI.storage.ArchiveDir != "" && (online == nil || online.archive == nil || online.archive.dir != settingsUI.storage.ArchiveDir) {
+		settingsUI.storage = LocalStorageBreakdown{}
+		settingsUI.storageLoaded = false
+		settingsUI.storageErr = ""
+	}
 	settingsUI.open = true
 	settingsUI.tab = tab
+	settingsUI.navScroll, settingsUI.navMaxScroll = 0, 0
+	settingsUI.hoverNav, settingsUI.hoverHitID = -1, ""
 	settingsUI.subpage = ""
 	settingsUI.compactInPane = tab != settingsTabGeneral
 	settingsUI.scroll = 0
@@ -1187,7 +1201,7 @@ func settingsModalPoll() bool {
 }
 
 func (s *settingsModalState) selectTab(tab int) {
-	if tab < 0 || tab >= settingsTabCount {
+	if !settingsTabVisible(tab) {
 		return
 	}
 	s.tab = tab
@@ -1274,6 +1288,7 @@ func (s *settingsModalState) hydrateTab(tab int) {
 
 func (s *settingsModalState) hydrateStorage() {
 	if online == nil || online.archive == nil {
+		s.storage = LocalStorageBreakdown{}
 		s.storageLoaded = true
 		s.storageErr = ""
 		if dlDir, err := safeDownloadDir(); err == nil {
@@ -1282,12 +1297,20 @@ func (s *settingsModalState) hydrateStorage() {
 		}
 		return
 	}
-	arch := online.archive
+	owner, arch := online, online.archive
+	if s.storage.ArchiveDir != arch.dir {
+		s.storage = LocalStorageBreakdown{}
+		s.storageLoaded = false
+		s.storageErr = ""
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		bd, err := arch.StorageBreakdown(ctx)
 		s.postAsync(func() {
+			if online != owner || owner.archive != arch {
+				return
+			}
 			s.storageLoaded = true
 			if err != nil {
 				s.storageErr = "Không đọc được dung lượng lưu trữ"
@@ -1566,6 +1589,11 @@ func (s *settingsModalState) draw() {
 	p := theme
 	x, y, w, h, compact := settingsModalBounds()
 	s.hits = s.hits[:0]
+	if s.tab == settingsTabSync && !settingsTabVisible(s.tab) {
+		// A session refresh may revoke the source while Settings is open.
+		s.tab, s.subpage, s.compactInPane, s.scroll = settingsTabGeneral, "", false, 0
+		s.dropdown.open = false
+	}
 
 	tint(0, 0, W, H, p.scrim.rgb, p.scrim.a)
 	drawOverlayShadow(x, y, w, h, 4)
@@ -1589,14 +1617,34 @@ func (s *settingsModalState) draw() {
 		}
 		str(x+16, y+pcSettingHdrH/2, 18, "Cài đặt", p.fg, 1)
 
-		for i, tab := range settingsTabs {
-			iy := y + pcSettingHdrH + i*(pcSettingItemH+4)
+		navTop := y + pcSettingHdrH
+		navHeight := max(1, h-pcSettingHdrH)
+		showSync := settingsTabVisible(settingsTabSync)
+		visible := len(settingsTabs)
+		if !showSync {
+			visible--
+		}
+		const pitch = pcSettingItemH + 4
+		navContent := visible*pitch + 4
+		s.navMaxScroll = max(0, navContent-navHeight)
+		s.navScroll = min(s.navScroll, s.navMaxScroll)
+		rowIndex := 0
+		clipPush(x, navTop, navWidth, navHeight)
+		for _, tab := range settingsTabs {
+			if tab.id == settingsTabSync && !showSync {
+				continue
+			}
+			iy := navTop + 4 + rowIndex*pitch - s.navScroll
+			rowIndex++
+			if iy+pcSettingItemH <= navTop || iy >= y+h {
+				continue
+			}
 			ir := rr(x+8, iy, navWidth-16, pcSettingItemH)
 			selected := s.tab == tab.id && !compact
 			if compact && s.tab == tab.id {
 				selected = true
 			}
-			hovered := s.hoverNav == i || rectHas(ir, pointerX, pointerY)
+			hovered := s.hoverNav == tab.id || rectHas(ir, pointerX, pointerY)
 			if selected {
 				box(int(ir.X), int(ir.Y), int(ir.W), int(ir.H), 6, p.selected)
 			} else if hovered {
@@ -1609,14 +1657,26 @@ func (s *settingsModalState) draw() {
 				weight = 1
 			}
 			str(int(ir.X)+36, cy, 14, trim(tab.label, int(ir.W)-52, 14, weight), p.fg, weight)
-			if tab.id == settingsTabStorage && s.storageLoaded && s.storage.TotalDiskBytes > 512<<20 {
-				ico("Warning_24_Line", int(ir.X+ir.W)-16, cy, 15, p.warning)
+			if tab.id == settingsTabStorage && s.storageLoaded {
+				level := s.storage.diskWarning()
+				if level != storageNormal {
+					color := p.warning
+					if level == storageFull {
+						color = p.err
+					}
+					ico("Warning_24_Line", int(ir.X+ir.W)-16, cy, 15, color)
+				}
 			}
 			tid := tab.id
-			s.addHit(ir, fmt.Sprintf("nav:%d", tid), func() {
+			top, bot := max(navTop, iy), min(y+h, iy+pcSettingItemH)
+			s.addHit(rr(int(ir.X), top, int(ir.W), bot-top), fmt.Sprintf("nav:%d", tid), func() {
 				s.selectTab(tid)
 			})
 		}
+		if s.navMaxScroll > 0 {
+			drawScrollbar(x+navWidth-6, navTop, navHeight, navContent, navHeight, s.navScroll)
+		}
+		clipPop()
 	}
 
 	// Right Content Canvas (#setting-right)
@@ -3192,6 +3252,8 @@ func (s *settingsModalState) drawTabMessages(x, y, w, clipTop, clipBot int) int 
 		if groups != nil {
 			if !s.prefs.PriorityOtherSplit {
 				groups.other = false
+			} else if online != nil {
+				online.tabs.needPull = true
 			}
 			groups.filter()
 		}
@@ -3558,6 +3620,16 @@ func settingsModalWheel(mx, my, dy int) bool {
 		}
 	}
 	settingsUI.dropdown.open = false
+	x, y, w, h, compact := settingsModalBounds()
+	navWidth := pcSettingMenuW
+	if compact {
+		navWidth = w
+	}
+	if (!compact || !settingsUI.compactInPane) && mx >= x && mx < x+navWidth && my >= y && my < y+h {
+		settingsUI.navScroll = max(0, min(settingsUI.navMaxScroll, settingsUI.navScroll-dy*36))
+		settingsUI.hoverNav, settingsUI.hoverHitID = -1, ""
+		return true
+	}
 	settingsUI.scroll = max(0, min(settingsUI.maxScroll, settingsUI.scroll-dy*36))
 	return true
 }
@@ -3704,6 +3776,15 @@ func settingsModalKey(code int, mods uint16) bool {
 		return true
 	}
 
+	if _, _, _, _, compact := settingsModalBounds(); compact && !settingsUI.compactInPane {
+		switch code {
+		case 1073741905:
+			settingsUI.navScroll = min(settingsUI.navMaxScroll, settingsUI.navScroll+44)
+		case 1073741906:
+			settingsUI.navScroll = max(0, settingsUI.navScroll-44)
+		}
+		return true
+	}
 	switch code {
 	case 1073741905: // Down
 		settingsUI.scroll = min(settingsUI.maxScroll, settingsUI.scroll+40)

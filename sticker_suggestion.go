@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	stickerSuggestionDelay  = 300 * time.Millisecond
-	stickerSuggestionHeight = 84
-	stickerSuggestionTile   = 56
-	stickerSuggestionLimit  = 9
+	stickerSuggestionHeight = 88
+	stickerSuggestionThumb  = 65
+	stickerSuggestionTile   = stickerSuggestionThumb + 8
+	stickerSuggestionStep   = stickerSuggestionTile + 8
 )
 
 type stickerDictionary struct {
@@ -67,6 +67,7 @@ func (d stickerDictionary) match(phrase string) string {
 type stickerCacheItem struct {
 	items []stickerMeta
 	until time.Time
+	limit int
 }
 type stickerSuggestionCache struct {
 	mu      sync.Mutex
@@ -76,6 +77,10 @@ type stickerSuggestionCache struct {
 }
 
 func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phrase string) []stickerMeta {
+	limit := c.ChatDisplayConfig().SuggestedStickers
+	if limit == 0 || ctx.Err() != nil {
+		return nil
+	}
 	s.mu.Lock()
 	d, retry := s.dict, s.retry
 	s.mu.Unlock()
@@ -106,15 +111,15 @@ func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phra
 	s.mu.Lock()
 	cached, exists := s.matches[keyword]
 	s.mu.Unlock()
-	if exists && time.Now().Before(cached.until) {
-		return cached.items
+	if exists && cached.limit >= limit && time.Now().Before(cached.until) {
+		return cached.items[:min(len(cached.items), limit)]
 	}
 	raw, err := c.Sticker.SuggestStickers(ctx, keyword)
 	if err != nil || ctx.Err() != nil {
 		return nil
 	}
 	items := parseStickerMetaList(raw)
-	items = items[:min(len(items), stickerSuggestionLimit)]
+	items = items[:min(len(items), limit)]
 	items = hydrateStickerMeta(ctx, c, items, nil)
 	obj := boardObject(decodeObject(raw))
 	seconds, _ := strconv.Atoi(field(obj, "expired_time"))
@@ -136,7 +141,7 @@ func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phra
 				}
 			}
 		}
-		s.matches[keyword] = stickerCacheItem{items: items, until: time.Now().Add(time.Duration(min(seconds, 86400)) * time.Second)}
+		s.matches[keyword] = stickerCacheItem{items: items, limit: limit, until: time.Now().Add(time.Duration(min(seconds, 86400)) * time.Second)}
 		s.mu.Unlock()
 	}
 	return items
@@ -148,6 +153,7 @@ type stickerSuggestionState struct {
 	keyword          string
 	items            []stickerMeta
 	selected         int
+	scroll           int
 	pending, visible bool
 	due              time.Time
 	cancel           context.CancelFunc
@@ -158,12 +164,13 @@ var stickerSuggestions stickerSuggestionState
 
 func stickerSuggestionEligible() (model.ID, bool) {
 	if !settingsUI.prefs.SuggestSticker || local != nil || online == nil || online.c == nil || online.c.Sticker == nil ||
-		focus != "draft" || isPopoutChatRenderTarget() || groups == nil || selected < 0 || selected >= len(groups.rows) || selected >= len(people) ||
+		focus != "draft" || childChatContext != nil || isPopoutChatRenderTarget() || groups == nil || selected < 0 || selected >= len(groups.rows) || selected >= len(people) ||
+		screenLock.open() || settingsModalOpen() || mentionPop.open || quickPop.open || online.c.ChatDisplayConfig().SuggestedStickers == 0 ||
 		sheet != nil || modalTitle != "" || composerReadOnly() || groups.picking() || selectedBlocked() || editor.composing() || replyTo != nil || composerTrayCount() != 0 {
 		return "", false
 	}
 	r := groups.rows[selected]
-	if r.Left || r.Blocked || r.IsE2EE || r.LastE2EE || r.ID == "" {
+	if r.Left || r.Blocked || r.IsE2EE || r.LastE2EE || r.ID == "" || online.isE2EE(r.ID) {
 		return "", false
 	}
 	return r.ID, true
@@ -176,7 +183,7 @@ func stickerSuggestionHide() {
 	stickerSuggestions = stickerSuggestionState{selected: -1}
 }
 func stickerSuggestionOnDraftChanged() {
-	if isPopoutChatRenderTarget() {
+	if childChatContext != nil || isPopoutChatRenderTarget() {
 		return
 	}
 	id, ok := stickerSuggestionEligible()
@@ -194,7 +201,7 @@ func stickerSuggestionOnDraftChanged() {
 	s.threadID = id
 	s.keyword = keyword
 	s.pending = true
-	s.due = time.Now().Add(stickerSuggestionDelay)
+	s.due = time.Now().Add(time.Duration(online.c.ChatDisplayConfig().SuggestionDebounceMS) * time.Millisecond)
 	wakeUI()
 }
 
@@ -249,7 +256,7 @@ func stickerSuggestionPoll() bool {
 			panel.setRemovedStickers(entry.RemovedStickers)
 		}
 		stickerSessionMu.Unlock()
-		s.items = panel.filteredStickers(items)
+		s.items = panel.filteredStickers(items[:min(len(items), s.owner.c.ChatDisplayConfig().SuggestedStickers)])
 		s.visible = len(s.items) > 0
 		s.selected = -1
 		if !s.visible {
@@ -266,25 +273,64 @@ func stickerSuggestionRect() shellRect {
 		return shellRect{}
 	}
 	x := chatLeft() + 8
-	w := min(split()-x-8, max(176, 20+len(stickerSuggestions.items)*stickerSuggestionTile))
+	w := min(split()-x-8, suggestionContentWidth())
 	y := H - composerHeight() - stickerSuggestionHeight - 6
 	if w < 100 || y < mainContentTopY()+headerH {
 		return shellRect{}
 	}
 	return shellRect{x, y, w, stickerSuggestionHeight}
 }
-func stickerSuggestionSize(r shellRect) int {
-	return min(len(stickerSuggestions.items), max(0, (r.W-16)/stickerSuggestionTile))
+
+// PC's suggestion popover places the setting after the final tile. Scroll
+// the content horizontally so every result remains reachable on narrow panes.
+func suggestionContentWidth() int {
+	return 8 + len(stickerSuggestions.items)*stickerSuggestionStep + 32
+}
+func suggestionOffset(r shellRect) int {
+	return max(0, min(stickerSuggestions.scroll, suggestionContentWidth()-r.W))
 }
 func suggestionTile(r shellRect, i int) shellRect {
-	return shellRect{r.X + 8 + i*stickerSuggestionTile, r.Y + 24, stickerSuggestionTile - 4, stickerSuggestionTile - 4}
+	return shellRect{r.X + 8 + i*stickerSuggestionStep - suggestionOffset(r), r.Y + (r.H-stickerSuggestionTile)/2, stickerSuggestionTile, stickerSuggestionTile}
+}
+func suggestionSetting(r shellRect) shellRect {
+	return shellRect{r.X + suggestionContentWidth() - 32 - suggestionOffset(r), r.cy() - 16, 30, 32}
+}
+func scrollToSuggestion(i int) {
+	r := stickerSuggestionRect()
+	tile := suggestionTile(r, i)
+	left := suggestionOffset(r)
+	if tile.X < r.X+8 {
+		left -= r.X + 8 - tile.X
+	}
+	if tile.right() > r.right()-8 {
+		left += tile.right() - r.right() + 8
+	}
+	if i == len(stickerSuggestions.items)-1 {
+		left = suggestionContentWidth() - r.W
+	}
+	stickerSuggestions.scroll = max(0, min(left, suggestionContentWidth()-r.W))
+}
+func stickerSuggestionWheel(x, y, dy int) bool {
+	s := &stickerSuggestions
+	if !s.visible || !s.current() {
+		return false
+	}
+	r := stickerSuggestionRect()
+	if !r.contains(x, y) {
+		return false
+	}
+	s.scroll = max(0, min(suggestionOffset(r)-dy*stickerSuggestionStep, suggestionContentWidth()-r.W))
+	s.selected = -1
+	return true
 }
 func suggestionHit(x, y int) int {
 	r := stickerSuggestionRect()
-	for i := range stickerSuggestionSize(r) {
-		if suggestionTile(r, i).contains(x, y) {
-			return i
-		}
+	if !r.contains(x, y) {
+		return -1
+	}
+	i := (x - r.X - 8 + suggestionOffset(r)) / stickerSuggestionStep
+	if i >= 0 && i < len(stickerSuggestions.items) && suggestionTile(r, i).contains(x, y) {
+		return i
 	}
 	return -1
 }
@@ -298,21 +344,29 @@ func drawStickerSuggestionStrip() {
 	if r.W <= 0 {
 		return
 	}
-	boxAlpha(r.X, r.Y, r.W, r.H, 10, theme.field, 250)
-	str(r.X+12, r.Y+13, pcFontSmall, "Gợi ý sticker", theme.fg, 0)
-	str(r.right()-30, r.Y+13, pcFontSmall, "×", theme.soft, 0)
-	for i := range stickerSuggestionSize(r) {
+	box(r.X, r.Y, r.W, r.H, 4, theme.bg)
+	strokeBox(r.X, r.Y, r.W, r.H, 4, theme.line)
+	clipPush(r.X+1, r.Y+1, r.W-2, r.H-2)
+	defer clipPop()
+	for i := suggestionOffset(r) / stickerSuggestionStep; i < len(s.items); i++ {
 		tile := suggestionTile(r, i)
-		if i == s.selected || tile.contains(pointerX, pointerY) {
-			box(tile.X, tile.Y, tile.W, tile.H, 8, theme.btnTonal)
+		if tile.X >= r.right() {
+			break
 		}
-		drawStickerVisual(s.items[i], nil, tile.X+2, tile.Y+2, tile.W-4, wakeUI)
+		if i == s.selected || tile.contains(pointerX, pointerY) {
+			box(tile.X, tile.Y, tile.W, tile.H, 4, theme.btnTonal)
+		}
+		drawStickerVisual(s.items[i], nil, tile.X+4, tile.Y+4, stickerSuggestionThumb, wakeUI)
+	}
+	gear := suggestionSetting(r)
+	if gear.X < r.right() {
+		ico("Setting_20_Line", gear.cx(), gear.cy(), 16, theme.sub)
 	}
 }
 
 func sendSuggestedSticker(i int) {
 	s := &stickerSuggestions
-	if !s.visible || i < 0 || i >= stickerSuggestionSize(stickerSuggestionRect()) || !s.current() {
+	if !s.visible || i < 0 || i >= len(s.items) || stickerSuggestionRect().W <= 0 || !s.current() {
 		return
 	}
 	if !sendStickerFromThread(selected, s.items[i]) {
@@ -338,8 +392,9 @@ func stickerSuggestionClick(x, y int) bool {
 	if !r.contains(x, y) {
 		return false
 	}
-	if x >= r.right()-36 && y < r.Y+24 {
+	if suggestionSetting(r).contains(x, y) {
 		stickerSuggestionHide()
+		openSettingsModal(settingsTabUtilities)
 		return true
 	}
 	if i := suggestionHit(x, y); i >= 0 {
@@ -359,8 +414,8 @@ func stickerSuggestionKey(code int) bool {
 	if !s.visible {
 		return false
 	}
-	size := stickerSuggestionSize(stickerSuggestionRect())
-	if size == 0 {
+	size := len(s.items)
+	if size == 0 || stickerSuggestionRect().W <= 0 {
 		return false
 	}
 	if s.selected >= size {
@@ -370,6 +425,7 @@ func stickerSuggestionKey(code int) bool {
 	case keyUpArrow:
 		if s.selected < 0 {
 			s.selected = 0
+			scrollToSuggestion(s.selected)
 		}
 		return true
 	case keyDownArrow:
@@ -386,6 +442,7 @@ func stickerSuggestionKey(code int) bool {
 			step = -1
 		}
 		s.selected = (s.selected + step + size) % size
+		scrollToSuggestion(s.selected)
 		return true
 	case 13:
 		if s.selected < 0 {

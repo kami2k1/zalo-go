@@ -162,3 +162,44 @@ func TestPreviewRefreshCoalescesBurstAndDoesNotRetryFailureForever(t *testing.T)
 		t.Fatalf("failed refresh created an unrequested retry loop: requests=%d active=%v", requests.Load(), n.preloading)
 	}
 }
+
+func TestReconnectAndBurstRequestOnlyOneRefresh(t *testing.T) {
+	testSocialState(t)
+	s := inbox.NewPrivate()
+	t.Cleanup(func() { _ = s.Close() })
+	installGroups(s, 4)
+	selected = -1
+	ctx, cancel := context.WithCancel(t.Context())
+	var requests atomic.Int32
+	c := newSyncP2Client(t, "100", "999", func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/preloadconvers/get-last-msgs" {
+			requests.Add(1)
+		}
+		return syncP2JSONResp(req, 200, `{"error_code":0,"data":{}}`), nil
+	})
+	var wg sync.WaitGroup
+	n := startNetwork(ctx, c, &wg)
+	online = n
+	t.Cleanup(func() {
+		cancel()
+		n.close()
+		wg.Wait()
+	})
+	n.connEvents <- connectionEvent{connected: true, reconnected: true}
+	n.reconnectSync.Store(true)
+	for range 500 {
+		n.signalUpdate("")
+	}
+	n.tick()
+	if n.preloadAgain || len(n.updates) != 0 || !n.preloading {
+		t.Fatalf("reconnect scheduled redundant work: queued=%t backlog=%d active=%t", n.preloadAgain, len(n.updates), n.preloading)
+	}
+	waitUntil(t, 4*time.Second, func() bool { n.tick(); return !n.preloading }, "reconnect refresh")
+	for range 10 {
+		n.lastPreload = time.Now().Add(-4 * time.Second)
+		n.tick()
+	}
+	if requests.Load() != 1 || n.preloading || n.preloadAgain {
+		t.Fatalf("duplicate reload after reconnect: calls=%d queued=%t", requests.Load(), n.preloadAgain)
+	}
+}

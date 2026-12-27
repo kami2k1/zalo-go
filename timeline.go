@@ -1979,11 +1979,8 @@ func resolveSeenPeerUIDs(g *groupView, msgID string) ([]model.ID, bool) {
 	row := g.rows[selected]
 	// Respect group LockViewMember privacy flag: hide individual member seen
 	// avatars for non-admins and fall back to Eye_On_24_Line + "Đã xem".
-	if !row.Direct {
-		policy := policyForThread(row.ID)
-		if policy.KnownGroup && policy.Setting.LockViewMember != 0 && !isAdminRole(policy.Role) {
-			return nil, true
-		}
+	if !canShowReceiptPeers(online, row) {
+		return nil, true
 	}
 	var seenUIDs []model.ID
 	if online != nil && msgID != "" {

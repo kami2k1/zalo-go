@@ -85,6 +85,16 @@ func applyFolders(f chatFolders) {
 	if f.Version == o.Folders.Version && maps.Equal(f.Other, o.Folders.Other) {
 		return
 	}
+	// Moving an existing chat must not make old messages look new on
+	// the destination tab. An initial folder snapshot is not a move.
+	if o.Folders.Other != nil {
+		for i := range groups.rows {
+			r := &groups.rows[i]
+			if other := f.Other[r.ID]; other != o.Folders.Other[r.ID] {
+				o.TabSeen[tabIndex(other)].merge(rowTabMark(r))
+			}
+		}
+	}
 	o.Folders = f
 	o.save()
 	groups.filter()
@@ -101,6 +111,7 @@ func (g *groupView) folderFilter() bool {
 func switchFolder(other bool) {
 	dismissSheet()
 	filter = false
+	visitChatTabs(groups.other, other)
 	groups.other = other
 	groups.label, query, focus = "", "", ""
 	unread, contactsOnly, offset = false, false, 0

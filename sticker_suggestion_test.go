@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/kami2k1/zalo-api/model"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	zalo "github.com/kami2k1/zalo-api"
+	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
 
@@ -151,8 +154,8 @@ func TestStickerSuggestionExplicitSelectionAndMouseBounds(t *testing.T) {
 	setupSuggestionTest(t)
 	fetchSuggestionTest(t)
 	r := stickerSuggestionRect()
-	if !stickerSuggestionClick(r.X+15, r.Y+8) || !stickerSuggestionClick(r.X+1, r.Y+36) || len(online.requests) != 0 {
-		t.Fatal("title or padding sent sticker")
+	if !stickerSuggestionClick(r.X+15, r.Y+2) || !stickerSuggestionClick(r.X+1, r.Y+36) || len(online.requests) != 0 {
+		t.Fatal("padding sent sticker")
 	}
 	if !stickerSuggestionKey(keyUpArrow) || !stickerSuggestionKey(13) || draft != "" || len(online.requests) != 1 {
 		t.Fatal("explicit keyboard selection did not send")
@@ -165,6 +168,93 @@ func TestStickerSuggestionExplicitSelectionAndMouseBounds(t *testing.T) {
 	tile := suggestionTile(stickerSuggestionRect(), 0)
 	if !stickerSuggestionClick(tile.cx(), tile.cy()) || draft != "" || len(online.requests) != 1 {
 		t.Fatal("mouse did not send or clear text")
+	}
+}
+
+func testChatDisplayClient(t *testing.T, cfg zalo.ChatDisplayConfig, handler func(*http.Request) (*http.Response, error)) *zalo.Client {
+	t.Helper()
+	raw, err := json.Marshal(zalo.SessionSnapshot{Version: 1, SelfID: "777", DecryptKey: testSyncP2Key, ChatDisplay: cfg, ServiceDomains: map[string]string{
+		"chat": "https://mock.invalid", "group": "https://mock.invalid", "sticker": "https://mock.invalid",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "session.json")
+	if err := os.WriteFile(f, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := zalo.NewClient(zalo.Config{SessionFile: f, HTTPClient: &http.Client{Transport: fakeTransport(handler)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+func TestStickerSuggestionsRespectAccountTimingAndLimit(t *testing.T) {
+	setupSuggestionTest(t)
+	var calls atomic.Int32
+	handler := func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		switch req.URL.Path {
+		case "/api/message/sticker/suggest/keywords":
+			return testStickerOKResponse(req, `{"keywords":["xin chào"],"word_search":2}`), nil
+		case "/api/message/sticker/suggest/stickers":
+			return testStickerOKResponse(req, `{"sugg_sticker":[{"sticker_id":1,"cate_id":22,"stickerUrl":"https://zalo-api.zadn.vn/sticker/1.png"},{"sticker_id":2,"cate_id":22,"stickerUrl":"https://zalo-api.zadn.vn/sticker/2.png"}]}`), nil
+		default:
+			t.Errorf("unexpected request %s", req.URL.Path)
+			return testStickerOKResponse(req, "{}"), nil
+		}
+	}
+	cfg := online.c.ChatDisplayConfig()
+	cfg.SuggestedStickers, cfg.SuggestionDebounceMS = 1, 600
+	online.c = testChatDisplayClient(t, cfg, handler)
+	start := time.Now()
+	stickerSuggestionOnDraftChanged()
+	if due := stickerSuggestions.due; due.Before(start.Add(600*time.Millisecond)) || due.After(time.Now().Add(600*time.Millisecond)) {
+		t.Fatal("did not respect server debounce")
+	}
+	if got := online.suggest.fetch(t.Context(), online.c, "xin chào"); len(got) != 1 || got[0].Item.ID != 1 || calls.Load() != 2 {
+		t.Fatalf("unexpected requested items %+v", got)
+	}
+	stickerSuggestionHide()
+	cfg.SuggestedStickers = 0
+	online.c = testChatDisplayClient(t, cfg, handler)
+	stickerSuggestionOnDraftChanged()
+	if stickerSuggestions.pending || len(online.suggest.fetch(t.Context(), online.c, "xin chào")) != 0 || calls.Load() != 2 {
+		t.Fatal("disabled feature fetched a suggestion")
+	}
+}
+
+func TestStickerSuggestionNarrowScrollAndSettings(t *testing.T) {
+	setupSuggestionTest(t)
+	oldSettings, oldCompact := settingsUI, compactShowChat
+	t.Cleanup(func() { settingsUI = oldSettings; compactShowChat = oldCompact })
+	settingsUI.prefsLoaded = true
+	W, compactShowChat = 480, true
+	fetchSuggestionTest(t)
+	for i := 1; i < 9; i++ {
+		stickerSuggestions.items = append(stickerSuggestions.items, stickerMeta{Item: model.StickerItem{ID: 777 + i}})
+	}
+	r := stickerSuggestionRect()
+	if r.H != 88 || suggestionContentWidth() <= r.W || suggestionSetting(r).X < r.right() {
+		t.Fatalf("not a clipped strip %+v", r)
+	}
+	if !stickerSuggestionKey(keyUpArrow) || !stickerSuggestionKey(keyLeft) || stickerSuggestions.selected != 8 {
+		t.Fatal("keyboard cannot reach last offscreen sticker")
+	}
+	if last := suggestionTile(r, 8); last.right() > r.right() || suggestionHit(last.cx(), last.cy()) != 8 || suggestionHit(r.X-2, last.cy()) != -1 {
+		t.Fatal("offscreen or clipped tile sent")
+	}
+	if !stickerSuggestionWheel(r.cx(), r.cy(), 99) || suggestionOffset(r) != 0 || stickerSuggestions.selected != -1 || stickerSuggestionWheel(r.X-1, r.cy(), -1) {
+		t.Fatal("wheel escaped the suggestion strip")
+	}
+	if !stickerSuggestionWheel(r.cx(), r.cy(), -99) || suggestionOffset(r) == 0 {
+		t.Fatal("cannot scroll to settings")
+	}
+	gear := suggestionSetting(r)
+	if !stickerSuggestionClick(gear.cx(), gear.cy()) || !settingsUI.open || settingsUI.tab != settingsTabUtilities || stickerSuggestions.visible || draft != "xin chào" || len(online.requests) > 0 {
+		t.Fatal("settings did not open in Utilities without sending")
 	}
 }
 

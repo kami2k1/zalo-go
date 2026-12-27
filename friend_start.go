@@ -16,7 +16,6 @@ type friendPhotoHit struct {
 }
 type friendExtras struct {
 	photos  [3]string
-	cover   string
 	expires time.Time
 }
 
@@ -36,13 +35,11 @@ type friendCardCache struct {
 func decodeFriendExtras(raw json.RawMessage) friendExtras {
 	var body struct {
 		Photos []string `json:"photos"`
-		Cover  string   `json:"cover"`
 	}
 	var result friendExtras
 	if json.Unmarshal(decodeObject(raw), &body) != nil {
 		return result
 	}
-	result.cover = sanitizeProfileURL(body.Cover)
 	if len(body.Photos) >= 3 {
 		for i := range result.photos {
 			link := sanitizeProfileURL(body.Photos[i])
@@ -162,7 +159,13 @@ func (g *groupView) drawFriendStartCard(middle, right, bottom, top, count int) b
 	extra := online.friendCardExtra(r.ID, time.Now())
 	h := 86
 	images := extra.photos[0] != "" && w >= 326 && bottom-top >= 203
-	cover := !images && extra.cover != "" && bottom-top >= 209
+	// The fallback in ChatEmptyFriend (renderer 15758) comes from
+	// friendInfo.cover, independently of the profile-extra request.
+	var coverURL string
+	if !images && extra.photos[0] == "" && g.store != nil && bottom-top >= 209 {
+		coverURL = g.store.FriendCover(normalizeHeaderUID(r.ID))
+	}
+	cover := coverURL != ""
 	if images {
 		h += 110
 	} else if cover {
@@ -189,7 +192,7 @@ func (g *groupView) drawFriendStartCard(middle, right, bottom, top, count int) b
 			timelineFriendPhotos = append(timelineFriendPhotos, friendPhotoHit{r.ID, url, rr(left, py, 98, 98)})
 		}
 	} else if cover {
-		if tex := previewTexture(extra.cover); tex != nil {
+		if tex := previewTexture(coverURL); tex != nil {
 			drawPreviewCover(tex, x, y+86, w, 118)
 		}
 	}

@@ -350,22 +350,13 @@ func desktopClickOpts(x, y, clicks int, shift bool) bool {
 			case shell.PriorityTab.contains(x, y):
 				convMoreMenuOpen = false
 				filter = false
-				if groups != nil {
-					groups.clearFilterLabelsAndStatus()
-					switchFolder(false)
-				}
+				selectConversationTab(false)
 			case shell.OtherTab.contains(x, y):
 				convMoreMenuOpen = false
 				filter = false
-				if groups != nil {
-					groups.clearFilterLabelsAndStatus()
-					switchFolder(true)
-				}
+				selectConversationTab(true)
 			case shell.LabelFilterClearBtn.H > 0 && shell.LabelFilterClearBtn.contains(x, y):
-				unread = false
-				if groups != nil {
-					groups.clearFilterLabelsAndStatus()
-				}
+				clearConversationPill()
 				filter = false
 			case shell.LabelFilterBtn.contains(x, y):
 				convMoreMenuOpen = false
@@ -2954,56 +2945,4 @@ func osIntegrationSettings() {
 	if live && remember && online != nil && online.archive != nil {
 		d.add("icon-lock-24", "Khóa màn hình Zalo", "Ctrl+L · Mã khóa 6 chữ số trên máy này", lockSettings)
 	}
-}
-
-func recentSearchSheet() {
-	d := newSheet("Tìm kiếm gần đây", func() { openSettingsModal(2) })
-	if online == nil || online.c == nil {
-		d.status = "Cần kết nối tài khoản"
-		return
-	}
-	arch := online.archive
-	d.add("outline-add-list", "Lưu từ khóa tìm kiếm", "", func() {
-		form("Lưu từ khóa", "Nhập từ khóa tìm kiếm", "", "Lưu", recentSearchSheet, func(kw string) {
-			if strings.TrimSpace(kw) == "" {
-				if sheet != nil {
-					sheet.status = "Nhập từ khóa"
-				}
-				return
-			}
-			cur := sheet
-			if cur == nil {
-				return
-			}
-			cur.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-				err := desktopOS.recentSearch.addKeyword(ctx, c, arch, kw)
-				return recentSearchSheet, err
-			})
-		})
-	})
-	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
-		err := desktopOS.recentSearch.refresh(ctx, c, arch)
-		kws := desktopOS.recentSearch.keywords()
-		return func() {
-			if err != nil {
-				d.status = "Chưa tải được tìm kiếm gần đây (giữ dữ liệu đã lưu)"
-			}
-			for _, kw := range kws {
-				term := kw
-				d.add("outline-search", term, "Tìm hoặc xóa khỏi lịch sử", func() {
-					x := newSheet(term, recentSearchSheet)
-					x.add("outline-search", "Tìm trong mọi hội thoại", term, func() { dismissSheet(); query = term; openGlobalSearch() })
-					x.remove("Xóa từ khóa", func() {
-						x.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-							err := desktopOS.recentSearch.removeKeyword(ctx, c, arch, term)
-							return recentSearchSheet, err
-						})
-					})
-				})
-			}
-			if len(kws) == 0 && err == nil {
-				d.add("outline-info", "Chưa có tìm kiếm gần đây", "", nil)
-			}
-		}, nil
-	})
 }

@@ -556,8 +556,8 @@ func TestProfileLoadAccountAndFriendsSanitizesAndRetries(t *testing.T) {
 				friendCalls.Add(1)
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: r, Body: io.NopCloser(strings.NewReader(`{"error_code":0,"data":[
 					{"userId":"777","displayName":"Self","avatar":"https://avatar.zadn.vn/me.jpg"},
-					{"userId":"101","displayName":"Bạn A","avatar":"https://avatar.zadn.vn/f101.jpg","isBlocked":0},
-					{"userId":"102","displayName":"Bạn B","avatar":"http://insecure.example/bad.jpg","isBlocked":0},
+					{"userId":"101","displayName":"Bạn A","avatar":"https://avatar.zadn.vn/f101.jpg","cover":"//photo.zadn.vn/back.jpg","isBlocked":0},
+					{"userId":"102","displayName":"Bạn B","avatar":"http://insecure.example/bad.jpg","cover":"https://evil.invalid/cover","isBlocked":0},
 					{"userId":"103","displayName":"Bị chặn","avatar":"https://avatar.zadn.vn/f103.jpg","isBlocked":1}
 				]}`))}, nil
 			default:
@@ -591,6 +591,9 @@ func TestProfileLoadAccountAndFriendsSanitizesAndRetries(t *testing.T) {
 	rows, _, _ := s.Snapshot(nil, nil)
 	if len(rows) != 2 {
 		t.Fatalf("expected 2 non-blocked non-self friends, got %d: %+v", len(rows), rows)
+	}
+	if s.FriendCover("101") != "https://photo.zadn.vn/back.jpg" || s.FriendCover("102") != "" || s.FriendCover("103") != "" {
+		t.Fatal("friend-list cover was lost or an untrusted cover escaped the guard")
 	}
 	byID := map[model.ID]inbox.Row{}
 	for _, r := range rows {
