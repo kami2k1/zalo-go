@@ -2,7 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
 	"time"
+
+	zalo "github.com/kami2k1/zalo-api"
 )
 
 // Keep the basic TransferAPI usable for offline transports and older plugins.
@@ -11,6 +16,7 @@ type progressDownloadAPI interface {
 }
 
 func (m *PhoneTransferManager) downloadWithProgress(ctx context.Context, url string) ([]byte, error) {
+	m.traceCall("download_chunk")
 	api, ok := m.api.(progressDownloadAPI)
 	if !ok {
 		return m.api.DownloadChunk(ctx, url)
@@ -41,25 +47,235 @@ func (m *PhoneTransferManager) downloadWithProgress(ctx context.Context, url str
 	})
 }
 
-// Keep one deadline for this batch. A status heartbeat or repeated confirm
-// is not data. Cancellation, rejection and storage errors still terminate it.
+func transferMillis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func (m *PhoneTransferManager) resetTransferTraceLocked() {
+	m.transferTrace = nil
+	m.resetTransferSignalsLocked()
+}
+
+func (m *PhoneTransferManager) resetTransferSignalsLocked() {
+	m.lastControlEvent, m.lastControlCode, m.lastControlAt = "", "", time.Time{}
+	m.requestStarted, m.waitStarted, m.waitDeadline = time.Time{}, time.Time{}, time.Time{}
+	m.waitLimit, m.waitPaused, m.waitChanged = time.Time{}, 0, nil
+	m.mobileConfirmed = false
+	m.crossDBPending = false
+}
+
+// Read server configuration after protocol resolution, which can fetch it.
+// V1 cfTimeout and waitDbTimeout are seconds. V2 uses milliseconds.
+func (m *PhoneTransferManager) waitPolicy() (confirm, receive, paused time.Duration) {
+	var client *zalo.Client
+	if api, ok := m.api.(*zaloTransferAPI); ok && api != nil {
+		client = api.c
+	}
+	cfg := client.PhoneSyncConfig()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	confirm = time.Duration(cfg.LegacyConfirmSeconds) * time.Second
+	receive = time.Duration(cfg.LegacyWaitDBSeconds) * time.Second
+	if m.mode == ModePhoneTransferV2 {
+		confirm = time.Duration(cfg.V2ManualConfirmMS) * time.Millisecond
+		if m.uiPhoneSyncSourceSet && m.uiPhoneSyncSource == phoneSyncAuto {
+			confirm = time.Duration(cfg.V2AutoConfirmMS) * time.Millisecond
+		}
+		// The native receiver waits for a pushed descriptor. Its no-data
+		// guard is separate from the renderer worker's batch retry timer.
+		receive = 10 * time.Minute
+		paused = time.Duration(cfg.V2PausedMS) * time.Millisecond
+	}
+	if m.confirmTimeout > 0 {
+		confirm = m.confirmTimeout
+	}
+	if m.receiveTimeout > 0 {
+		receive, paused = m.receiveTimeout, m.receiveTimeout
+	}
+	return
+}
+
+func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming bool) time.Time {
+	confirm, receive, paused := m.waitPolicy()
+	start := time.Now()
+	m.mu.Lock()
+	if confirming {
+		receive = confirm
+		if m.mode == ModePhoneTransferV1 && !m.requestStarted.IsZero() {
+			start = m.requestStarted
+		}
+	} else {
+		if m.state != TransferCancelling && m.state != TransferCancelled {
+			m.state = TransferReceiving
+		}
+	}
+	deadline := start.Add(receive)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	m.waitStarted, m.waitDeadline = start, deadline
+	m.waitLimit, m.waitPaused, m.waitChanged = deadline, 0, nil
+	if confirming {
+		m.traceLocked("wait_confirm", "")
+	} else {
+		m.traceLocked("wait_data", "")
+		if m.mode == ModePhoneTransferV2 && paused > 0 {
+			m.waitPaused, m.waitChanged = paused, make(chan struct{}, 1)
+			if m.mobileIdle && start.Add(paused).Before(deadline) {
+				m.waitDeadline = start.Add(paused)
+			}
+		}
+	}
+	deadline = m.waitDeadline
+	m.mu.Unlock()
+	m.emitSnapshot()
+	return deadline
+}
+
+// V2's paused timer can shorten the current wait. A resume restores only
+// the original remaining time, and repeated idle notifications change nothing.
+func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
+	if m.mobileIdle == idle {
+		return
+	}
+	m.mobileIdle = idle
+	now := time.Now()
+	if m.waitChanged == nil || !now.Before(m.waitDeadline) {
+		return
+	}
+	next := m.waitLimit
+	if idle && now.Add(m.waitPaused).Before(next) {
+		next = now.Add(m.waitPaused)
+	}
+	if next != m.waitDeadline {
+		m.waitDeadline = next
+		select {
+		case m.waitChanged <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (m *PhoneTransferManager) finishTransferWait() {
+	m.mu.Lock()
+	m.waitStarted, m.waitDeadline = time.Time{}, time.Time{}
+	m.waitLimit, m.waitPaused, m.waitChanged = time.Time{}, 0, nil
+	m.crossDBPending = false
+	m.mu.Unlock()
+}
+
+func transferWaitError(ctx context.Context, confirming bool) error {
+	if ctx.Err() == context.Canceled {
+		return &TransferError{Code: TransferErrCancelled, Message: "cancelled during phone transfer", Err: ErrTransferCancelled}
+	}
+	if confirming {
+		return &TransferError{Code: TransferErrConfirmTimeout, Message: "timed out waiting for mobile confirmation", Err: context.DeadlineExceeded}
+	}
+	return &TransferError{Code: TransferErrReceiveTimeout, Message: "timed out waiting for mobile data", Err: context.DeadlineExceeded}
+}
+
+type crossDBReply struct {
+	raw json.RawMessage
+	err error
+}
+
+// A V1 ticket can be issued while the phone is still preparing the file.
+// Race the lookup against the authenticated syncmsg_info push. Both share
+// the same waitDbTimeout, even if the lookup is empty or temporarily fails.
+func (m *PhoneTransferManager) waitForCrossDB(ctx context.Context, ticket, session, pub string, retry int) ([]TransferChunkDescriptor, error) {
+	req, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	reply := make(chan crossDBReply, 1)
+	api, host := m.api, m.pcName
+	m.traceCall("get_crossdb")
+	go func() {
+		raw, err := api.GetCrossDB(req, map[string]any{"sync_session": ticket, "pc_name": host, "nretry": retry})
+		reply <- crossDBReply{raw, err}
+	}()
+	return m.waitForDescriptors(ctx, reply, session, pub)
+}
+
 func (m *PhoneTransferManager) waitForTransferBatch(ctx context.Context) (TransferChunkDescriptor, bool, error) {
-	timer := time.NewTimer(m.confirmTimeout)
+	items, err := m.waitForDescriptors(ctx, nil, "", "")
+	if err != nil {
+		return TransferChunkDescriptor{}, false, err
+	}
+	return items[0], true, nil
+}
+
+// A heartbeat or repeated confirmation must never renew the data deadline.
+func (m *PhoneTransferManager) waitForDescriptors(ctx context.Context, cross <-chan crossDBReply, session, pub string) ([]TransferChunkDescriptor, error) {
+	deadline := m.beginTransferWait(ctx, false)
+	m.mu.Lock()
+	changed := m.waitChanged
+	m.mu.Unlock()
+	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	for {
 		select {
 		case <-timer.C:
-			return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrReceiveTimeout, Message: "timed out waiting for the next transfer batch"}
+			m.mu.Lock()
+			left := time.Until(m.waitDeadline)
+			m.mu.Unlock()
+			if left <= 0 {
+				return nil, transferWaitError(ctx, false)
+			}
+			timer.Reset(left)
+		case <-changed:
+			m.mu.Lock()
+			left := time.Until(m.waitDeadline)
+			m.mu.Unlock()
+			timer.Reset(left)
 		case <-ctx.Done():
-			return TransferChunkDescriptor{}, false, &TransferError{Code: TransferErrCancelled, Message: "cancelled while receiving a transfer batch", Err: ErrTransferCancelled}
+			return nil, transferWaitError(ctx, false)
 		case err := <-m.batchErrCh:
-			return TransferChunkDescriptor{}, false, err
+			return nil, err
 		case status := <-m.confirmCh:
 			if err := mobileTransferError(status); err != nil {
-				return TransferChunkDescriptor{}, false, err
+				return nil, err
 			}
+		case result := <-cross:
+			cross = nil
+			if len(m.batchCh) > 0 {
+				continue
+			}
+			if result.err == nil {
+				items, returned, err := parseChunksFromResponse(result.raw, session, m.selfID, pub)
+				if err != nil {
+					return nil, err
+				}
+				if returned != session {
+					return nil, &TransferError{Code: TransferErrPayloadInvalid, Message: "GetCrossDB returned a different session"}
+				}
+				if len(items) > 0 {
+					m.traceCall("get_crossdb · ready")
+					m.finishTransferWait()
+					return items, nil
+				}
+			}
+			m.mu.Lock()
+			m.crossDBPending = true
+			if result.err != nil {
+				var apiErr *zalo.APIError
+				switch {
+				case errors.As(result.err, &apiErr):
+					m.traceLocked("get_crossdb · error", strconv.Itoa(apiErr.ErrorCode))
+				case errors.Is(result.err, context.DeadlineExceeded):
+					m.traceLocked("get_crossdb · timeout", "")
+				default:
+					m.traceLocked("get_crossdb · error", "")
+				}
+			} else {
+				m.traceLocked("get_crossdb · empty", "")
+			}
+			m.mu.Unlock()
+			m.emitSnapshot()
 		case desc := <-m.batchCh:
-			return desc, true, nil
+			m.finishTransferWait()
+			return []TransferChunkDescriptor{desc}, nil
 		}
 	}
 }

@@ -126,7 +126,9 @@ func (s *Store) ReconcileLastSeen(id model.ID, last string) {
 	if g.Unread != 0 || g.Left || g.LastSelf || g.LastSkipUnread || g.LastRecalled || g.LastE2EE || g.IsE2EE || g.IsOA || g.LastSenderID == "" || g.LastSenderID == "0" || g.LastClientID == "" || g.previewEnd != 0 || s.isSendToMeLocked(id) {
 		return
 	}
-	if compareMsgID(g.LastID, s.clearedMsgID[id]) <= 0 || compareMsgID(g.latestGlobal(), s.replayAfter[id]) <= 0 {
+	// The saved delivery cursor may equal this preview even if the user
+	// never opened it. Only an actual local or remote read supersedes last.
+	if compareMsgID(g.LastID, s.clearedMsgID[id]) <= 0 {
 		return
 	}
 	g.Unread = 1

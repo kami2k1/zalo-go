@@ -73,7 +73,11 @@ func installGroups(s *inbox.Store, n int) {
 	query = ""
 	unread = false
 	infoOpen = false
-	s.Select(0)
+	if live {
+		s.Select(-1)
+	} else {
+		s.Select(0)
+	}
 	groups.refresh()
 }
 func (g *groupView) refresh() {

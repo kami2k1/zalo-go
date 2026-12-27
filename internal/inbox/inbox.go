@@ -112,6 +112,17 @@ type threadStatusWatermark struct {
 	seenMaxTS      int64
 }
 
+type statusIdentity struct {
+	identity
+	space byte
+}
+
+const (
+	serverMessageID byte = iota
+	cloudMessageID
+	clientMessageID
+)
+
 type Store struct {
 	sink                Sink
 	writer              sync.Mutex
@@ -122,7 +133,7 @@ type Store struct {
 	seenReactMsgIDs     map[string]struct{}
 	seenReactOrder      []string
 	pendingReactEchoes  map[string]time.Time
-	statuses            map[identity]DeliveryStatus
+	statuses            map[statusIdentity]DeliveryStatus
 	threadWatermarks    map[model.ID]threadStatusWatermark
 	pendingOAFlags      map[model.ID]oaFlagsState
 	mu                  sync.Mutex
@@ -686,29 +697,15 @@ func (s *Store) Bind(c *zalo.Client) func() {
 		}
 	})
 	deliveredOff := c.Handle.OnDelivered(func(_ context.Context, v event.Delivered) {
-		targetMsgID := v.MsgID
-		if targetMsgID.IsEmpty() || targetMsgID == "0" {
-			targetMsgID = model.ID(v.CliMsgID)
-		}
-		if targetMsgID.IsEmpty() && v.Timestamp <= 0 {
-			return
-		}
 		id := receiptThreadIDForClient(c, v.ConvID, v.IsGroup)
 		if !id.IsEmpty() {
-			s.MarkStatusUpTo(id, targetMsgID, v.Timestamp, StatusDelivered)
+			s.ApplyReceipt(id, v.MsgID, v.CliMsgID, v.GlobalOnly, v.Timestamp, StatusDelivered)
 		}
 	})
 	seenOff := c.Handle.OnSeen(func(_ context.Context, v event.Seen) {
-		targetMsgID := v.MsgID
-		if targetMsgID.IsEmpty() || targetMsgID == "0" {
-			targetMsgID = model.ID(v.CliMsgID)
-		}
-		if targetMsgID.IsEmpty() && v.Timestamp <= 0 {
-			return
-		}
 		id := receiptThreadIDForClient(c, v.ConvID, v.IsGroup)
 		if !id.IsEmpty() {
-			s.MarkStatusUpTo(id, targetMsgID, v.Timestamp, StatusSeen)
+			s.ApplyReceipt(id, v.MsgID, v.CliMsgID, v.GlobalOnly, v.Timestamp, StatusSeen)
 		}
 	})
 	return func() {
@@ -739,7 +736,19 @@ func receiptThreadID(convID model.ID, isGroup bool) model.ID {
 // MarkStatus records a monotonic delivery status transition for a message and
 // forwards it to an optional StatusSink.
 func (s *Store) MarkStatus(id, msg model.ID, status DeliveryStatus) {
-	s.MarkStatusUpTo(id, msg, 0, status)
+	s.markStatus(id, msg, 0, status, serverMessageID, false)
+}
+
+// ApplyReceipt keeps client IDs and cloud pagination IDs exact. Only an
+// original msgId can advance the conversation's server read cursor.
+func (s *Store) ApplyReceipt(id, msg model.ID, client string, globalOnly bool, ts int64, status DeliveryStatus) {
+	if msg != "" && msg != "0" && globalOnly {
+		s.markStatus(id, msg, 0, status, cloudMessageID, false)
+	} else if (msg == "" || msg == "0") && client != "" && client != "0" {
+		s.markStatus(id, model.ID(client), 0, status, clientMessageID, false)
+	} else {
+		s.MarkStatusUpTo(id, msg, ts, status)
+	}
 }
 
 // MarkStatusUpTo records a monotonic delivery/seen status transition for msg
@@ -747,6 +756,10 @@ func (s *Store) MarkStatus(id, msg model.ID, status DeliveryStatus) {
 // outgoing messages automatically reflect Delivered/Seen even when only the
 // newest msgId or timestamp was pushed by the server.
 func (s *Store) MarkStatusUpTo(id, msg model.ID, ts int64, status DeliveryStatus) {
+	s.markStatus(id, msg, ts, status, serverMessageID, true)
+}
+
+func (s *Store) markStatus(id, msg model.ID, ts int64, status DeliveryStatus, space byte, cumulative bool) {
 	if s == nil || id.IsEmpty() || status == StatusNone || len(msg) > 128 {
 		return
 	}
@@ -761,7 +774,7 @@ func (s *Store) MarkStatusUpTo(id, msg model.ID, ts int64, status DeliveryStatus
 	var persistID model.ID
 	var finalStatus DeliveryStatus
 	defer func() {
-		if persistID != "" && !msg.IsEmpty() && finalStatus != StatusNone {
+		if space == serverMessageID && persistID != "" && !msg.IsEmpty() && finalStatus != StatusNone {
 			if ss, ok := s.sink.(StatusSink); ok {
 				ss.SetStatus(persistID, msg.String(), finalStatus)
 			}
@@ -774,7 +787,7 @@ func (s *Store) MarkStatusUpTo(id, msg model.ID, ts int64, status DeliveryStatus
 
 	// Advance monotonic per-thread watermarks for Delivered/Seen even if slot
 	// has not registered yet (e.g. startup 518/519 offline receipts).
-	if status == StatusDelivered || status == StatusSeen {
+	if cumulative && (msg == "" || strings.Trim(msg.String(), "0123456789") == "") && (status == StatusDelivered || status == StatusSeen) {
 		if s.threadWatermarks == nil {
 			s.threadWatermarks = make(map[model.ID]threadStatusWatermark)
 		}
@@ -797,7 +810,8 @@ func (s *Store) MarkStatusUpTo(id, msg model.ID, ts int64, status DeliveryStatus
 				wmChanged = true
 			}
 		}
-		if status == StatusSeen && ts > wm.seenMaxTS {
+		// A receipt's arrival time may be later than a newer unread message.
+		if msg.IsEmpty() && status == StatusSeen && ts > wm.seenMaxTS {
 			wm.seenMaxTS = ts
 			wmChanged = true
 		}
@@ -815,10 +829,10 @@ func (s *Store) MarkStatusUpTo(id, msg model.ID, ts int64, status DeliveryStatus
 		return
 	}
 	if !msg.IsEmpty() {
-		key := identity{slot, msg}
-		if _, gone := s.recalled[key]; !gone {
+		key := statusIdentity{identity{slot, msg}, space}
+		if _, gone := s.recalled[key.identity]; !gone {
 			if s.statuses == nil {
-				s.statuses = make(map[identity]DeliveryStatus)
+				s.statuses = make(map[statusIdentity]DeliveryStatus)
 			}
 			prev := s.statuses[key]
 			next := MergeStatus(prev, status)
@@ -902,7 +916,7 @@ func (s *Store) rememberRecalled(i int, msg model.ID) {
 	s.recalled[key] = struct{}{}
 	delete(s.reactions, key)
 	delete(s.selfReactIcon, key)
-	delete(s.statuses, key)
+	delete(s.statuses, statusIdentity{key, serverMessageID})
 }
 
 func (s *Store) recalledMessage(i int, m Message) bool {
@@ -1557,78 +1571,57 @@ func quoteFallbackPreview(q model.QuoteData) string {
 	}
 }
 
-type journalEntryRef struct {
-	off int64
-	msg Message
-}
-
-func (j *journal) step(slot int, off int64) (recOff int64, msg Message, prev int64, ok bool, err error) {
-	le := binary.LittleEndian
-	for off >= 0 {
-		if off < j.end-j.limit || off >= j.end {
-			return -1, Message{}, -1, false, nil
-		}
-		pos := off % j.limit
-		if pos >= int64(len(j.buf)) {
-			return -1, Message{}, -1, false, errors.New("invalid history cursor")
-		}
-		h := j.buf[pos:]
-		if len(h) < headerBytes || int64(le.Uint64(h)) != off || int(le.Uint32(h[24:])) != slot {
-			return -1, Message{}, -1, false, errors.New("invalid history cursor")
-		}
-		p := int64(le.Uint64(h[8:]))
-		if h[32]&32 != 0 {
-			if p >= off {
-				return -1, Message{}, -1, false, errors.New("invalid superseded cursor")
-			}
-			off = p
-			continue
-		}
-		items, next, pageErr := j.page(slot, off, 1)
-		if pageErr != nil {
-			return -1, Message{}, -1, false, pageErr
-		}
-		if len(items) == 0 {
-			return -1, Message{}, -1, false, nil
-		}
-		return off, items[0], next, true, nil
-	}
-	return -1, Message{}, -1, false, nil
-}
-
 // insertOrdered inserts an older or equal-timestamp message into slot's RAM
 // journal chain in newest-first timestamp order without disturbing newer heads.
 // It returns both the updated chain tail (newTail) and the exact journal offset
 // of the inserted message (itemOff) so callers like Store.Echo never confuse
 // the newest head offset with the newly inserted entry.
-func (j *journal) insertOrdered(slot int, tail int64, m Message, keepExistingNewerOnTie bool) (newTail, itemOff int64, moved map[int64]int64, inserted, duplicate bool, err error) {
+func (j *journal) insertOrdered(slot int, tail int64, m Message, keepExistingNewerOnTie, trackOffsets bool) (newTail, itemOff int64, moved map[int64]int64, inserted, duplicate bool, err error) {
 	const maxRechain = MaxPage * 2
-	var newer []journalEntryRef
-	cur := tail
+	var records [maxRechain][]byte
+	count, size := 0, 0
 	anchor := int64(-1)
-	for cur >= 0 {
-		recOff, entry, prev, ok, stepErr := j.step(slot, cur)
+	for cur := tail; cur >= 0; {
+		rec, stepErr := j.nextRecord(slot, cur)
 		if stepErr != nil {
 			return tail, -1, nil, false, false, stepErr
 		}
-		if !ok {
-			anchor = -1
+		if rec.h == nil {
 			break
 		}
-		if m.ID != "" && entry.ID == m.ID {
+		if m.ID != "" && string(rec.h[rec.payload:rec.payload+int(rec.h[33])]) == m.ID {
 			return tail, -1, nil, false, true, nil
 		}
-		isNewer := entry.At > m.At || (keepExistingNewerOnTie && entry.At == m.At)
-		if !isNewer {
-			anchor = recOff
+		at := int64(binary.LittleEndian.Uint64(rec.h[16:]))
+		if at < m.At || (!keepExistingNewerOnTie && at == m.At) {
+			anchor = rec.off
 			break
 		}
-		if len(newer) >= maxRechain {
-			// Older than the recent RAM window; caller still persists to Sink.
+		if count == maxRechain {
+			// Older than the recent RAM window. The sink still gets the item.
 			return tail, -1, nil, false, false, nil
 		}
-		newer = append(newer, journalEntryRef{off: recOff, msg: entry})
-		cur = prev
+		records[count] = rec.h
+		size += len(rec.h)
+		count++
+		cur = rec.prev
+	}
+	// Re-link encoded records without converting every string to a Message
+	// and back. Copy before appending because the ring can wrap mid-move.
+	var saved []byte
+	if size > 0 {
+		if size > 64<<10 {
+			saved = make([]byte, 0, size)
+		} else {
+			if cap(j.scratch) < size {
+				j.scratch = make([]byte, 0, min(64<<10, max(4096, 2*size)))
+			}
+			saved = j.scratch[:0]
+		}
+		for _, h := range records[:count] {
+			saved = append(saved, h...)
+		}
+		defer clear(saved)
 	}
 	off, appErr := j.append(slot, anchor, m)
 	if appErr != nil {
@@ -1636,17 +1629,23 @@ func (j *journal) insertOrdered(slot int, tail int64, m Message, keepExistingNew
 	}
 	itemOff = off
 	curTail := off
-	if len(newer) > 0 {
-		moved = make(map[int64]int64, len(newer))
-		for k := len(newer) - 1; k >= 0; k-- {
-			j.supersede(slot, newer[k].off)
-			nextOff, reErr := j.append(slot, curTail, newer[k].msg)
-			if reErr != nil {
-				return curTail, itemOff, moved, true, false, reErr
-			}
-			moved[newer[k].off] = nextOff
-			curTail = nextOff
+	if count > 0 && trackOffsets {
+		moved = make(map[int64]int64, count)
+	}
+	for k := count - 1; k >= 0; k-- {
+		n := len(records[k])
+		size -= n
+		record := saved[size : size+n]
+		prevOff := int64(binary.LittleEndian.Uint64(record))
+		j.supersede(slot, prevOff)
+		nextOff, h := j.reserve(int64(n))
+		copy(h, record)
+		binary.LittleEndian.PutUint64(h, uint64(nextOff))
+		binary.LittleEndian.PutUint64(h[8:], uint64(curTail))
+		if trackOffsets {
+			moved[prevOff] = nextOff
 		}
+		curTail = nextOff
 	}
 	return curTail, itemOff, moved, true, false, nil
 }
@@ -1654,16 +1653,60 @@ func (j *journal) insertOrdered(slot int, tail int64, m Message, keepExistingNew
 func (s *Store) Add(v event.GroupMessage)      { s.add(v, true, false) }
 func (s *Store) Backfill(v event.GroupMessage) { s.add(v, false, false) }
 func (s *Store) add(v event.GroupMessage, notify, echo bool) {
-	s.ingest(v, notify, echo, false, "")
+	s.ingest(v, ingestOptions{notify: notify, echo: echo})
 }
 
 // Replay counts only new arrivals relative to a known cursor. Ordinary
 // history pages and first-time previews without a read boundary stay silent.
 func (s *Store) Replay(v event.GroupMessage, cursor string) bool {
-	return s.ingest(v, false, false, true, cursor)
+	return s.ingest(v, ingestOptions{replay: true, cursor: cursor})
 }
 
-func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor string) (accepted bool) {
+// PageReplay coalesces UI changes for one worker reading missing rows checked
+// against committed history. Each message still releases the snapshot lock
+// before disk I/O. Live messages keep their own immediate wakeups.
+type PageReplay struct {
+	store    *Store
+	interval time.Duration
+	next     time.Time
+	pending  bool
+}
+
+func (s *Store) NewPageReplay(interval time.Duration) *PageReplay {
+	return &PageReplay{store: s, interval: interval}
+}
+
+func (b *PageReplay) ReplayPage(page []event.GroupMessage, cursor string) int {
+	added := 0
+	for _, v := range page {
+		if b.store.ingest(v, ingestOptions{replay: true, cursor: cursor, checkedPage: true}) {
+			added++
+		}
+	}
+	if added > 0 {
+		b.pending = true
+		if now := time.Now(); !now.Before(b.next) {
+			b.Publish()
+			b.next = now.Add(b.interval)
+		}
+	}
+	return added
+}
+
+func (b *PageReplay) Publish() {
+	if b.pending {
+		b.pending = false
+		b.store.change()
+	}
+}
+
+type ingestOptions struct {
+	notify, echo, replay, checkedPage bool
+	cursor                            string
+}
+
+func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) {
+	notify, echo, replay, cursor := opt.notify, opt.echo, opt.replay, opt.cursor
 	// Backpressure applies to ingestion only. UI snapshots never wait for disk.
 	s.writer.Lock()
 	defer s.writer.Unlock()
@@ -1759,7 +1802,7 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 	if olderInsert {
 		var moved map[int64]int64
 		var inserted, dup bool
-		off, itemOff, moved, inserted, dup, e = s.history.insertOrdered(i, g.tail, ringItem, !notify)
+		off, itemOff, moved, inserted, dup, e = s.history.insertOrdered(i, g.tail, ringItem, !notify, len(s.echoes) > 0)
 		if dup {
 			s.stats.Duplicates++
 			return
@@ -1824,7 +1867,9 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 	g.Received++
 	alreadyCleared := false
 	if replay && !item.Expired && !v.IsE2EE && !isSendToMe && v.UIDFrom != "" && v.UIDFrom != "0" {
-		if prev := s.replayAfter[g.ID]; prev != "" && (cursor == "" || compareMsgID(prev, cursor) > 0) {
+		// A resumed page has an explicit lower boundary and has already
+		// been checked against disk. The startup head may lie above a gap.
+		if prev := s.replayAfter[g.ID]; prev != "" && (cursor == "" || !opt.checkedPage && compareMsgID(prev, cursor) > 0) {
 			cursor = prev
 		}
 		// Cloud paging uses globalMsgId. PC clearUnreads.lastMsgId (and
@@ -1889,7 +1934,9 @@ func (s *Store) ingest(v event.GroupMessage, notify, echo, replay bool, cursor s
 		badge = s.checkpoint(g)
 	}
 	s.stats.Accepted++
-	s.change()
+	if !opt.checkedPage {
+		s.change()
+	}
 	return true
 }
 func (s *Store) Select(i int) { s.SelectAndRead(i) }
@@ -1973,16 +2020,11 @@ func compareMsgID(a, b string) int {
 	if b == "" {
 		return 1
 	}
-	au, aErr := strconv.ParseUint(a, 10, 64)
-	bu, bErr := strconv.ParseUint(b, 10, 64)
-	if aErr == nil && bErr == nil {
-		if au < bu {
-			return -1
+	if strings.Trim(a, "0123456789") == "" && strings.Trim(b, "0123456789") == "" {
+		a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+		if len(a) != len(b) {
+			return len(a) - len(b)
 		}
-		if au > bu {
-			return 1
-		}
-		return 0
 	}
 	return strings.Compare(a, b)
 }
@@ -2168,22 +2210,20 @@ func (s *Store) decorate(i int, page []Message) {
 			if people := s.reactionsForMessageLocked(i, page[n]); len(people) > 0 && !page[n].Recalled {
 				applyReactions(&page[n], people)
 			}
-			if !page[n].Recalled {
-				for _, rk := range s.reactionKeysForMessage(i, page[n]) {
-					if st, ok := s.statuses[rk]; ok {
+			if !page[n].Recalled && page[n].Self && !page[n].Expired {
+				for space, id := range [...]string{serverMessageID: m.ID, cloudMessageID: m.GlobalMsgID(), clientMessageID: m.ClientID} {
+					if st, ok := s.statuses[statusIdentity{identity{i, model.ID(id)}, byte(space)}]; ok {
 						page[n].Status = MergeStatus(page[n].Status, st)
 					}
 				}
-				if hasWM && page[n].Self && !page[n].Expired {
-					mid := page[n].GlobalMsgID()
-					if mid == "" {
-						mid = page[n].ID
-					}
-					if wm.seenMaxID != "" && mid != "" && compareMsgID(mid, wm.seenMaxID) <= 0 {
+				if hasWM {
+					mid := page[n].ID
+					numeric := mid != "" && mid != "0" && strings.Trim(mid, "0123456789") == ""
+					if wm.seenMaxID != "" && numeric && compareMsgID(mid, wm.seenMaxID) <= 0 {
 						page[n].Status = MergeStatus(page[n].Status, StatusSeen)
 					} else if wm.seenMaxTS > 0 && page[n].At > 0 && page[n].At <= wm.seenMaxTS {
 						page[n].Status = MergeStatus(page[n].Status, StatusSeen)
-					} else if wm.deliveredMaxID != "" && mid != "" && compareMsgID(mid, wm.deliveredMaxID) <= 0 {
+					} else if wm.deliveredMaxID != "" && numeric && compareMsgID(mid, wm.deliveredMaxID) <= 0 {
 						page[n].Status = MergeStatus(page[n].Status, StatusDelivered)
 					}
 				}

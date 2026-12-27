@@ -319,9 +319,6 @@ func messageInfo(m inbox.Message) {
 			selfID = online.c.SelfID()
 		}
 		best := inbox.MergeStatus(m.Status, deliveryStatusFromLabel(online.receipt(id, m.ID)))
-		if gid := m.GlobalMsgID(); gid != "" && gid != m.ID {
-			best = inbox.MergeStatus(best, deliveryStatusFromLabel(online.receipt(id, gid)))
-		}
 		best = inbox.MergeStatus(best, online.threadReceiptStatus(id, m))
 		receiptStatus = labelFromDeliveryStatus(best)
 		detail = online.activity.byMessage[receiptKey{id, model.ID(m.ID)}]

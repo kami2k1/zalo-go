@@ -459,6 +459,13 @@ type TransferSnapshot struct {
 	ImportedCommitted bool              `json:"importedCommitted"`
 	AckSent           bool              `json:"ackSent"`
 	MobileStatus      int               `json:"mobileStatus,omitempty"`
+	MobileConfirmed   bool              `json:"mobileConfirmed,omitempty"`
+	LastControlEvent  string            `json:"lastControlEvent,omitempty"`
+	LastControlAtMS   int64             `json:"lastControlAtMs,omitempty"`
+	LastControlCode   string            `json:"lastControlCode,omitempty"`
+	WaitStartedMS     int64             `json:"waitStartedMs,omitempty"`
+	WaitDeadlineMS    int64             `json:"waitDeadlineMs,omitempty"`
+	CrossDBPending    bool              `json:"crossDbPending,omitempty"`
 	StatusLabel       string            `json:"statusLabel"`
 	ErrorCode         TransferErrorCode `json:"errorCode,omitempty"`
 	ErrorDetail       string            `json:"errorDetail,omitempty"`
@@ -1526,6 +1533,7 @@ type PhoneTransferConfig struct {
 	Codec            TransferPackageCodec
 	UploadChunkSize  int
 	ConfirmTimeout   time.Duration
+	ReceiveTimeout   time.Duration
 	OnSnapshotChange func(TransferSnapshot)
 }
 
@@ -1577,6 +1585,7 @@ type PhoneTransferManager struct {
 	codec                TransferPackageCodec
 	uploadChunkSize      int
 	confirmTimeout       time.Duration
+	receiveTimeout       time.Duration
 	onSnapshotChange     func(TransferSnapshot)
 	uiListener           func(TransferSnapshot)
 	uiDirty              bool
@@ -1606,6 +1615,18 @@ type PhoneTransferManager struct {
 	sync2Engine           *ZProtoSyncEngine
 	mobileStatus          int
 	mobileIdle            bool
+	mobileConfirmed       bool
+	waitLimit             time.Time
+	waitPaused            time.Duration
+	waitChanged           chan struct{}
+	lastControlEvent      string
+	lastControlAt         time.Time
+	lastControlCode       string
+	waitStarted           time.Time
+	waitDeadline          time.Time
+	requestStarted        time.Time
+	crossDBPending        bool
+	transferTrace         []transferTraceEntry
 	bannerDismissed       bool
 	lastWakeAt            time.Time
 	totalChunks           int
@@ -1639,10 +1660,6 @@ func NewPhoneTransferManager(cfg PhoneTransferConfig) *PhoneTransferManager {
 	if chunkSize <= 0 || chunkSize > MaxTransferChunkBytes {
 		chunkSize = DefaultBackupUploadChunkLen
 	}
-	confirmTimeout := cfg.ConfirmTimeout
-	if confirmTimeout <= 0 {
-		confirmTimeout = 2 * time.Minute
-	}
 	pcName := cfg.PCName
 	if pcName == "" {
 		pcName, _ = os.Hostname()
@@ -1658,7 +1675,8 @@ func NewPhoneTransferManager(cfg PhoneTransferConfig) *PhoneTransferManager {
 		store:            cfg.Store,
 		codec:            cfg.Codec,
 		uploadChunkSize:  chunkSize,
-		confirmTimeout:   confirmTimeout,
+		confirmTimeout:   cfg.ConfirmTimeout,
+		receiveTimeout:   cfg.ReceiveTimeout,
 		onSnapshotChange: cfg.OnSnapshotChange,
 		state:            TransferIdle,
 		domain:           DomainPhoneTransferPackage,
@@ -2014,9 +2032,20 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 	}
 	// Pure observer sheet: closing via ×, Esc, outside click, tab switch, or
 	// "Thu gọn" ONLY hides this sheet and NEVER cancels the background sync!
-	d := newSheet(title, nil)
+	d := sheet
+	if d == nil || d != transferStatusSheetRef || transferStatusSheetManager != mgr {
+		d = newSheet(title, nil)
+	} else {
+		d.title = title
+		clear(d.rows)
+		d.rows = d.rows[:0]
+	}
 	transferStatusSheetRef = d
 	transferStatusSheetManager = mgr
+	transferStatusNextTick = time.Time{}
+	if isActiveTransferState(snap.State) && snap.WaitDeadlineMS > 0 {
+		transferStatusNextTick = time.Now().Add(time.Second)
+	}
 
 	switch {
 	case isActiveTransferState(snap.State):
@@ -2024,6 +2053,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		d.add("icon-outline-sync", headline, detail, nil)
 		d.rows[0].progressPercent = transferBarPercent(snap)
 		addTransferCounters(d, snap)
+		addTransferTraceButton(d, mgr, snap)
 		d.add("Chevron_Down_24_Line", "Thu gọn", "Đồng bộ vẫn tiếp tục khi đóng cửa sổ này", func() {
 			transferStatusSheetRef = nil
 			dismissSheet()
@@ -2074,6 +2104,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		}
 		d.add("Check_Circle_24_Filled", doneTitle, doneDesc, nil)
 		addTransferCounters(d, snap)
+		addTransferTraceButton(d, mgr, snap)
 		d.add("Backup_24_Line", "Đồng bộ từ điện thoại", "Chọn Tự động, V1 hoặc V2", func() { openPhoneProtocolSheet(mgr, phoneSyncManual) })
 		d.add("Close_24_Line", "Đóng", "", func() {
 			mgr.SetBannerDismissed(true)
@@ -2107,6 +2138,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		}
 		d.add("Warning_Circle_24_Line", errHeadline, snap.StatusLabel, nil)
 		addTransferCounters(d, snap)
+		addTransferTraceButton(d, mgr, snap)
 		d.add("icon-outline-sync", retryAction, retryDetail, retryFn)
 		if snap.Mode != ModePCBackupUpload {
 			d.add("Backup_24_Line", "Chọn phiên bản", "Tự động, V1 hoặc V2", func() { openPhoneProtocolSheet(mgr, phoneSyncManual) })
@@ -2133,9 +2165,12 @@ func bindBackgroundTransferUIListener(n *network, mgr *PhoneTransferManager) {
 	}
 	mgr.setUIListener(func(_ TransferSnapshot) {
 		mgr.mu.Lock()
+		wake := !mgr.uiDirty
 		mgr.uiDirty = true
 		mgr.mu.Unlock()
-		wakeUI()
+		if wake {
+			wakeUI()
+		}
 	})
 }
 
@@ -2179,8 +2214,9 @@ func startPhoneTransferWithHint(mgr *PhoneTransferManager, mode TransferMode, so
 	mgr.uiPhoneSyncSourceSet = true
 	mgr.mu.Unlock()
 	go func() {
-		bgCtx, stop := context.WithTimeout(startCtx, 15*time.Minute)
-		defer stop()
+		// The session owns cancellation. Each confirm, batch and download has
+		// its own deadline. A total cutoff could interrupt a healthy import.
+		bgCtx := startCtx
 		effectiveMode := mode
 		var snap TransferSnapshot
 		var err error
@@ -2416,6 +2452,13 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 		ImportedCommitted: m.importedCommitted,
 		AckSent:           m.ackSent,
 		MobileStatus:      m.mobileStatus,
+		MobileConfirmed:   m.mobileConfirmed,
+		LastControlEvent:  m.lastControlEvent,
+		LastControlAtMS:   transferMillis(m.lastControlAt),
+		LastControlCode:   m.lastControlCode,
+		WaitStartedMS:     transferMillis(m.waitStarted),
+		WaitDeadlineMS:    transferMillis(m.waitDeadline),
+		CrossDBPending:    m.crossDBPending,
 		StatusLabel:       transferStatusLabel(m.state, m.errCode),
 		ErrorCode:         m.errCode,
 		ErrorDetail:       m.errDetail,
@@ -2450,7 +2493,7 @@ func transferFriendlyError(code TransferErrorCode) string {
 	case TransferErrConfirmTimeout:
 		return "Chưa nhận được xác nhận. Hãy mở Zalo trên điện thoại và thử lại."
 	case TransferErrReceiveTimeout:
-		return "Đã hết thời gian chờ dữ liệu. Hãy giữ Zalo mở trên điện thoại và thử lại."
+		return "Đã hết thời gian chờ gói dữ liệu từ điện thoại."
 	case TransferErrV1Format:
 		return "Đã nhận gói V1 nhưng máy này chưa hỗ trợ định dạng đó. Hãy chọn V2."
 	case TransferErrDecryptFailed:
@@ -2810,6 +2853,7 @@ func (m *PhoneTransferManager) wakeUpMobileOnIdle(syncID string) {
 		return
 	}
 	m.lastWakeAt = now
+	m.traceLocked("WS 592 · wake_up_mobile", "")
 	m.mu.Unlock()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -2854,7 +2898,7 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				return
 			}
 			status, ok := parseSyncFlexibleInt(ev.Status)
-			if !ok {
+			if !ok || status < MobileStatusActive || status > MobileStatusMasterDeviceLogout {
 				return
 			}
 			m.mu.Lock()
@@ -2862,22 +2906,18 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				m.mu.Unlock()
 				return
 			}
+			m.recordControlLocked("transfer_sync2", act, strconv.Itoa(status))
 			statusChanged := m.mobileStatus != status
 			m.mobileStatus = status
 			syncID := firstTransferNonEmpty(ev.SyncID, m.sessionID)
-			idleChanged := false
+			wasIdle := m.mobileIdle
 			switch status {
 			case MobileStatusIdle:
-				if !m.mobileIdle {
-					m.mobileIdle = true
-					idleChanged = true
-				}
+				m.setMobileIdleLocked(true)
 			case MobileStatusActive, MobileStatusConfirmed, MobileStatusBypassConfirmed:
-				if m.mobileIdle {
-					m.mobileIdle = false
-					idleChanged = true
-				}
+				m.setMobileIdleLocked(false)
 			}
+			idleChanged := wasIdle != m.mobileIdle
 			m.sendConfirmationLocked(status)
 			m.mu.Unlock()
 			if idleChanged || statusChanged {
@@ -2920,6 +2960,7 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				if code == 0 {
 					code = ev.ErrorCode
 				}
+				m.recordControlLocked("transfer_sync2", act, strconv.Itoa(code))
 				m.sendBatchErrorLocked(&TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("mobile batch error %d", code)})
 				m.mu.Unlock()
 				return
@@ -2949,6 +2990,7 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				EncryptedKey: ev.EncryptedKey,
 			})
 			if queued {
+				m.recordControlLocked("transfer_sync2", act, "")
 				m.mobileIdle = false
 				if m.state == TransferWaitingConfirm || m.state == TransferRequesting {
 					m.mobileStatus = MobileStatusConfirmed
@@ -2979,12 +3021,14 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				code = ev.Code
 			}
 			if code == 0 && ev.Message == "" && (ev.Status == 1 || ev.Status == 2) {
-				m.mobileIdle = ev.Status == 2
+				m.recordControlLocked("transfer_sync2", act, strconv.Itoa(ev.Status))
+				m.setMobileIdleLocked(ev.Status == 2)
 				m.mu.Unlock()
 				m.emitSnapshot()
 				return
 			}
 			if code != 0 || ev.Message != "" {
+				m.recordControlLocked("transfer_sync2", act, strconv.Itoa(code))
 				m.sendBatchErrorLocked(&TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("mobile transfer_error %d: %s", code, ev.Message)})
 			}
 			m.mu.Unlock()
@@ -3026,7 +3070,9 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				m.mu.Unlock()
 				return
 			}
+			m.recordControlLocked("syncmsgmb", act, strconv.Itoa(action))
 			m.mobileStatus = mapped
+			m.mobileIdle = false
 			m.sendConfirmationLocked(mapped)
 			m.mu.Unlock()
 			m.emitSnapshot()
@@ -3111,6 +3157,7 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				FromSyncMsgInfo: true,
 			})
 			if queued {
+				m.recordControlLocked("syncmsgmb", act, "")
 				m.mobileIdle = false
 				if m.state == TransferWaitingConfirm || m.state == TransferRequesting {
 					m.mobileStatus = MobileStatusConfirmed
@@ -3120,12 +3167,12 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 			m.mu.Unlock()
 		case "transfer_error":
 			var ev struct {
-				PCName    string `json:"pc_name"`
-				PublicKey string `json:"public_key"`
-				ErrorCode int    `json:"error_code"`
-				Code      int    `json:"errorCode"`
-				Status    int    `json:"status"`
-				Message   string `json:"message"`
+				PCName    string          `json:"pc_name"`
+				PublicKey string          `json:"public_key"`
+				ErrorCode int             `json:"error_code"`
+				Code      int             `json:"errorCode"`
+				Status    json.RawMessage `json:"status"`
+				Message   string          `json:"message"`
 			}
 			if json.Unmarshal(data, &ev) != nil {
 				return
@@ -3135,17 +3182,24 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				m.mu.Unlock()
 				return
 			}
+			// The PC checks active/idle before interpreting this event as
+			// a transfer failure. Some mobile clients include a message too.
+			if status, ok := parseSyncFlexibleInt(ev.Status); ok && (status == 1 || status == 2) {
+				changed := m.mobileIdle != (status == 2) || m.lastControlEvent != "syncmsgmb/transfer_error" || m.lastControlCode != strconv.Itoa(status)
+				m.recordControlLocked("syncmsgmb", act, strconv.Itoa(status))
+				m.mobileIdle = status == 2
+				m.mu.Unlock()
+				if changed {
+					m.emitSnapshot()
+				}
+				return
+			}
 			code := ev.ErrorCode
 			if code == 0 {
 				code = ev.Code
 			}
-			if code == 0 && ev.Message == "" && (ev.Status == 1 || ev.Status == 2) {
-				m.mobileIdle = ev.Status == 2
-				m.mu.Unlock()
-				m.emitSnapshot()
-				return
-			}
 			if code != 0 || ev.Message != "" {
+				m.recordControlLocked("syncmsgmb", act, strconv.Itoa(code))
 				m.sendBatchErrorLocked(&TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("mobile syncmsgmb transfer_error %d: %s", code, ev.Message)})
 			}
 			m.mu.Unlock()
@@ -3228,10 +3282,30 @@ func (m *PhoneTransferManager) sendConfirmationLocked(status int) {
 	if m.confirmCh == nil {
 		return
 	}
+	// Only one confirmation is needed per request. Active/idle heartbeats
+	// and "awaiting confirmation" must never crowd out the user's decision.
+	if status == MobileStatusConfirmed || status == MobileStatusBypassConfirmed {
+		if m.mobileConfirmed {
+			return
+		}
+		m.mobileConfirmed = true
+	} else if mobileTransferError(status) == nil {
+		return
+	}
 	select {
 	case m.confirmCh <- status:
 	default:
+		if err := mobileTransferError(status); err != nil {
+			m.sendBatchErrorLocked(err)
+		}
 	}
+}
+
+func (m *PhoneTransferManager) recordControlLocked(actType, act, code string) {
+	m.lastControlEvent = actType + "/" + act
+	m.lastControlCode = code
+	m.lastControlAt = time.Now()
+	m.traceLocked(m.lastControlEvent, code)
 }
 
 // RunPhoneTransfer executes the full phone-transfer or PC-backup-restore state
@@ -3327,6 +3401,7 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 	m.lastWakeAt = time.Time{}
 	m.mobileStatus = 0
 	m.mobileIdle = false
+	m.resetTransferTraceLocked()
 	m.bannerDismissed = false
 	m.rawUID = ""
 	m.totalChunks = 0
@@ -3414,31 +3489,9 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 			if opts.IsRetry {
 				retry = 1
 			}
-			crossRaw, crossErr := m.api.GetCrossDB(runCtx, map[string]any{
-				"sync_session": opts.SyncSession, "pc_name": m.pcName, "nretry": retry,
-			})
-			if len(m.batchCh) == 0 {
-				if crossErr != nil {
-					// The mobile sender may publish syncmsg_info/upload_batch just
-					// after GetCrossDB rejects an early request. Give that push a
-					// bounded chance to win before surfacing a network failure.
-					pushCtx, stopPushWait := context.WithTimeout(runCtx, min(m.confirmTimeout, 2*time.Second))
-					defer stopPushWait()
-					if desc, ok, waitErr := m.waitForTransferBatch(pushCtx); waitErr == nil && ok {
-						chunks = []TransferChunkDescriptor{desc}
-					} else {
-						return m.abortWithError(ctx, &TransferError{Code: TransferErrNetwork, Message: "GetCrossDB failed", Err: crossErr})
-					}
-				} else {
-					var returnedID string
-					chunks, returnedID, err = parseChunksFromResponse(crossRaw, sessionID, m.selfID, pubPEM)
-					if err != nil {
-						return m.abortWithError(ctx, err)
-					}
-					if returnedID != sessionID {
-						return m.abortWithError(ctx, &TransferError{Code: TransferErrPayloadInvalid, Message: "GetCrossDB returned a different session"})
-					}
-				}
+			chunks, err = m.waitForCrossDB(runCtx, opts.SyncSession, sessionID, pubPEM, retry)
+			if err != nil {
+				return m.abortWithError(ctx, err)
 			}
 		}
 
@@ -3609,12 +3662,14 @@ func (m *PhoneTransferManager) Cancel(ctx context.Context, reason string) (resul
 		defer cancelTimeout()
 		switch mode {
 		case ModePhoneTransferV1:
+			m.traceCall("cancel_pull_mobile_msg")
 			_, serverErr = m.api.CancelPullMobileMsg(cancelCtx, map[string]any{
 				"pc_name":    m.pcName,
 				"public_key": pubKey,
 				"imei":       m.imei,
 			})
 		case ModePhoneTransferV2:
+			m.traceCall("WS 591 · cancel")
 			_, serverErr = m.api.SendSyncCommand(cancelCtx, WSCmdSyncAckDeleteSession, map[string]any{
 				"data": map[string]any{
 					"syncId":   sessionID,
@@ -4196,6 +4251,7 @@ func (m *PhoneTransferManager) requestTransferChunks(ctx context.Context, mode T
 		if opts.IsRetry {
 			isRetry = 1
 		}
+		m.traceCall("pull_mobile_msg")
 		raw, err := m.api.PullMobileMsg(ctx, map[string]any{
 			"pc_name":     m.pcName,
 			"public_key":  pubPEM,
@@ -4328,16 +4384,18 @@ func parseChunksFromResponse(raw json.RawMessage, sessionID string, fallbackAcco
 }
 
 func (m *PhoneTransferManager) waitForMobileConfirm(ctx context.Context) error {
-	timer := time.NewTimer(m.confirmTimeout)
+	deadline := m.beginTransferWait(ctx, true)
+	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return &TransferError{Code: TransferErrCancelled, Message: "cancelled while waiting for mobile confirm", Err: ErrTransferCancelled}
+			return transferWaitError(ctx, true)
 		case <-timer.C:
-			return &TransferError{Code: TransferErrConfirmTimeout, Message: "timed out waiting for mobile confirmation"}
+			return transferWaitError(ctx, true)
 		case status := <-m.confirmCh:
 			if status == MobileStatusConfirmed || status == MobileStatusBypassConfirmed {
+				m.finishTransferWait()
 				return nil
 			}
 			if err := mobileTransferError(status); err != nil {
@@ -4787,6 +4845,7 @@ func (m *PhoneTransferManager) requestSyncV2Session(ctx context.Context, session
 		"ver":    zalo.SyncV2ProtocolVersion,
 		"ussidx": ussIdx,
 	}
+	m.traceCall("WS 590 · request_sync")
 	raw, err := m.api.RequestTransferSyncV2(ctx, map[string]any{
 		"reqId": reqID,
 		"data":  reqData,
@@ -4901,6 +4960,7 @@ func (m *PhoneTransferManager) runSyncV2Flow(ctx context.Context, opts PhoneTran
 			m.batchCh = make(chan TransferChunkDescriptor, 512)
 			m.batchErrCh = make(chan error, 8)
 			m.mobileStatus, m.mobileIdle, m.lastWakeAt = 0, false, time.Time{}
+			m.resetTransferSignalsLocked()
 			m.totalChunks = 0
 			m.sync2USSIdx = ussIdx
 			m.sync2DBType = "message"
@@ -5397,17 +5457,20 @@ func (m *PhoneTransferManager) resolveSessionKey(encryptedKey string) ([]byte, e
 func (m *PhoneTransferManager) sendCompletionACK(ctx context.Context, mode TransferMode, sessionID, pubPEM string, mediaSyncActions []any) error {
 	switch mode {
 	case ModePhoneTransferV1:
+		m.traceCall("delete_mobile_snapshot")
 		if _, err := m.api.DeleteMobileSnapshot(ctx, map[string]any{
 			"public_key": pubPEM,
 			"imei":       m.imei,
 		}); err != nil {
 			return err
 		}
+		m.traceCall("confirm_sync_msg")
 		return m.api.ConfirmSyncMsg(ctx, map[string]any{
 			"imei":   m.imei,
 			"syncId": sessionID,
 		})
 	case ModePhoneTransferV2:
+		m.traceCall("WS 591 · completed")
 		if _, err := m.api.SendSyncCommand(ctx, WSCmdSyncAckDeleteSession, map[string]any{
 			"data": map[string]any{
 				"syncId":   sessionID,
@@ -5467,6 +5530,9 @@ func (m *PhoneTransferManager) transition(st TransferState) {
 	if m.state == TransferCancelling || m.state == TransferCancelled {
 		m.mu.Unlock()
 		return
+	}
+	if st == TransferRequesting {
+		m.requestStarted = time.Now()
 	}
 	m.state = st
 	m.mu.Unlock()
@@ -5554,12 +5620,14 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 		defer cancel()
 		switch mode {
 		case ModePhoneTransferV1:
+			m.traceCall("cancel_pull_mobile_msg")
 			_, _ = m.api.CancelPullMobileMsg(abortCtx, map[string]any{
 				"pc_name":    m.pcName,
 				"public_key": pubKey,
 				"imei":       m.imei,
 			})
 		case ModePhoneTransferV2:
+			m.traceCall("WS 591 · abort")
 			reason := SyncDisposeError
 			if code == TransferErrCancelled {
 				reason = SyncDisposeUserCancel

@@ -473,7 +473,9 @@ func decodeUnreadLastSeen(raw json.RawMessage) ([]unreadLastSeenInfo, error) {
 		if !ok {
 			continue
 		}
-		lastMsgID := model.ID(field(row, "lastMsgId", "msgId"))
+		// Only lastMsgId is a clear-unread cursor. The event's own msgId
+		// does not prove the conversation was opened on another device.
+		lastMsgID := model.ID(field(row, "lastMsgId"))
 		if !validID(lastMsgID) {
 			continue
 		}
@@ -530,7 +532,18 @@ func fetchUnreadLastSeen(ctx context.Context, c *zalo.Client, threadIDs []model.
 		if err != nil {
 			return out, err
 		}
-		out = append(out, batch...)
+		requested := make(map[model.ID]bool, len(gSlice)+len(uSlice))
+		for _, id := range gSlice {
+			requested[model.ID(id)] = true
+		}
+		for _, id := range uSlice {
+			requested[model.ID("u"+id)] = true
+		}
+		for _, item := range batch {
+			if requested[item.ThreadID] {
+				out = append(out, item)
+			}
+		}
 		gi, ui = gEnd, uEnd
 	}
 	return out, nil
@@ -762,17 +775,18 @@ func (n *network) unreadReconcileIDs(rows []inbox.Row, order []int) []model.ID {
 	return append(ids, previews...)
 }
 
-func (n *network) reconcileStoredUnread(s *inbox.Store) {
+func (n *network) reconcileStoredUnread(s *inbox.Store) error {
 	rows, order, _ := s.Snapshot(nil, nil)
 	ids := n.unreadReconcileIDs(rows, order)
 	if len(ids) == 0 {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(n.ctx, 15*time.Second)
 	defer cancel()
 	// A later batch can fail after the server acknowledged earlier batches.
-	seen, _ := fetchUnreadLastSeen(ctx, n.c, ids)
+	seen, err := fetchUnreadLastSeen(ctx, n.c, ids)
 	for _, item := range seen {
 		s.ReconcileLastSeen(item.ThreadID, item.LastMsgID.String())
 	}
+	return err
 }

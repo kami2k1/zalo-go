@@ -223,6 +223,7 @@ type network struct {
 	search            *historySearch
 	pins              map[model.ID]bool
 	restore           model.ID
+	passiveRestore    model.ID // restored automatically, not opened by the user yet
 	checkRev          uint64
 	before            inbox.Message
 	newer             bool
@@ -233,6 +234,7 @@ type network struct {
 	overflowBefore    map[string]string
 	reloadSheet       *deskSheet
 	reloadDisplayed   *reloadProgress
+	reloadQueued      bool
 	recentChecked     sync.Map // group ID -> last server check in this login
 	preloading        bool
 	preloadAgain      bool
@@ -934,6 +936,10 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 		n.listenCalls()
 		n.listenLiveAlerts(addSub)
 		n.listenActivity()
+		var receiptStore *inbox.Store
+		if groups != nil {
+			receiptStore = groups.store
+		}
 		addSub(c.Handle.OnTyping(func(_ context.Context, _ event.Typing) {
 			if !n.closed.Load() {
 				wakeUI()
@@ -947,15 +953,11 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			if !v.IsGroup && !strings.HasPrefix(v.ConvID.String(), "g") {
 				tid = directThreadID(c, v.ConvID, true)
 			}
-			targetID := v.MsgID
-			if targetID.IsEmpty() || targetID == "0" {
-				targetID = model.ID(v.CliMsgID)
+			if !v.GlobalOnly && (v.MsgID != "" && v.MsgID != "0" || v.CliMsgID == "") {
+				n.recordThreadStatusWatermark(tid, v.MsgID, v.Timestamp, delivered, v.DeliveredUIDs)
 			}
-			if tid != "" && (!targetID.IsEmpty() || v.Timestamp > 0) {
-				n.recordThreadStatusWatermark(tid, targetID, v.Timestamp, delivered, v.DeliveredUIDs)
-				if groups != nil && groups.store != nil {
-					groups.store.MarkStatusUpTo(tid, targetID, v.Timestamp, inbox.StatusDelivered)
-				}
+			if receiptStore != nil {
+				receiptStore.ApplyReceipt(tid, v.MsgID, v.CliMsgID, v.GlobalOnly, v.Timestamp, inbox.StatusDelivered)
 			}
 			wakeUI()
 		}))
@@ -967,15 +969,11 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			if !v.IsGroup && !strings.HasPrefix(v.ConvID.String(), "g") {
 				tid = directThreadID(c, v.ConvID, true)
 			}
-			targetID := v.MsgID
-			if targetID.IsEmpty() || targetID == "0" {
-				targetID = model.ID(v.CliMsgID)
+			if !v.GlobalOnly && (v.MsgID != "" && v.MsgID != "0" || v.CliMsgID == "") {
+				n.recordThreadStatusWatermark(tid, v.MsgID, v.Timestamp, readByPeer, v.SeenUIDs)
 			}
-			if tid != "" && (!targetID.IsEmpty() || v.Timestamp > 0) {
-				n.recordThreadStatusWatermark(tid, targetID, v.Timestamp, readByPeer, v.SeenUIDs)
-				if groups != nil && groups.store != nil {
-					groups.store.MarkStatusUpTo(tid, targetID, v.Timestamp, inbox.StatusSeen)
-				}
+			if receiptStore != nil {
+				receiptStore.ApplyReceipt(tid, v.MsgID, v.CliMsgID, v.GlobalOnly, v.Timestamp, inbox.StatusSeen)
 			}
 			wakeUI()
 		}))
@@ -1147,12 +1145,24 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			if n.closed.Load() {
 				return
 			}
+			// Mobile requests have real deadlines. A blocked SDL loop or a
+			// full UI queue must not delay a matching confirmation or batch.
+			// Login prompts and unrelated controls still belong to the UI.
+			if mgr := existingPhoneTransferForNetwork(n); mgr != nil {
+				if v.ActType == "syncmsgmb" || v.ActType == "transfer_sync2" {
+					mgr.HandleSyncState(v)
+					return
+				}
+				if api, ok := mgr.api.(*zaloTransferAPI); ok && api.ResolveSyncStateReply(v) {
+					return
+				}
+			}
 			v.Raw = cloneBoundedRaw(v.Raw)
 			select {
 			case n.syncStates <- v:
+				wakeUI()
 			default:
 			}
-			n.signalUpdate("")
 		}))
 		addSub(c.Handle.OnQueueOverflow(func(_ context.Context, v event.QueueOverflow) {
 			if n.closed.Load() {
@@ -1741,6 +1751,7 @@ func (n *network) refreshPreviews() {
 		return
 	}
 	n.preloadAgain = false
+	n.reloadQueued = false
 	n.preloading = true
 	n.publishReload(reloadProgress{stage: "Đang tải tin mới từ máy chủ"})
 	n.ensureCloudOfMe(groups.store)

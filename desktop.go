@@ -386,15 +386,8 @@ func desktopClickOpts(x, y, clicks int, shift bool) bool {
 		if contactsOnly {
 			return true
 		}
-		if clicks == 2 && !globalSearch.active && multiWindowEnabled() {
-			if i, overMore := convRowMoreHit(x, y); i >= 0 && !overMore {
-				choose(i)
-				if groups != nil && i < len(groups.rows) {
-					openPopoutChat(groups.rows[i].ID)
-				}
-				return true
-			}
-		}
+		// Let the normal row handler select on single and double clicks.
+		// Opening a separate window requires the menu or Ctrl+Shift+O.
 	}
 
 	if !chatVisible {

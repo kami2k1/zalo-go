@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,6 +101,156 @@ func TestPreloadRecoversColdAndNewGroupsOutsideRequestWindow(t *testing.T) {
 	}
 }
 
+func TestOfflineReloadDoesNotMarkUnopenedMessagesSeen(t *testing.T) {
+	testSocialState(t)
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.SetSink(a)
+	s.Describe("51", "Nhóm chưa mở", 2)
+	s.Add(unreadFixture("51", 500))
+	if s.Stats().Unread != 1 {
+		t.Fatalf("fixture unread=%d, want 1", s.Stats().Unread)
+	}
+
+	var paths []string
+	last := 499
+	c := newSyncP2Client(t, "100", "999", func(r *http.Request) (*http.Response, error) {
+		paths = append(paths, r.URL.Path)
+		switch r.URL.Path {
+		case "/api/preloadconvers/get-last-msgs":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupMsgs":[]}}`), nil
+		case "/api/preloadconvers/get-last-seen":
+			return syncP2JSONResp(r, 200, fmt.Sprintf(`{"error_code":0,"data":{"clearUnreadInfo":[
+				{"idTo":"51","isGroup":1,"lastMsgId":"%d"},
+				{"idTo":"51","isGroup":1,"msgId":"501"},
+				{"idTo":"51","isGroup":1,"lastMsgId":"999","type":2,"sct":1},
+				{"idTo":"52","isGroup":1,"lastMsgId":"999"}
+			]}}`, last)), nil
+		}
+		t.Fatalf("F5 sent an unexpected request to %s", r.URL.Path)
+		return nil, errors.New("unexpected route")
+	})
+	n := &network{ctx: t.Context(), c: c, archive: a}
+	defer n.close()
+	if !n.reloadMessages(s, a, nil) {
+		t.Fatalf("reload failed: %+v", n.reloadProgress.Load())
+	}
+	if s.Stats().Unread != 1 {
+		t.Fatalf("unopened message was marked seen during reload: unread=%d", s.Stats().Unread)
+	}
+	if len(paths) != 2 || paths[1] != "/api/preloadconvers/get-last-seen" {
+		t.Fatalf("unexpected reload requests: %v", paths)
+	}
+	s.Add(unreadFixture("52", 501))
+	if s.Stats().Unread != 2 {
+		t.Fatal("unsolicited server clear leaked outside the requested batch")
+	}
+	last = 500
+	if !n.reloadMessages(s, a, nil) || s.Stats().Unread != 0 {
+		t.Fatal("confirmed remote read did not reach both requested conversations")
+	}
+}
+
+func TestReloadRetainsMessagesAndReportsMissingReadCursors(t *testing.T) {
+	testSocialState(t)
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.SetSink(a)
+	s.Backfill(event.GroupMessage{GroupID: "u31", Message: model.Message{MsgID: "600", IDTo: "100", UIDFrom: "31", CliMsgID: "900", TimestampMS: 3000, Content: "old"}})
+	c := newSyncP2Client(t, "100", "999", func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/preloadconvers/get-last-msgs":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"msgs":[{"msgId":"601","uidFrom":"31","idTo":"100","cliMsgId":"901","ts":4000,"msgType":"webchat","content":"new"}]}}`), nil
+		case "/api/preloadconvers/get-last-seen":
+			return syncP2JSONResp(r, 200, `{"error_code":42,"error_message":"unavailable"}`), nil
+		}
+		t.Fatalf("unexpected request %s", r.URL.Path)
+		return nil, errors.New("unexpected request")
+	})
+	n := &network{ctx: t.Context(), c: c, archive: a}
+	defer n.close()
+	if n.reloadMessages(s, a, nil) {
+		t.Fatal("unknown read cursors reported as full success")
+	}
+	p := n.reloadProgress.Load()
+	if !p.complete || !p.seenPending || p.added != 1 || p.failed != 0 || s.Stats().Unread != 1 {
+		t.Fatalf("read failure discarded a message: %+v %+v", p, s.Stats())
+	}
+	n.showReloadSheet()
+	defer dismissSheet()
+	for _, r := range sheet.rows {
+		if strings.Contains(r.detail, "get-last-seen") {
+			return
+		}
+	}
+	t.Fatal("read status failure not shown")
+}
+
+func TestOfflineReloadLongHistoryYieldsAndContinuesPastTwentyPages(t *testing.T) {
+	testSocialState(t)
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.SetSink(a)
+	for _, id := range []model.ID{"51", "52"} {
+		s.Backfill(unreadFixture(id, 500))
+	}
+	var long, short int
+	c := newSyncP2Client(t, "100", "999", func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/preloadconvers/get-last-msgs":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupMsgs":[
+				{"idTo":"51","msgId":"525","globalMsgId":"9525","uidFrom":"9","ts":525,"content":"long"},
+				{"idTo":"52","msgId":"501","globalMsgId":"9501","uidFrom":"9","ts":501,"content":"short"}
+			]}}`), nil
+		case "/api/preloadconvers/get-last-seen":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"clearUnreadInfo":[]}}`), nil
+		case "/api/cm/getrecentv2":
+			params := decryptSyncP2QueryParams(t, r)
+			if params["groupId"] == "52" || params["grid"] == "52" {
+				short++
+				if long > offlinePagesPerTurn {
+					t.Fatalf("short history blocked for %d pages", long)
+				}
+				return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupId":"52","groupMsgs":[],"hasMore":false}}`), nil
+			}
+			if long > 25 || long > 0 && fmt.Sprint(params["globalMsgId"]) != fmt.Sprint(9526-long) {
+				t.Fatalf("stale or repeated cursor on page %d", long+1)
+			}
+			mid := 525 - long
+			long++
+			return syncP2JSONResp(r, 200, fmt.Sprintf(`{"error_code":0,"data":{"groupId":"51","groupMsgs":[
+				{"idTo":"51","msgId":"%d","globalMsgId":"%d","uidFrom":"9","ts":%d,"content":"history"}
+			],"lastMsgId":"%d","hasMore":true}}`, mid, 9000+mid, mid, 9000+mid)), nil
+		}
+		t.Fatalf("unexpected route %s", r.URL.Path)
+		return nil, errors.New("unexpected request")
+	})
+	n := &network{ctx: t.Context(), c: c, archive: a}
+	defer n.close()
+	if !n.reloadMessages(s, a, nil) || long != 26 || short != 1 || s.Stats().Unread != 26 {
+		t.Fatalf("long=%d short=%d unread=%d progress=%+v", long, short, s.Stats().Unread, n.reloadProgress.Load())
+	}
+	var work offlineWork
+	if err := a.readSetting(offlineWorkKey, &work); err != nil || len(work.Groups) != 0 {
+		t.Fatalf("finished work still pending: %+v %v", work, err)
+	}
+}
+
 func TestOfflineRestartRecoversUnopenedGroupsAndResumes(t *testing.T) {
 	testSocialState(t)
 	root := t.TempDir()
@@ -182,6 +333,9 @@ func TestOfflineRestartRecoversUnopenedGroupsAndResumes(t *testing.T) {
 			if !first && (p.total != 1 || p.added != 1 || p.failed != 0) {
 				t.Fatalf("resume %+v", p)
 			}
+			if !first && s.Stats().Unread != 4 {
+				t.Fatalf("resume lost an unread message below the restored head: %+v", s.Stats())
+			}
 			if err := ar.Flush(); err != nil {
 				t.Fatal(err)
 			}
@@ -229,8 +383,13 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 	resetSettingsProfP5TestState(t)
 	oldSheetRef, oldManager := transferStatusSheetRef, transferStatusSheetManager
 	defer func() { transferStatusSheetRef, transferStatusSheetManager = oldSheetRef, oldManager }()
+	oldTick, hidden, minimized := transferStatusNextTick, windowHidden, windowMinimized
+	defer func() { transferStatusNextTick, windowHidden, windowMinimized = oldTick, hidden, minimized }()
 	W, H = 1100, 800
 	initSDL(true)
+	// A hidden SDL renderer is used for screenshots. Exercise the same
+	// scheduling path as a visible desktop window.
+	windowHidden, windowMinimized = false, false
 	defer shutdown()
 	defer closeSettingsModal()
 	save := func(label string) {
@@ -250,6 +409,12 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 			if sheet == nil || !strings.Contains(sheet.rows[0].detail, "4 tin") {
 				t.Fatal("missing F5 count")
 			}
+			n.publishReload(reloadProgress{stage: "Đang tải bù lịch sử nhóm", received: 12356, added: 12354, done: 14, total: 60, pages: 249})
+			n.offlineReceived.Store(398)
+			n.updateReloadSheet()
+			fill(0, 0, W, H, theme.bg)
+			sheet.draw()
+			save("sync-history")
 			dismissSheet()
 			clickHit := func(id string) {
 				t.Helper()
@@ -321,6 +486,42 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 			if !strings.Contains(sheet.rows[0].title, "không thành công") {
 				t.Fatal("transport error not visible")
 			}
+			m.mu.Lock()
+			m.setStateLocked(TransferReceiving, TransferErrNone, "")
+			m.mobileConfirmed = true
+			m.waitStarted = time.Now().Add(-156 * time.Second)
+			m.waitDeadline = m.waitStarted.Add(10 * time.Minute)
+			if mode == ModePhoneTransferV1 {
+				m.recordControlLocked("syncmsgmb", "user_confirm", "1")
+				m.crossDBPending = true
+			} else {
+				m.recordControlLocked("transfer_sync2", "transfer_status", "4")
+			}
+			m.mu.Unlock()
+			openPhoneTransferStatusSheet(m)
+			prev := sheet
+			sheet.hoverRow = 4
+			transferStatusNextTick = time.Now().Add(-time.Millisecond)
+			if !refreshPhoneTransferUI(n) || prev != sheet || sheet.hoverRow != 4 || len(sheet.rows) < 7 ||
+				!strings.Contains(sheet.rows[0].detail, "đóng gói") || strings.Contains(sheet.rows[0].title, "%") ||
+				!strings.Contains(sheet.rows[2].title, "Còn") || !strings.Contains(sheet.rows[3].title, "Tín hiệu cuối") {
+				t.Fatalf("waiting timer: same=%v hover=%d rows=%d hidden=%v next=%v head=%q detail=%q", prev == sheet, sheet.hoverRow, len(sheet.rows), windowHidden, transferStatusNextTick, sheet.rows[0].title, sheet.rows[0].detail)
+			}
+			sheet.hoverRow = -1
+			fill(0, 0, W, H, theme.bg)
+			sheet.draw()
+			save("sync-pack-" + transferProtocol(mode))
+			m.mu.Lock()
+			m.setStateLocked(TransferFailed, TransferErrReceiveTimeout, "")
+			m.mu.Unlock()
+			openPhoneTransferStatusSheet(m)
+			if !transferStatusNextTick.IsZero() || !strings.Contains(sheet.rows[2].title, "10:00") {
+				t.Fatal("failed transfer kept ticking or hid the wait limit")
+			}
+			fill(0, 0, W, H, theme.bg)
+			sheet.draw()
+			save("sync-timeout-" + transferProtocol(mode))
+			m.finishTransferWait()
 			// Check the live transport callback while the read is in progress.
 			// A server without Content-Length must never produce a guessed %.
 			for _, total := range []int64{2 << 20, 0} {
@@ -350,6 +551,137 @@ func TestSyncButtonsSDLChooseProtocolsAndShowReception(t *testing.T) {
 			dismissSheet()
 		}()
 	}
+}
+
+func TestOfflineNewHeadWhileResumingGap(t *testing.T) {
+	testSocialState(t)
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	// 502..503 were received on the previous run. A crash before the
+	// next page checkpoint can leave 502 on disk and in a retried page.
+	prior := inbox.NewPrivate()
+	prior.SetSink(a)
+	for _, mid := range []int{500, 502, 503} {
+		ev := unreadFixture("51", mid)
+		ev.GlobalMsgID = ev.MsgID
+		if mid == 500 {
+			prior.Backfill(ev)
+		} else {
+			prior.Replay(ev, "500")
+		}
+	}
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	prior.Close()
+	old := offlineWork{Groups: map[model.ID]offlineGroupGap{"51": {After: "500", Next: "503"}}}
+	if err := a.writeSetting(offlineWorkKey, old); err != nil {
+		t.Fatal(err)
+	}
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.SetSink(a)
+	if err := a.restoreDirectory(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Stats().Unread; got != 2 {
+		t.Fatalf("restored unread=%d", got)
+	}
+	calls := 0
+	c := newSyncP2Client(t, "100", "999", func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/preloadconvers/get-last-msgs":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupMsgs":[{"idTo":"51","msgId":"505","uidFrom":"9","ts":50500,"content":"newest"}]}}`), nil
+		case "/api/preloadconvers/get-last-seen":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"clearUnreadInfo":[]}}`), nil
+		case "/api/cm/getrecentv2":
+			req := decryptSyncP2QueryParams(t, r)
+			calls++
+			if calls == 1 && req["globalMsgId"] != "503" {
+				return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupId":"51","groupMsgs":[
+					{"idTo":"51","msgId":"505","uidFrom":"9","ts":50500,"content":"newest"},
+					{"idTo":"51","msgId":"504","uidFrom":"9","ts":50400,"content":"new"},
+					{"idTo":"51","msgId":"503","uidFrom":"9","ts":503,"content":"old head"}],"hasMore":true,"lastMsgId":"503"}}`), nil
+			}
+			if calls == 2 && req["globalMsgId"] == "503" {
+				return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupId":"51","groupMsgs":[
+					{"idTo":"51","msgId":"502","uidFrom":"9","ts":502,"content":"already archived"},
+					{"idTo":"51","msgId":"501","uidFrom":"9","ts":501,"content":"gap"},
+					{"idTo":"51","msgId":"500","uidFrom":"9","ts":500,"content":"old"}],"hasMore":false}}`), nil
+			}
+		}
+		return nil, errors.New("unexpected gap page")
+	})
+	n := &network{ctx: t.Context(), c: c, archive: a}
+	defer n.close()
+	ok := n.reloadMessages(s, a, nil)
+	p := n.reloadProgress.Load()
+	if !ok || calls != 2 || p.added != 3 || p.done != 1 || s.Stats().Unread != 5 {
+		t.Fatalf("new preview hid pending history or duplicate counted: calls=%d progress=%+v unread=%d", calls, p, s.Stats().Unread)
+	}
+	page, err := a.page(t.Context(), "51", inbox.Message{})
+	if err != nil || len(page) != 6 {
+		t.Fatalf("history length %d err=%v", len(page), err)
+	}
+}
+
+func TestReloadF5CoalescesRepeatedRequestsWhileLoading(t *testing.T) {
+	testSocialState(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	var calls atomic.Int32
+	first, release := make(chan struct{}), make(chan struct{})
+	c := newSyncP2Client(t, "100", "999", func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/preloadconvers/get-last-msgs" {
+			if calls.Add(1) == 1 {
+				close(first)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"groupMsgs":[]}}`), nil
+		}
+		return syncP2JSONResp(r, 200, `{"error_code":0,"data":{}}`), nil
+	})
+	s := inbox.NewPrivate()
+	defer s.Close()
+	installGroups(s, 4)
+	selected = -1
+	n := startNetwork(ctx, c, &wg)
+	online = n
+	defer func() { cancel(); n.close(); wg.Wait() }()
+	keyDown(1073741886, false)
+	select {
+	case <-first:
+	case <-time.After(3 * time.Second):
+		t.Fatal("F5 did not start")
+	}
+	prev := sheet
+	for range 8 {
+		keyDown(1073741886, false)
+	}
+	if !n.reloadQueued || !n.preloadAgain || sheet != prev || calls.Load() != 1 {
+		t.Fatal("duplicate F5 did not queue exactly one pass")
+	}
+	found := false
+	for _, r := range sheet.rows {
+		found = found || strings.Contains(r.title, "Đã nhận yêu cầu F5")
+	}
+	if !found {
+		t.Fatal("queued F5 was not visible")
+	}
+	n.lastPreload = time.Now().Add(-4 * time.Second)
+	close(release)
+	waitUntil(t, 4*time.Second, func() bool { n.tick(); return !n.preloading && !n.preloadAgain && calls.Load() >= 2 }, "queued F5 did not finish")
+	if calls.Load() != 2 || n.reloadQueued || sheet != prev {
+		t.Fatalf("calls=%d queued=%v", calls.Load(), n.reloadQueued)
+	}
+	dismissSheet()
 }
 
 func TestReloadNoFocusCanRefreshWithoutSelecting(t *testing.T) {

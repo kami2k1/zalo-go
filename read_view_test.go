@@ -175,6 +175,42 @@ func TestReadCursorIsNotCloudPagination(t *testing.T) {
 	}
 }
 
+func TestRestoredChatWaitsForUserInteractionBeforeSeen(t *testing.T) {
+	testSocialState(t)
+	w, sd, f, h, m, pc := win, sdlWindowLive, windowFocused, windowHidden, windowMinimized, popoutChats
+	defer func() {
+		win, sdlWindowLive, windowFocused, windowHidden, windowMinimized, popoutChats = w, sd, f, h, m, pc
+	}()
+	win, sdlWindowLive, windowFocused, windowHidden, windowMinimized, popoutChats = 1, true, true, false, false, nil
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.Describe("51", "Nhóm đã mở lần trước", 3)
+	n := &network{ctx: t.Context(), hidden: knownHiddenState(), drafts: map[model.ID]string{}, restore: "51"}
+	online, live = n, true
+	installGroups(s, 1)
+	restoreChatSelection(0)
+	s.Add(unreadFixture("51", 501))
+	groups.refresh()
+	hits = []messageHit{{y: top + networkBannerHeight() + 32, h: 30, m: inbox.Message{ID: "501", ThreadID: "51", ClientID: "1501"}}}
+	acknowledgeRestoredChatAt(navW+10, top+55)
+	if n.readPresentedChat() || s.Stats().Unread != 1 {
+		t.Fatal("startup or sidebar click acknowledged an unopened message")
+	}
+	if _, ok := n.focusedSeenView(); ok {
+		t.Fatal("queued receipt bypassed the automatic restore guard")
+	}
+	sheet = &deskSheet{}
+	acknowledgeRestoredChatAt(chatLeft()+10, top+55)
+	sheet = nil
+	if n.readPresentedChat() {
+		t.Fatal("covered chat was acknowledged")
+	}
+	acknowledgeRestoredChatAt(chatLeft()+10, top+networkBannerHeight()+55)
+	if !n.readPresentedChat() || s.Stats().Unread != 0 {
+		t.Fatal("interacting with a focused restored chat did not acknowledge its displayed head")
+	}
+}
+
 func TestReconcilePrioritizesAllUnreadAndKeepsSuccessfulBatches(t *testing.T) {
 	s := inbox.NewPrivate()
 	defer s.Close()
@@ -200,7 +236,9 @@ func TestReconcilePrioritizesAllUnreadAndKeepsSuccessfulBatches(t *testing.T) {
 	if len(ids) != 251 || ids[0] != "1051" || ids[50] != "1001" {
 		t.Fatalf("older unread threads missing or deprioritized: %v", ids)
 	}
-	n.reconcileStoredUnread(s)
+	if err := n.reconcileStoredUnread(s); err == nil {
+		t.Fatal("second batch failure was silently ignored")
+	}
 	if calls != 2 || s.Stats().Unread != 50 {
 		t.Fatalf("partial success lost: calls=%d unread=%d", calls, s.Stats().Unread)
 	}

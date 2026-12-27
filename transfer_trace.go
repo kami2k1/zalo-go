@@ -1,0 +1,68 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Keep a short in-memory trace of known operation names and numeric status
+// codes. Never include raw payloads, identities, tickets, URLs or error text.
+type transferTraceEntry struct {
+	at       time.Time
+	op, code string
+}
+
+func (m *PhoneTransferManager) traceLocked(op, code string) {
+	const limit = 24
+	last := len(m.transferTrace) - 1
+	if last >= 0 && m.transferTrace[last].op == op && m.transferTrace[last].code == code {
+		m.transferTrace[last].at = time.Now()
+		return
+	}
+	if len(m.transferTrace) == limit {
+		copy(m.transferTrace, m.transferTrace[1:])
+		m.transferTrace = m.transferTrace[:limit-1]
+	}
+	m.transferTrace = append(m.transferTrace, transferTraceEntry{time.Now(), op, code})
+}
+
+func (m *PhoneTransferManager) traceCall(op string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.traceLocked(op, "")
+}
+
+func (m *PhoneTransferManager) transferReport() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.snapshotLocked()
+	var b strings.Builder
+	fmt.Fprintf(&b, "Zalo Go · %s · %s\n", transferProtocol(s.Mode), s.State)
+	for _, e := range m.transferTrace {
+		fmt.Fprintf(&b, "%s %s", e.at.Format("15:04:05"), e.op)
+		if e.code != "" {
+			fmt.Fprintf(&b, " (%s)", e.code)
+		}
+		b.WriteByte('\n')
+	}
+	if s.WaitDeadlineMS > s.WaitStartedMS && s.WaitStartedMS > 0 {
+		fmt.Fprintf(&b, "wait_limit_ms=%d\n", s.WaitDeadlineMS-s.WaitStartedMS)
+	}
+	fmt.Fprintf(&b, "bytes=%d chunks=%d imported=%d", s.ReceivedBytes, s.ReceivedChunks, s.ImportedMessages)
+	if s.ErrorCode != TransferErrNone {
+		fmt.Fprintf(&b, "\nerror=%s", s.ErrorCode)
+	}
+	return b.String()
+}
+
+func addTransferTraceButton(d *deskSheet, mgr *PhoneTransferManager, s TransferSnapshot) {
+	if s.Mode != ModePhoneTransferV1 && s.Mode != ModePhoneTransferV2 {
+		return
+	}
+	d.add("Copy_24_Line", "Sao chép chẩn đoán", "Thời gian, lệnh, mã trạng thái và số byte", func() {
+		if copyText(mgr.transferReport()) {
+			notice("Đã sao chép chẩn đoán đồng bộ")
+		}
+	})
+}

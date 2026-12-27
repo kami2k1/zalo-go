@@ -34,6 +34,7 @@ func (m *PhoneTransferManager) reserveTransferStart(parent context.Context, mode
 	m.seenChunks = nil
 	m.mobileStatus = 0
 	m.mobileIdle = false
+	m.resetTransferTraceLocked()
 	m.bannerDismissed = false
 	m.mu.Unlock()
 	m.emitSnapshot()

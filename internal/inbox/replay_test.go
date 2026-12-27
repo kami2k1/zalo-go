@@ -7,6 +7,25 @@ import (
 	"github.com/kami2k1/zalo-api/model"
 )
 
+func TestSavedDeliveryBoundaryIsNotAReadReceipt(t *testing.T) {
+	s := NewPrivate()
+	defer s.Close()
+	s.SetReplayCursors(map[model.ID]string{"51": "9501"})
+	s.RestorePreview("51", "Nhóm", false, Message{ID: "501", GlobalID: "9501", ClientID: "41", UID: "12", At: 100, Text: "chưa mở"})
+	s.ReconcileLastSeen("51", "500")
+	if s.Stats().Unread != 1 {
+		t.Fatal("delivery on disk was mistaken for a read")
+	}
+	rows, _, _ := s.Snapshot(nil, nil)
+	if s.ReadDisplayed(0, rows[0]).ID != "51" {
+		t.Fatal("visible head could not be acknowledged")
+	}
+	s.ReconcileLastSeen("51", "500")
+	if s.Stats().Unread != 0 {
+		t.Fatal("older server cursor overrode a local read")
+	}
+}
+
 func TestRestoreUnreadRetainsCountBeyondReceiptWindow(t *testing.T) {
 	s := NewPrivate()
 	defer s.Close()

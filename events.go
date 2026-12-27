@@ -1023,6 +1023,7 @@ func choose(i int) {
 			online.resetTypingDebounce()
 		}
 		online.restore = ""
+		online.passiveRestore = ""
 	}
 	composerTyping.stopForSwitch()
 	closeAllComposerPopovers()
@@ -1216,6 +1217,7 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 	if networkBannerClick(x, y) {
 		return true
 	}
+	acknowledgeRestoredChatAt(x, y)
 	if groups != nil && desktopClickOpts(x, y, clicks, shift) {
 		return true
 	}
@@ -1589,6 +1591,10 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 		return menuKeyHandle(code, ctrl, shift, alt)
 	}
 	if sheet != nil {
+		if code == 1073741886 && !ctrl && !shift && !alt && online != nil && sheet == online.reloadSheet {
+			syncSelected()
+			return true
+		}
 		if activeCall != nil && sheet == activeCall.screen && !ctrl && !alt && floatingCallKey(code) {
 			return true
 		}
@@ -1633,6 +1639,10 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 			closeZCloudPopover()
 			navPopover = ""
 		}
+		return true
+	}
+	if groups != nil && code == 1073741886 && !ctrl && !shift && !alt {
+		syncSelected()
 		return true
 	}
 	// Global Screenshot shortcuts: honor custom settingsUI.prefs.HotkeyScreenshot* (defaults: Ctrl+Alt+S / Ctrl+Alt+A).
@@ -1812,6 +1822,9 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 		return true
 	}
 	if groups != nil && len(people) > 0 && selected >= 0 && (code == 1073741899 || code == 1073741902) {
+		if online != nil && mainChatExposed() {
+			online.passiveRestore = ""
+		}
 		if code == 1073741899 {
 			groups.scroll(3)
 		} else {
@@ -1952,10 +1965,6 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 			deleteLast(&findText)
 			inChatSearchState = inChatSearchIdle
 		}
-		return true
-	}
-	if groups != nil && code == 1073741886 {
-		syncSelected()
 		return true
 	}
 	if groups != nil && !mainPhotoOverlayOpen() && focus != "search" && !alt && (code == 1073741906 || code == 1073741905) {
@@ -2219,7 +2228,7 @@ func loop(done <-chan error, stay bool) {
 							online.restore = ""
 							break
 						}
-						choose(i)
+						restoreChatSelection(i)
 						dirty = true
 						break
 					}
@@ -2750,6 +2759,9 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			inChatSearchState = inChatSearchIdle
 		}
 		if online != nil {
+			if draft != before && mainChatExposed() {
+				online.passiveRestore = ""
+			}
 			if draft != before && canSendTyping() {
 				online.notifyTyping()
 			} else if strings.TrimSpace(draft) == "" {
@@ -3177,6 +3189,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 		if userStatusPopoverOpen() || bizToolsPopoverOpen() || zcloudPopoverOpen() {
 			break
 		}
+		acknowledgeRestoredChatAt(*mouseX, *mouseY)
 		switch currentNavTab() {
 		case TabContacts:
 			if globalSearch.active && *mouseX >= navW && *mouseX < navEnd && *mouseY >= titleH+searchH {

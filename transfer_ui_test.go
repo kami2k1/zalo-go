@@ -125,7 +125,8 @@ func TestTransferStatusChangeEmitsSnapshotWithoutIdleToggle(t *testing.T) {
 	mgr.setUIListener(func(TransferSnapshot) { changes++ })
 	mgr.HandleControlEvent("transfer_sync2", "transfer_status", []byte(`{"syncId":"ui-status","status":3,"fromDevice":0}`))
 	mgr.HandleControlEvent("transfer_sync2", "transfer_status", []byte(`{"syncId":"ui-status","status":4,"fromDevice":0}`))
-	if changes != 2 || mgr.Snapshot().MobileStatus != MobileStatusConfirmed {
+	snap := mgr.Snapshot()
+	if changes != 2 || snap.MobileStatus != MobileStatusConfirmed || snap.LastControlEvent != "transfer_sync2/transfer_status" || snap.LastControlAtMS == 0 {
 		t.Fatalf("status change snapshots=%d state=%+v", changes, mgr.Snapshot())
 	}
 }

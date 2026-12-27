@@ -1,16 +1,55 @@
 # Kiểm tra đồng bộ, cuộc gọi và chụp màn hình trên Windows
 
-**Bản mặc định trên Windows** là `native-20261220T151733Z`. Mở `dist/ZaloGo.cmd` hoặc `dist/windows/ZaloGo.exe`. Tệp `dist/ZaloGo.exe` ở thư mục trên là bản cũ. Các thay đổi nằm ở cả `zalo-go` và core `zalo-api`. Chưa có bằng chứng cho thấy quá trình làm sạch JS gây ra những lỗi này.
+**Bản mặc định trên Windows** chạy qua `dist/ZaloGo.cmd` hoặc `dist/windows/ZaloGo.exe`. Xem mã bản dựng và SHA-256 trong `dist/build.json`. Tệp `dist/ZaloGo.exe` ở thư mục trên là bản cũ. Các thay đổi nằm ở cả `zalo-go` và core `zalo-api`. Chưa có bằng chứng cho thấy quá trình làm sạch JS gây ra những lỗi này.
 
 ## Tải bù khi mở lại và theo dõi đồng bộ
 
 - Khi đăng nhập lại, core yêu cầu các sự kiện tiếp theo từ mốc đã lưu trên PC. Trước đây, nếu máy chủ thông báo một mốc mới hơn, core có thể nhảy qua các sự kiện trong thời gian PC tắt. Đối chiếu hàm `doGetOffline` trong `study/renderer/compact-app-pc.pretty.js` dòng 184019–184050.
 - Khi hàng đợi bị tràn, app giữ mốc trước khi tràn và đọc danh sách nhóm trong trường `grids` của `/api/conv/cm/grOfl`. Có thể đối chiếu với `getGroupHasMessageOffline` và `getGroupsHaveMessageOffline` trong tệp `main-startup.e7df64fe0566d4b30368.js` của bản PC.
-- Với nhóm có mốc cũ và tin mới hơn, app tải ngược đến mốc cũ kể cả khi người dùng chưa mở nhóm. Mỗi lượt tải tối đa 20 trang mỗi nhóm và dành 90 giây cho cả đợt tải lịch sử. App lưu phần còn thiếu vào kho mã hóa để tiếp tục khi nhấn **F5** hoặc đăng nhập lại. Tin riêng vẫn đi qua hàng đợi và danh sách tin mới. Lịch sử cũ hơn có thể cần đồng bộ từ điện thoại.
-- Nhấn **F5** để tải lại và xem bảng **Tin nhắn khi máy tắt**. Phần trăm ở đây tính theo số nhóm đã kiểm tra. Số tin nhận qua hàng đợi trong cả phiên được hiển thị riêng vì có thể trùng với tin tải từ lịch sử.
-- Vào **Cài đặt → Đồng bộ và sao lưu** để chọn trực tiếp **Tự động**, **V1** hoặc **V2**. Bảng đồng bộ điện thoại hiện lượng dữ liệu đã nhận, số gói và số tin đã lưu. Khi chưa có dữ liệu, bảng hiện 0 B. Phần trăm xuất hiện khi có đủ thông tin để tính hoặc khi hoàn tất.
+- **F5** gọi `get-last-msgs` và tải bù các nhóm có tin mới kể cả khi chưa mở. Với kho lịch sử trên máy, mỗi nhóm được tải tối đa 4 trang mỗi vòng rồi nhường lượt cho nhóm khác. Từng trang có 10 giây để phản hồi. Đợt tải lịch sử nhóm có 10 phút, sau đó app giữ mốc đã lưu để tiếp tục khi nhấn F5 hoặc đăng nhập lại. Nếu có tin mới trong khi còn trang dở, app tải phần mới rồi quay lại trang dở. Nhóm chưa có mốc cũ chỉ lấy trang đầu có dữ liệu. Tin riêng đi qua hàng đợi và danh sách tin mới.
+- Bảng **Tin nhắn khi máy tắt** tính phần trăm theo số nhóm đã tải xong. Số tin từ hàng đợi là tổng của cả phiên, có thể trùng với lịch sử. Bấm F5 khi bảng đang tải sẽ xếp thêm một lượt kiểm tra. Dòng báo lỗi cho biết bước nào chưa hoàn tất.
+- `get-last-seen` đối chiếu mốc đã đọc trên các thiết bị. Ứng dụng chỉ dùng `lastMsgId` của hội thoại đã hỏi, bỏ qua sự kiện hội thoại con. Khi khôi phục tab, ứng dụng chờ thao tác của người dùng và tin mới nhất xuất hiện trong cửa sổ có tiêu điểm trước khi ghi nhận đã đọc.
 
-Kiểm thử bản mặc định trên Windows có **693 bài đạt, 0 lỗi, 6 bài bỏ qua**. Ba bài kiểm tra tải bù, nút V1/V2 và F5 đều đạt thêm ba lượt liên tiếp. Máy chủ giả lập trả về hai nhóm chưa mở và cố ý làm lỗi một trang để kiểm tra tải tiếp sau khi mở lại kho. Nhật ký nằm ở `dist/review-loop/restart-final.log` và `dist/review-loop/restart-repeat.log`. Đã đối chiếu mã bản dựng và SHA-256 của EXE với `dist/build.json`, kiểm tra gói phát hành và giữ bản sao EXE cũ. Chưa thử với điện thoại hoặc tài khoản thật.
+## Đọc trạng thái đồng bộ điện thoại
+
+Mở **Cài đặt → Đồng bộ và sao lưu** để chọn **Tự động**, **V1** hoặc **V2**. Máy chủ có thể thay đổi thời hạn theo cấu hình tài khoản. Khi đã xác nhận nhưng còn 0 byte, điện thoại có thể đang đóng gói. Giao thức không báo phần trăm của bước này.
+
+| Bước | V1 | V2 |
+| --- | --- | --- |
+| Yêu cầu | `pull_mobile_msg`, mặc định chờ xác nhận 180 giây kể từ khi gửi | WS 590, mặc định chờ 600 giây theo nguồn thủ công hoặc tự động |
+| Điện thoại phản hồi | `syncmsgmb/user_confirm` có mã 1 hoặc 3 là đồng ý, 2 là bận, 0 là từ chối | `transfer_sync2/transfer_status` có mã 1 hoạt động, 2 tạm dừng, 3 chờ xác nhận, 4 xác nhận, 5 bỏ qua xác nhận, 6 từ chối, 7 hủy, 8 bận, 9 thiếu dung lượng, 10 đăng xuất |
+| Chuẩn bị gói | Sau khi đồng ý, bắt đầu thời hạn riêng mặc định 600 giây. Khi có vé, PC gọi `get_crossdb` và vẫn nhận `syncmsgmb/syncmsg_info` nếu truy vấn bị lỗi tạm thời hoặc chưa có gói | PC đợi `transfer_sync2/upload_batch`. Khi điện thoại báo tạm dừng, PC dùng WS 592 để yêu cầu tiếp tục. Thông báo lặp không gia hạn thời gian chờ |
+| Tải và lưu | Hiển thị số byte, số gói và số tin đã lưu. Khi biết tổng kích thước, hiển thị phần trăm của gói hiện tại | Hiển thị theo từng gói vì tổng số gói ở các phần tiếp theo có thể chưa xác định |
+
+**Sao chép chẩn đoán** lấy tối đa 24 sự kiện gần nhất trong bộ nhớ, kèm thời điểm, lệnh, mã số, giới hạn chờ nếu có và bộ đếm. Báo cáo bỏ qua nội dung tin, tên thiết bị, ID tài khoản, mã phiên, khóa, URL và nội dung lỗi thô. Nút này chỉ chép vào clipboard. Ứng dụng không tự gửi báo cáo.
+
+Giới hạn hiện tại của V1 là container `$zdb/ZDB4` cần addon native x86 chính thức. Khi app báo không hỗ trợ định dạng này, có thể chọn V2 nếu tài khoản cho phép. Lỗi định dạng xảy ra sau khi nhận gói và khác với hết thời gian chờ ở 0 byte.
+
+## Kiểm tra hiệu năng F5 trên Windows
+
+Với `GOWORK=off` và core công khai `34e798b`, bộ kiểm thử ứng dụng trên Windows có 758 bài đạt và 7 bài bỏ qua. 26 bài về đồng bộ, trạng thái đã đọc và mở cửa sổ riêng đều đạt thêm 4 lượt liên tiếp. Các ca này dùng dữ liệu giả lập và kho thử nghiệm. Chưa kiểm tra đồng bộ bằng điện thoại hoặc tài khoản thật.
+
+Đo ba lượt trên Core i3-10105F, mỗi lượt 25 nhóm × 10 trang × 50 tin. Máy chủ giả lập trả thêm 25 bản xem trước trùng với các trang lịch sử. Cả hai bản dùng kho SQLite mã hóa mới cho từng lượt và cùng bộ dữ liệu. Bản cũ là commit `2002f7d`. Bài đo trên bản cũ ghi lại số đếm sai để so sánh, còn bản mới yêu cầu đủ 12.500 tin duy nhất trên đĩa và đúng 12.500 tin chưa đọc.
+
+| Chỉ số | Bản cũ | Bản sửa |
+| --- | ---: | ---: |
+| Thời gian trung vị, không vẽ giao diện | 1,256 giây | 0,874 giây |
+| Thời gian trung vị, SDL phần mềm 1100 × 800 | 1,423 giây | 0,827 giây |
+| Số khung hình vẽ lại mỗi lượt SDL | 157–162 | 18–20 |
+| Tổng bộ nhớ cấp phát mỗi lượt SDL, trung vị | 872 MB | 115 MB |
+| Số tin chưa đọc sau mỗi lượt | 12.516 | 12.500 |
+
+Đây là số đo tải bù với dữ liệu cố định. Bộ nhớ cấp phát cộng dồn khác với RAM đang dùng. Số khung hình là số lần vẽ trong cả lượt. Kết quả không dự đoán phần trăm CPU của một tài khoản thật.
+
+Để chạy lại trên Windows, đặt SDL2.dll cạnh tệp kiểm thử như trong `build.ps1` rồi chạy trong thư mục dự án.
+
+```powershell
+$env:CGO_ENABLED = '0'
+$env:TEST_GPU = '1'
+$env:SDL_AUDIODRIVER = 'dummy'
+go test -c -o dist/reload-check.exe .
+& .\dist\reload-check.exe '-test.run=^$' '-test.bench=^BenchmarkOfflineReload(Archive|SDL)$' '-test.benchtime=1x' '-test.count=3' '-test.benchmem'
+```
 
 ## Kết quả theo từng lỗi
 
@@ -18,7 +57,9 @@ Kiểm thử bản mặc định trên Windows có **693 bài đạt, 0 lỗi, 6
 | --- | --- | --- |
 | Điện thoại yêu cầu đồng bộ sau đăng nhập nhưng PC im lặng | Core không chuyển tiếp thời điểm của từng sự kiện. App không dùng yêu cầu `transfer_after_login` để khởi động hoặc hiển thị đồng bộ. | Core giữ thời điểm sự kiện. App kiểm tra đúng máy, chọn yêu cầu mới nhất còn hạn 10 phút và truyền khóa tạm vào yêu cầu V1 hoặc V2. Khi không lưu lịch sử, app giải thích điều kiện còn thiếu. |
 | Không thấy cách chọn V1 hoặc V2 | Nút đồng bộ đi thẳng vào chế độ tự chọn. | Vào **Cài đặt → Đồng bộ và sao lưu → Đồng bộ ngay** để chọn **Tự động**, **Đồng bộ V2** hoặc **Đồng bộ V1**. App kiểm tra quyền sử dụng từng giao thức theo cấu hình máy chủ. Có thể đổi phiên bản sau khi thất bại. |
-| Khởi động lại mất dấu chưa đọc và mở nhóm không báo đã xem | Danh sách đã lưu thiếu số chưa đọc và mã tin mới nhất. Tin tải từ lịch sử không có yêu cầu báo đã xem như tin đến trực tiếp. Một số sự kiện xóa dấu chỉ áp dụng cho hội thoại con. | Lưu số chưa đọc trong kho mã hóa của từng tài khoản. Phân biệt tin mới nhận khi ngoại tuyến với lịch sử cũ. Đối chiếu dấu đã đọc ở tối đa 200 hội thoại gần đây. Chỉ gửi xác nhận cho tin khớp đang hiển thị trong cửa sổ có tiêu điểm, theo cài đặt riêng tư. Giữ yêu cầu để thử lại nếu gửi lỗi. |
+| Khởi động lại mất dấu chưa đọc và mở nhóm không báo đã xem | Mốc đã nhận có thể mới hơn mốc đã xem. Một số sự kiện xóa dấu chỉ áp dụng cho hội thoại con. | Lưu số chưa đọc theo từng tài khoản. Đối chiếu các hội thoại chưa đọc trước, sau đó kiểm tra thêm tối đa 200 hội thoại gần đây. Chỉ gửi xác nhận khi tin khớp đã hiển thị và cài đặt riêng tư cho phép. |
+| Tin gửi sau bị báo đã xem | Thời điểm nhận biên nhận có thể muộn hơn thời điểm gửi tin tiếp theo. Thành viên nhóm có thể đọc đến các tin khác nhau. | Ưu tiên mã tin gốc, chỉ dùng thời gian khi thiếu mã tin. Lưu mốc riêng từng thành viên và loại biên nhận từ chính tài khoản. |
+| Bấm nhanh làm tách cửa sổ chat | Nhấp đúp vào dòng hội thoại từng kích hoạt cửa sổ riêng. | Nhấp đúp vẫn chọn hội thoại. Dùng **Mở cửa sổ riêng** hoặc **Ctrl+Shift+O** để tách cửa sổ. |
 | Camera tắt trên UI nhưng đầu nhận có thể vẫn thấy trạng thái bật | Core có thể chụp trạng thái cũ rồi gửi sau 250 ms, ghi đè thao tác trong app. Đây là một lỗi thứ tự gửi đã xác định. Chưa tái hiện hình ảnh trên thiết bị nhận thật. | App điều phối việc gửi trạng thái mic và camera ngay từ lúc kết nối. Giữ chặn gói camera tại đầu gửi, dừng nguồn hình và bỏ khung chờ. Xử lý thêm khi chủ phòng tắt camera, tạm giữ và dừng chia sẻ. |
 | Chia sẻ màn hình mờ và thiếu lựa chọn âm thanh | Màn hình dùng cùng cấu hình nén với webcam. Giao diện chưa có lựa chọn thu âm thanh đầu ra. | Mã hóa riêng cho màn hình với H.264 tối đa 1920 × 1080, 24 khung/giây, tối đa 5,5 Mb/giây, giữ tỷ lệ và không phóng lớn nguồn nhỏ. Windows cho chọn chỉ hình hoặc kèm âm thanh hệ thống. |
 | Chụp màn hình bị co vào khung chat, khó chọn màn hình phụ | Bản cũ lấy màn hình chính rồi co ảnh về kích thước cửa sổ ứng dụng. | Trên Windows, cửa sổ chọn vùng phủ toàn bộ desktop. Có thể bắt đầu kéo trên màn hình bên trái, bên trên hoặc màn hình chính. Thanh công cụ theo màn hình đang chọn. Esc hoặc chuột phải để hủy. |
@@ -31,6 +72,9 @@ Kiểm thử bản mặc định trên Windows có **693 bài đạt, 0 lỗi, 6
 - Chụp vùng trên Windows vẫn chịu giới hạn ảnh hiện tại, tối đa 8192 pixel mỗi chiều và 24 triệu pixel cho toàn desktop. Linux giữ cách chọn vùng cũ và chưa có thu âm thanh hệ thống.
 
 ## Đối chiếu mã nguồn
+
+- Trong `compact-app-pc.pretty.js`, xem dòng 27840–27877 cho mã xác nhận V1, 341740–341746 cho hai thời hạn mặc định và 601794–601829 cho các lệnh V1. Bản `main-startup` dùng `getRequestBackupTimeout` để tính lại thời hạn khi vào `wait_for_backup`.
+- Xem thêm dòng 167711–167782 cho trạng thái chờ và tạm dừng V2, 385906–385926 cho mốc đã xem theo thành viên và 662296–662339 cho từng lô `get-last-seen`.
 
 - `study/renderer/compact-app-pc.pretty.js` dòng 27834–27838 kiểm tra tên sự kiện, khóa tạm và thiết bị nhận. Trong `app/resources/upstream-ui/pc-dist/lazy/main-startup.e7df64fe0566d4b30368.js`, hai hàm `getLatestValidTransferAfterLoginEvent` và `checkAndTriggerAutoSync` xử lý thời hạn và điều kiện tự động.
 - Cũng trong bản JS đã làm sạch, dòng 576302–576332 phân nhánh `clearUnreads` theo `type` và `sct`. Dòng 353947–353955 và 600663–600677 cho thấy lệnh 12006 gửi trạng thái mic/camera và lệnh 12064 gửi trạng thái chia sẻ.

@@ -1227,38 +1227,56 @@ func (a *archive) globalTag(m inbox.Message) []byte {
 }
 
 func (a *archive) redact(ctx context.Context, id model.ID, list []inbox.Message) error {
+	return a.inspectHistory(ctx, id, list, nil)
+}
+
+// The in-memory recent-ID window is bounded and resets at login. For an
+// interrupted F5 run also check committed original IDs before counting new
+// arrivals. A global-ID tombstone still wins, but a global-ID collision with
+// another message's original ID must not hide a legitimate new arrival.
+func (a *archive) inspectHistory(ctx context.Context, id model.ID, list []inbox.Message, stored map[string]bool) error {
 	if len(list) == 0 {
 		return nil
 	}
-	args := []any{a.tag(id.String())[:12:12]}
-	lookup := make(map[string][]int, len(list))
-	q := "SELECT mid FROM history WHERE thread=? AND hidden=1 AND mid IN ("
-	add := func(tag []byte, i int) {
-		if len(args) > 1 {
-			q += ","
-		}
-		q += "?"
+	args := make([]any, 1, 1+2*len(list))
+	args[0] = a.tag(id.String())[:12:12]
+	type match struct {
+		index    int
+		original bool
+	}
+	lookup := make(map[string][]match, len(list))
+	q := "SELECT mid,hidden FROM history WHERE thread=? AND "
+	if stored == nil {
+		q += "hidden=1 AND "
+	}
+	add := func(tag []byte, i int, original bool) {
 		args = append(args, tag)
-		lookup[string(tag)] = append(lookup[string(tag)], i)
+		lookup[string(tag)] = append(lookup[string(tag)], match{i, original})
 	}
 	for i, m := range list {
-		add(a.tag(m.ID), i)
+		add(a.tag(m.ID), i, true)
 		if tag := a.globalTag(m); tag != nil {
-			add(tag, i)
+			add(tag, i, false)
 		}
 	}
-	rows, e := a.reader().QueryContext(ctx, q+")", args...)
+	q += "mid IN (?" + strings.Repeat(",?", len(args)-2) + ")"
+	rows, e := a.reader().QueryContext(ctx, q, args...)
 	if e != nil {
 		return e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var mid []byte
-		if e = rows.Scan(&mid); e != nil {
+		var hidden int
+		if e = rows.Scan(&mid, &hidden); e != nil {
 			return e
 		}
-		for _, i := range lookup[string(mid)] {
-			list[i].Recall()
+		for _, hit := range lookup[string(mid)] {
+			if hidden != 0 {
+				list[hit.index].Recall()
+			} else if stored != nil && hit.original {
+				stored[list[hit.index].ID] = true
+			}
 		}
 	}
 	return rows.Err()

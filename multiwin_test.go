@@ -376,7 +376,8 @@ func TestMultiWinPopoutCapCascadeDedupAndEntrypoints(t *testing.T) {
 		t.Fatalf("Ctrl+Shift+O did not open u102 pop-out: len=%d", len(popoutChats))
 	}
 
-	// 5. Entrypoint 3: conversation-row double-click via desktopClickOpts opens u103.
+	// 5. A plain conversation-row double-click only selects the row. Pop-out
+	// creation is explicit through the context menu or Ctrl+Shift+O.
 	vis := visibleRows()
 	row2Pos := -1
 	for pos, slotIdx := range vis {
@@ -390,16 +391,16 @@ func TestMultiWinPopoutCapCascadeDedupAndEntrypoints(t *testing.T) {
 	}
 	clickX := navW + 80
 	clickY := convListTopY() + row2Pos*rowH + rowH/2
-	if !desktopClickOpts(clickX, clickY, 2, false) {
-		t.Fatal("double-click on conversation row was not handled by desktopClickOpts")
+	if !clickOpts(clickX, clickY, 2, false) || selected != vis[row2Pos] {
+		t.Fatalf("double-click did not select u103: slot=%d", selected)
 	}
-	if len(popoutChats) != 3 || findPopoutChatByThreadID("u103") == nil {
-		t.Fatalf("double-click did not open u103 pop-out: len=%d", len(popoutChats))
+	if len(popoutChats) != 2 || findPopoutChatByThreadID("u103") != nil {
+		t.Fatalf("double-click unexpectedly opened u103 pop-out: len=%d", len(popoutChats))
 	}
 
-	// 6. Open #4 and #5, then assert 6th is rejected cleanly with toast!
-	if openPopoutChat("u104") == nil || openPopoutChat("u105") == nil {
-		t.Fatalf("expected pop-outs 4 and 5 to open, got len=%d", len(popoutChats))
+	// 6. Open #3, #4 and #5 explicitly, then assert #6 is rejected cleanly.
+	if openPopoutChat("u103") == nil || openPopoutChat("u104") == nil || openPopoutChat("u105") == nil {
+		t.Fatalf("expected explicit pop-outs 3-5 to open, got len=%d", len(popoutChats))
 	}
 	toast = ""
 	if sixth := openPopoutChat("u106"); sixth != nil || len(popoutChats) != maxPopoutChatWindows {

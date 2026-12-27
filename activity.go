@@ -126,7 +126,7 @@ func (n *network) listenActivity() {
 		})
 	}))
 	a.unbind = append(a.unbind, n.c.Handle.OnDelivered(func(_ context.Context, v event.Delivered) {
-		if v.MsgID == "" && v.CliMsgID == "" {
+		if v.GlobalOnly || v.MsgID == "" && v.CliMsgID == "" {
 			return
 		}
 		id := activityID(v.ConvID, true)
@@ -142,7 +142,7 @@ func (n *network) listenActivity() {
 		})
 	}))
 	a.unbind = append(a.unbind, n.c.Handle.OnSeen(func(_ context.Context, v event.Seen) {
-		if v.MsgID == "" && v.CliMsgID == "" {
+		if v.GlobalOnly || v.MsgID == "" && v.CliMsgID == "" {
 			return
 		}
 		id := activityID(v.ConvID, true)

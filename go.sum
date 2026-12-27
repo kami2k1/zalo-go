@@ -31,12 +31,8 @@ github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+
 github.com/hajimehoshi/go-mp3 v0.3.4 h1:NUP7pBYH8OguP4diaTZ9wJbUbk3tC0KlfzsEpWmYj68=
 github.com/hajimehoshi/go-mp3 v0.3.4/go.mod h1:fRtZraRFcWb0pu7ok0LqyFhCUrPeMsGRSVop0eemFmo=
 github.com/hajimehoshi/oto/v2 v2.3.1/go.mod h1:seWLbgHH7AyUMYKfKYT9pg7PhUu9/SisyJvNTT+ASQo=
-github.com/kami2k1/zalo-api v0.0.0-20261222121931-300741a901e8 h1:pMtPDydWfJSNq0y0ALmukv33n0HQQxnqzcQB+oIhec4=
-github.com/kami2k1/zalo-api v0.0.0-20261222121931-300741a901e8/go.mod h1:VEbOJEek8p1iWKRCGtIEplyOqCeF2Jq+eTF1AsT5SLs=
-github.com/kami2k1/zalo-api v0.0.0-20261226225821-6bcb061b54fd h1:PCB0/0V7GM9gzqizm4diRiOMiwCjCbc+BuOgnXFcasY=
-github.com/kami2k1/zalo-api v0.0.0-20261226225821-6bcb061b54fd/go.mod h1:VEbOJEek8p1iWKRCGtIEplyOqCeF2Jq+eTF1AsT5SLs=
-github.com/kami2k1/zalo-api v0.0.0-20261226231146-672a05a1ce1a h1:mll2rsWLUKcF/SpNa8dLuHxxWH5UOxeBbOE3fMG+Uv4=
-github.com/kami2k1/zalo-api v0.0.0-20261226231146-672a05a1ce1a/go.mod h1:VEbOJEek8p1iWKRCGtIEplyOqCeF2Jq+eTF1AsT5SLs=
+github.com/kami2k1/zalo-api v0.0.0-20261227103633-34e798b2db7a h1:gCRUTpZanZj4euTLLAwnK9ChyfOsUfgM2y/g4VcXVK0=
+github.com/kami2k1/zalo-api v0.0.0-20261227103633-34e798b2db7a/go.mod h1:VEbOJEek8p1iWKRCGtIEplyOqCeF2Jq+eTF1AsT5SLs=
 github.com/klauspost/compress v1.20.1 h1:T7kKElXUMXrUJ2E9QhQhxFtcK5rPyLdsGZvdbLMPdiQ=
 github.com/klauspost/compress v1.20.1/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=

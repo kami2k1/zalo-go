@@ -3,7 +3,11 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 )
+
+// Owned by SDL, and scheduled only while the live status sheet is visible.
+var transferStatusNextTick time.Time
 
 func transferBarPercent(s TransferSnapshot) int {
 	if s.State == TransferReceiving && s.ChunkBytes > 0 {
@@ -49,12 +53,24 @@ func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, t
 		detail = "Đang chuẩn bị yêu cầu trên máy tính"
 	case TransferRequesting:
 		detail = "Đang liên hệ điện thoại. Hãy giữ Zalo mở."
+		if s.Mode == ModePhoneTransferV1 {
+			detail = "Đang liên hệ điện thoại · pull_mobile_msg"
+		} else if s.Mode == ModePhoneTransferV2 {
+			detail = "Đang liên hệ điện thoại · WS 590"
+		}
 	case TransferWaitingConfirm:
 		tone = "waiting"
-		detail = "Mở Zalo trên điện thoại và xác nhận yêu cầu đồng bộ"
+		detail = "Mở Zalo trên điện thoại và xác nhận yêu cầu"
 	case TransferReceiving:
 		if s.ReceivedChunks == 0 && s.ImportedMessages == 0 {
-			detail = "Đang chờ điện thoại gửi dữ liệu. Hãy giữ Zalo mở trên điện thoại"
+			detail = "Đang chờ điện thoại gửi dữ liệu"
+			if s.WaitDeadlineMS > 0 && s.MobileConfirmed {
+				title = "Đã xác nhận · Chờ gói dữ liệu"
+				detail = "Điện thoại có thể đang đóng gói tin nhắn"
+			} else if s.LastControlEvent == "syncmsgmb/syncmsg_info" || s.LastControlEvent == "transfer_sync2/upload_batch" {
+				title = "Đã có thông tin gói dữ liệu"
+				detail = "Đang kết nối để tải gói đầu tiên"
+			}
 		}
 	case TransferVerifying:
 		detail = "Đang kiểm tra gói dữ liệu đã nhận"
@@ -113,10 +129,12 @@ func refreshPhoneTransferUI(n *network) bool {
 	dirty := mgr.uiDirty
 	mgr.uiDirty = false
 	mgr.mu.Unlock()
-	if !dirty {
+	visible := sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == mgr
+	tick := visible && !windowHidden && !windowMinimized && !transferStatusNextTick.IsZero() && !time.Now().Before(transferStatusNextTick)
+	if !dirty && !tick {
 		return false
 	}
-	if sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == mgr {
+	if visible {
 		openPhoneTransferStatusSheet(mgr)
 	}
 	return true
@@ -148,11 +166,53 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 		count = fmt.Sprintf("Đang nhận gói %d · Đã lưu %d tin", s.ReceivedChunks+1, s.ImportedMessages)
 	} else if s.ReceivedBytes == 0 && s.ReceivedChunks == 0 && s.ImportedMessages == 0 {
 		count = "Chưa nhận được gói dữ liệu nào"
-		if isActiveTransferState(s.State) && (s.MobileStatus == MobileStatusConfirmed || s.MobileStatus == MobileStatusBypassConfirmed) {
-			count = "Điện thoại đã xác nhận · Đang chờ dữ liệu"
-		} else if s.ErrorCode == TransferErrReceiveTimeout && (s.MobileStatus == MobileStatusConfirmed || s.MobileStatus == MobileStatusBypassConfirmed) {
-			count = "Điện thoại đã xác nhận nhưng chưa gửi gói nào"
+		if s.ErrorCode == TransferErrReceiveTimeout && s.MobileConfirmed {
+			count = "Đã xác nhận · PC chưa nhận được gói nào"
 		}
 	}
 	d.add("Backup_24_Line", line, count, nil)
+	if s.WaitStartedMS > 0 && s.WaitDeadlineMS > s.WaitStartedMS {
+		window := s.WaitDeadlineMS - s.WaitStartedMS
+		if s.State == TransferWaitingConfirm || s.State == TransferReceiving {
+			elapsed := min(window, max(int64(0), time.Now().UnixMilli()-s.WaitStartedMS))
+			left := (window - elapsed + 999) / 1000
+			d.add("icon-outline-sync", fmt.Sprintf("Đã chờ %s · Còn %s", transferClock(elapsed/1000), transferClock(left)), transferWaitDetail(s), nil)
+		} else if s.ErrorCode == TransferErrConfirmTimeout || s.ErrorCode == TransferErrReceiveTimeout {
+			d.add("icon-outline-sync", "Đã chờ "+transferClock((window+999)/1000), transferWaitDetail(s), nil)
+		}
+	}
+	if s.LastControlEvent != "" || isActiveTransferState(s.State) || s.ErrorCode == TransferErrConfirmTimeout || s.ErrorCode == TransferErrReceiveTimeout {
+		title, detail := "Chưa có tín hiệu từ điện thoại", "Chưa nhận được phản hồi cho yêu cầu này"
+		if s.LastControlEvent != "" {
+			title, detail = "Tín hiệu cuối", s.LastControlEvent
+			if s.LastControlAtMS > 0 {
+				title += " · " + time.UnixMilli(s.LastControlAtMS).Format("15:04:05")
+			}
+			if s.LastControlCode != "" {
+				detail += " · mã " + s.LastControlCode
+			}
+		}
+		d.add("Info_24_Line", title, detail, nil)
+	}
+}
+
+func transferClock(seconds int64) string {
+	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
+}
+
+func transferWaitDetail(s TransferSnapshot) string {
+	confirm := s.State == TransferWaitingConfirm || s.ErrorCode == TransferErrConfirmTimeout
+	if s.Mode == ModePhoneTransferV2 {
+		if confirm {
+			return "WS 590 → transfer_status"
+		}
+		return "Chưa có transfer_sync2/upload_batch"
+	}
+	if confirm {
+		return "pull_mobile_msg → user_confirm"
+	}
+	if s.CrossDBPending {
+		return "get_crossdb → chưa có syncmsg_info"
+	}
+	return "Chưa có syncmsgmb/syncmsg_info"
 }

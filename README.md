@@ -27,7 +27,11 @@ Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài ngu
 
 ## Đồng bộ tin nhắn
 
-Nhấn **F5** để tải bù và theo dõi số tin đã nhận trong phiên. Khi mở lại ứng dụng, phần xem trước và hàng đợi lịch sử sẽ tự khôi phục rồi tiếp tục tải khi kết nối lại. Để nhập lịch sử từ điện thoại, mở **Cài đặt → Đồng bộ và sao lưu** rồi chọn **Tự động**, **V1** hoặc **V2**. Hộp đồng bộ hiển thị phiên, trạng thái, số byte và phần trăm khi máy chủ cung cấp tổng kích thước. V1 đọc được JSON và SQLite `ChatContent`; container `$zdb/ZDB4` cần addon native x86 chính thức nên bản Go sẽ báo rõ và gợi ý thử V2. WASM cho V2 đã có sẵn trong repo.
+**F5** tải bù tin từ máy chủ. Khi có kho lịch sử trên máy, ứng dụng tiếp tục các trang còn thiếu sau khi khởi động lại. Bảng tiến độ cho biết số nhóm đã tải xong, số trang, số tin mới sau khi lọc trùng và lý do nếu còn thiếu dữ liệu. Nhấn F5 nhiều lần trong lúc tải chỉ xếp thêm một lượt kiểm tra.
+
+**Đồng bộ từ điện thoại** nằm trong **Cài đặt → Đồng bộ và sao lưu**. Chọn **Tự động**, **V1** hoặc **V2**. Sau khi điện thoại xác nhận, PC hiển thị thời gian còn lại, tín hiệu cuối và số byte đã nhận. Giai đoạn chuẩn bị gói trên điện thoại không cung cấp phần trăm. Khi tải gói có kích thước xác định, PC hiển thị phần trăm của gói đó.
+
+Nếu đồng bộ dừng ở 0 byte, chọn **Sao chép chẩn đoán** để xem các lệnh, thời điểm, mã trạng thái và bộ đếm. Xem [cách đọc tín hiệu và các giới hạn](https://github.com/kami2k1/zalo-go/blob/main/docs/DESKTOP-SYNC-CALL-REVIEW.md). V1 đọc được JSON và SQLite `ChatContent`. Container `$zdb/ZDB4` cần addon native x86 chính thức nên bản Go sẽ báo rõ và gợi ý thử V2. WASM cho V2 đã có sẵn trong repo.
 
 [Theo dõi lỗi V1/V2](https://github.com/kami2k1/zalo-go/issues/1) · [Theo dõi lỗi GetLastMsgs](https://github.com/kami2k1/zalo-api/issues/1)
 
@@ -65,6 +69,7 @@ Mỗi dòng chạy ứng dụng là một chế độ riêng. Thêm `--gpu` đ�
 | Bấm nội dung trích dẫn | Đi tới tin gốc khi còn mã tin và lịch sử trên máy |
 | Chuột phải → Chọn nhiều tin nhắn | Bấm để chọn hoặc bỏ từng tin. Ctrl+A chọn các tin đang hiện, Ctrl+C sao chép, Delete xóa phía mình sau khi xác nhận, Esc hủy chọn. Có thể chuyển tiếp văn bản, ảnh, video, tệp, sticker, liên kết, vị trí, thoại và GIF theo thứ tự thời gian |
 | F5 | Tải bù tin khi máy tắt, xem số tin đã nhận và thử lại nếu còn thiếu dữ liệu |
+| Ctrl+Shift+O | Mở hội thoại đã chọn trong cửa sổ riêng. Nhấp đúp vào dòng hội thoại vẫn giữ chat trong cửa sổ chính |
 | Ctrl+D | Chuyển sáng hoặc tối |
 | Enter, Shift+Enter | Gửi tin hoặc xuống dòng |
 | Bấm, kéo hoặc nhấp đúp trong ô soạn | Đặt con trỏ, bôi đen một đoạn hoặc chọn một từ |

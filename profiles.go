@@ -497,15 +497,11 @@ func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbo
 			if !validID(model.ID(strings.TrimPrefix(id.String(), "u"))) {
 				continue
 			}
-			mid := r.MsgID
-			if mid.IsEmpty() || mid == "0" {
-				mid = model.ID(r.CliMsgID)
-			}
 			status := inbox.StatusDelivered
 			if r.Seen {
 				status = inbox.StatusSeen
 			}
-			s.MarkStatusUpTo(id, mid, r.Timestamp, status)
+			s.ApplyReceipt(id, r.MsgID, r.CliMsgID, r.GlobalOnly, r.Timestamp, status)
 		}
 	}
 	return result

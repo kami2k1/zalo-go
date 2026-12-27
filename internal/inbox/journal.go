@@ -175,6 +175,7 @@ func (m Message) EffectiveStatus() DeliveryStatus {
 
 type journal struct {
 	buf        []byte
+	scratch    []byte // bounded, cleared after moving older RAM records
 	end, limit int64
 }
 
@@ -241,27 +242,7 @@ func (j *journal) append(slot int, prev int64, m Message) (int64, error) {
 	if size > j.limit {
 		return -1, ErrTooLarge
 	}
-	if pos := j.end % j.limit; pos+size > j.limit {
-		j.end += j.limit - pos
-	}
-	off := j.end
-	start := off % j.limit
-	if need := start + size; need > int64(len(j.buf)) {
-		newCap := int64(len(j.buf))
-		if newCap < initialJournalBytes {
-			newCap = initialJournalBytes
-		}
-		for newCap < need {
-			newCap *= 2
-		}
-		if newCap > j.limit {
-			newCap = j.limit
-		}
-		grown := make([]byte, newCap)
-		copy(grown, j.buf)
-		j.buf = grown
-	}
-	h := j.buf[start : start+size]
+	off, h := j.reserve(size)
 	le := binary.LittleEndian
 	le.PutUint64(h, uint64(off))
 	le.PutUint64(h[8:], uint64(prev))
@@ -317,29 +298,66 @@ func (j *journal) append(slot int, prev int64, m Message) (int64, error) {
 	for _, v := range []string{m.ID, m.Sender, m.UID, m.ClientID, m.Quote, m.Thumb, m.Text} {
 		p += copy(h[p:], v)
 	}
-	j.end += size
 	return off, nil
 }
-func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error) {
-	a := make([]Message, 0, limit)
+
+// reserve is called only for validated sizes no larger than the ring.
+// The returned record must be filled before the next write.
+func (j *journal) reserve(size int64) (int64, []byte) {
+	if pos := j.end % j.limit; pos+size > j.limit {
+		j.end += j.limit - pos
+	}
+	off := j.end
+	start := off % j.limit
+	if need := start + size; need > int64(len(j.buf)) {
+		newCap := int64(len(j.buf))
+		if newCap < initialJournalBytes {
+			newCap = initialJournalBytes
+		}
+		for newCap < need {
+			newCap *= 2
+		}
+		if newCap > j.limit {
+			newCap = j.limit
+		}
+		grown := make([]byte, newCap)
+		copy(grown, j.buf)
+		j.buf = grown
+	}
+	h := j.buf[start : start+size]
+	j.end += size
+	return off, h
+}
+
+// journalRecord borrows the ring only until the next write. A search for the
+// insertion point needs the ID and timestamp, not copies of all message bodies.
+type journalRecord struct {
+	h, threadID, globalID, extra []byte
+	off, prev, expires           int64
+	payload                      int
+	expired, skipUnread          bool
+	status                       DeliveryStatus
+}
+
+func (j *journal) nextRecord(slot int, off int64) (journalRecord, error) {
 	le := binary.LittleEndian
-	for len(a) < limit && off >= 0 {
+	for off >= 0 {
 		if off < j.end-j.limit || off >= j.end {
-			return a, -1, nil
+			return journalRecord{}, nil
 		}
 		pos := off % j.limit
 		if pos >= int64(len(j.buf)) {
-			return nil, -1, errors.New("invalid history cursor")
+			return journalRecord{}, errors.New("invalid history cursor")
 		}
 		h := j.buf[pos:]
 		if len(h) < headerBytes || int64(le.Uint64(h)) != off || int(le.Uint32(h[24:])) != slot {
-			return nil, -1, errors.New("invalid history cursor")
+			return journalRecord{}, errors.New("invalid history cursor")
 		}
 		n := int(le.Uint32(h[28:]))
 		prev := int64(le.Uint64(h[8:]))
 		if h[32]&32 != 0 {
 			if prev >= off {
-				return nil, -1, errors.New("invalid superseded cursor")
+				return journalRecord{}, errors.New("invalid superseded cursor")
 			}
 			off = prev
 			continue
@@ -348,17 +366,17 @@ func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error)
 		var expires int64
 		if h[32]&64 != 0 {
 			if len(h) < p+8 {
-				return nil, -1, errors.New("invalid expiry")
+				return journalRecord{}, errors.New("invalid expiry")
 			}
 			expires = int64(le.Uint64(h[p:]))
 			p += 8
 		}
 		var expired, skipUnread bool
 		var status DeliveryStatus
-		var threadID, globalID string
+		var threadID, globalID []byte
 		if h[32]&128 != 0 {
 			if len(h) < p+1 {
-				return nil, -1, errors.New("invalid extended header")
+				return journalRecord{}, errors.New("invalid extended header")
 			}
 			ext := h[p]
 			p++
@@ -366,75 +384,98 @@ func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error)
 			skipUnread = ext&extFlagSkipUnread != 0
 			if ext&extFlagStatus != 0 {
 				if len(h) < p+1 {
-					return nil, -1, errors.New("invalid status")
+					return journalRecord{}, errors.New("invalid status")
 				}
 				status = decodeStatusByte(h[p])
 				p++
 			}
 			if ext&extFlagThreadID != 0 {
 				if len(h) < p+1 {
-					return nil, -1, errors.New("invalid thread id")
+					return journalRecord{}, errors.New("invalid thread id")
 				}
 				sz := int(h[p])
 				p++
 				if sz > 128 || len(h) < p+sz {
-					return nil, -1, errors.New("invalid thread id length")
+					return journalRecord{}, errors.New("invalid thread id length")
 				}
-				threadID = string(h[p : p+sz])
+				threadID = h[p : p+sz]
 				p += sz
 			}
 			if ext&extFlagGlobalID != 0 {
 				if len(h) < p+1 {
-					return nil, -1, errors.New("invalid global id")
+					return journalRecord{}, errors.New("invalid global id")
 				}
 				sz := int(h[p])
 				p++
 				if sz > 128 || len(h) < p+sz {
-					return nil, -1, errors.New("invalid global id length")
+					return journalRecord{}, errors.New("invalid global id length")
 				}
-				globalID = string(h[p : p+sz])
+				globalID = h[p : p+sz]
 				p += sz
 			}
 		}
-		var extra string
+		var extra []byte
 		if h[32]&16 != 0 {
 			if len(h) < p+2 {
-				return nil, -1, errors.New("invalid metadata")
+				return journalRecord{}, errors.New("invalid metadata")
 			}
 			sz := int(le.Uint16(h[p:]))
 			p += 2
 			if sz > MaxExtra || len(h) < p+sz {
-				return nil, -1, errors.New("invalid metadata length")
+				return journalRecord{}, errors.New("invalid metadata length")
 			}
-			extra = string(h[p : p+sz])
+			extra = h[p : p+sz]
 			p += sz
 		}
-		if n > MaxBody || prev >= off || p+n+int(h[33])+int(h[34])+int(h[35])+int(h[36])+int(h[37])+int(le.Uint16(h[38:])) > len(h) {
-			return nil, -1, errors.New("invalid history record")
+		end := p + n + int(h[33]) + int(h[34]) + int(h[35]) + int(h[36]) + int(h[37]) + int(le.Uint16(h[38:]))
+		if n < 0 || n > MaxBody || prev >= off || end > len(h) || int64(end) > j.end-off || int64(end) > j.limit {
+			return journalRecord{}, errors.New("invalid history record")
 		}
-		take := func(size int) string { v := string(h[p : p+size]); p += size; return v }
-		a = append(a, Message{
-			Expires:    expires,
-			Expired:    expired,
-			SkipUnread: skipUnread,
-			Status:     status,
-			ThreadID:   threadID,
-			GlobalID:   globalID,
-			Extra:      extra,
-			ID:         take(int(h[33])),
-			Sender:     take(int(h[34])),
-			UID:        take(int(h[35])),
-			ClientID:   take(int(h[36])),
-			Quote:      take(int(h[37])),
-			Thumb:      take(int(le.Uint16(h[38:]))),
-			Text:       take(n),
-			At:         int64(le.Uint64(h[16:])),
-			Self:       h[32]&1 != 0,
-			Plain:      h[32]&2 != 0,
-			Transient:  h[32]&4 != 0,
-			Recalled:   h[32]&8 != 0,
-		})
-		off = prev
+
+		return journalRecord{h: h[:end:end], threadID: threadID, globalID: globalID, extra: extra,
+			off: off, prev: prev, expires: expires, payload: p, expired: expired, skipUnread: skipUnread, status: status}, nil
+	}
+	return journalRecord{}, nil
+}
+
+func (r journalRecord) message() Message {
+	h, p, le := r.h, r.payload, binary.LittleEndian
+	take := func(size int) string { v := string(h[p : p+size]); p += size; return v }
+	return Message{
+		Expires:    r.expires,
+		Expired:    r.expired,
+		SkipUnread: r.skipUnread,
+		Status:     r.status,
+		ThreadID:   string(r.threadID),
+		GlobalID:   string(r.globalID),
+		Extra:      string(r.extra),
+		ID:         take(int(h[33])),
+		Sender:     take(int(h[34])),
+		UID:        take(int(h[35])),
+		ClientID:   take(int(h[36])),
+		Quote:      take(int(h[37])),
+		Thumb:      take(int(le.Uint16(h[38:]))),
+		Text:       take(int(le.Uint32(h[28:]))),
+		At:         int64(le.Uint64(h[16:])),
+		Self:       h[32]&1 != 0,
+		Plain:      h[32]&2 != 0,
+		Transient:  h[32]&4 != 0,
+		Recalled:   h[32]&8 != 0,
+	}
+}
+
+func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error) {
+	a := make([]Message, 0, limit)
+	for len(a) < limit && off >= 0 {
+		r, err := j.nextRecord(slot, off)
+		if err != nil {
+			return nil, -1, err
+		}
+		if r.h == nil {
+			return a, -1, nil
+		}
+		a = append(a, r.message())
+		off = r.prev
 	}
 	if off < j.end-j.limit {
 		off = -1

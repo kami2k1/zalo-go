@@ -305,7 +305,7 @@ func hasPendingTransientWork() bool {
 		if online.saver.pending != nil || online.labels.ready != nil || online.senders.ready != nil || online.senders.renewReady != nil || online.senders.friendReady != nil {
 			return true
 		}
-		if online.preloading || online.preloadAgain || online.background.stop != nil {
+		if online.background.stop != nil {
 			return true
 		}
 	}
@@ -402,6 +402,11 @@ func nextDeadline(now time.Time) time.Time {
 			dl = earlierDeadline(dl, time.Unix(online.muteDue, 0))
 		}
 		if online.c != nil && online.ctx != nil && online.wg != nil {
+			// Reload progress and completion wake SDL explicitly. The only
+			// timed work here is starting one deferred follow-up request.
+			if online.preloadAgain && !online.preloading && groups != nil && groups.store != nil {
+				dl = earlierDeadline(dl, online.lastPreload.Add(3*time.Second))
+			}
 			if len(online.senders.want) > 0 && !online.senders.due.IsZero() && online.senders.ready == nil {
 				dl = earlierDeadline(dl, online.senders.due)
 			}
@@ -452,6 +457,11 @@ func nextDeadline(now time.Time) time.Time {
 	}
 
 	if !windowHidden && !windowMinimized {
+		if sheet != nil && sheet == transferStatusSheetRef && !transferStatusNextTick.IsZero() &&
+			online != nil && !online.closed.Load() && transferStatusSheetManager != nil &&
+			existingPhoneTransferForNetwork(online) == transferStatusSheetManager && online.backgroundSyncContext().Err() == nil {
+			dl = earlierDeadline(dl, transferStatusNextTick)
+		}
 		if viewer != nil && viewer.animation != nil && !viewer.animation.paused && !viewer.animation.ended {
 			dl = earlierDeadline(dl, now.Add(time.Duration(activeAnimWaitMS)*time.Millisecond))
 		}

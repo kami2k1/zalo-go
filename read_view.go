@@ -15,6 +15,28 @@ type chatReadView struct {
 	latest      bool
 }
 
+// Reopening a saved tab must not acknowledge the first live/offline
+// arrival before the user has interacted with that conversation.
+func restoreChatSelection(slot int) {
+	if online == nil || groups == nil || slot < 0 || slot >= len(groups.rows) {
+		return
+	}
+	id := groups.rows[slot].ID
+	choose(slot)
+	if selected == slot && online.current == id && online.restore == "" {
+		online.passiveRestore = id
+	}
+}
+
+func acknowledgeRestoredChatAt(x, y int) {
+	if online == nil || online.passiveRestore == "" || online.passiveRestore != online.current || !mainChatExposed() {
+		return
+	}
+	if x >= chatLeft() && x < split() && y >= top+networkBannerHeight() && y < H {
+		online.passiveRestore = ""
+	}
+}
+
 func (n *network) focusedReadView() (chatReadView, bool) {
 	if n == nil || groups == nil || screenLock.open() {
 		return chatReadView{}, false
@@ -33,10 +55,11 @@ func (n *network) focusedReadView() (chatReadView, bool) {
 		}
 		return v, !v.row.Left && !v.row.Blocked && v.bottom > v.low
 	}
-	if selected < 0 || selected >= len(groups.rows) || groups.rows[selected].ID != n.current || !mainChatExposed() {
+	if selected < 0 || selected >= len(groups.rows) || groups.rows[selected].ID != n.current ||
+		n.passiveRestore != "" && n.passiveRestore == n.current || !mainChatExposed() {
 		return chatReadView{}, false
 	}
-	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, low: top, bottom: H - composerHeight(), latest: groups.atLatest()}
+	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, low: top + networkBannerHeight(), bottom: H - composerHeight(), latest: groups.atLatest()}
 	if len(groups.board) > 0 {
 		v.low += 58
 	}

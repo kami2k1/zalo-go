@@ -441,6 +441,7 @@ func openTestTransferSetup(t *testing.T, selfID model.ID) (*archive, *archiveTra
 		Store:          store,
 		Codec:          DefaultTransferCodec{},
 		ConfirmTimeout: 2 * time.Second,
+		ReceiveTimeout: 2 * time.Second,
 	})
 	return a, store, api, mgr, root
 }
@@ -870,6 +871,7 @@ func TestPhoneTransferV1PullMobileAndCrossDBHappyPath(t *testing.T) {
 
 func TestPhoneTransferV1UsesLatePushedChunkAfterCrossDBTransientError(t *testing.T) {
 	a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
+	mgr.confirmTimeout, mgr.receiveTimeout = time.Second, 4*time.Second
 	aesKey := mustRandomAESKey(t)
 	var capturedPubKey string
 	api.onPullV1 = func(payload map[string]any) (json.RawMessage, error) {
@@ -889,7 +891,9 @@ func TestPhoneTransferV1UsesLatePushedChunkAfterCrossDBTransientError(t *testing
 				"pc_name": "TEST-PC", "public_key": capturedPubKey, "user_action": 1,
 			})
 			mgr.HandleControlEvent("syncmsgmb", "user_confirm", ev)
-			time.Sleep(60 * time.Millisecond)
+			// Longer than both the confirmation timeout and the old 2 s
+			// fallback after a transient get_crossdb failure.
+			time.Sleep(2100 * time.Millisecond)
 			mgr.PushChunk(desc)
 		}()
 		return json.RawMessage(`{"sync_session":"late-crossdb"}`), nil

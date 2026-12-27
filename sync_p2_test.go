@@ -26,7 +26,7 @@ import (
 
 const testSyncP2Key = "MDEyMzQ1Njc4OWFiY2RlZg=="
 
-func newSyncP2Client(t *testing.T, selfID, sendToMeID model.ID, handler func(req *http.Request) (*http.Response, error)) *zalo.Client {
+func newSyncP2Client(t testing.TB, selfID, sendToMeID model.ID, handler func(req *http.Request) (*http.Response, error)) *zalo.Client {
 	t.Helper()
 	snap := zalo.SessionSnapshot{
 		Version:    1,
@@ -65,7 +65,7 @@ func newSyncP2Client(t *testing.T, selfID, sendToMeID model.ID, handler func(req
 	return c
 }
 
-func decryptSyncP2QueryParams(t *testing.T, req *http.Request) map[string]any {
+func decryptSyncP2QueryParams(t testing.TB, req *http.Request) map[string]any {
 	t.Helper()
 	encoded := req.URL.Query().Get("params")
 	if encoded == "" {

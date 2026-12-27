@@ -4308,8 +4308,14 @@ func syncSelected() {
 		local.reload()
 		notice("Đã đồng bộ dữ liệu mẫu trên máy")
 	} else if online != nil {
+		if online.preloading && online.reloadQueued {
+			online.showReloadSheet()
+			return
+		}
 		online.recentChecked.Clear()
-		if !online.preloading {
+		if online.preloading {
+			online.preloadAgain, online.reloadQueued = true, true
+		} else {
 			online.lastPreload = time.Time{}
 			online.refreshPreviews()
 		}

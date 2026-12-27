@@ -40,8 +40,16 @@ type threadReceiptWatermark struct {
 	deliveredMaxID string
 	seenMaxID      string
 	seenMaxTS      int64
-	seenPeers      map[model.ID]bool
-	deliveredPeers map[model.ID]bool
+	seenPeers      map[model.ID]peerReadCursor
+}
+
+type peerReadCursor struct {
+	mid string
+	ts  int64
+}
+
+func (c peerReadCursor) covers(m inbox.Message) bool {
+	return reachedMessage(c.mid, m.ID) || c.ts > 0 && m.At > 0 && m.At <= c.ts
 }
 
 type receiptMessage = inbox.ReceiptInfo
@@ -781,12 +789,12 @@ func readStatus(raw json.RawMessage, thread model.ID, mid string, allowed map[mo
 
 // extractStatusWatermarks parses GET_STATUS_MSG / GET_STATUS_MSG_GROUP wire
 // statusInfos[].ids[] cursors into monotonic thread-level (maxDeliverID, maxSeenID)
-// plus peer lists so opening a thread immediately hydrates Delivered/Seen states.
-func extractStatusWatermarks(raw json.RawMessage, thread model.ID, allowed map[model.ID]bool, selfID model.ID) (maxDeliverID, maxSeenID string, seenPeers, deliveredPeers []model.ID) {
+// and each member's own cursor. The greatest value cannot be assigned to
+// every member of a group (renderer getMetaInfo, 385906-385926).
+func extractStatusWatermarks(raw json.RawMessage, thread model.ID, allowed map[model.ID]bool, selfID model.ID) (maxDeliverID, maxSeenID string, seenPeers map[model.ID]string) {
 	wantThread := strings.TrimPrefix(thread.StripGroupPrefix(), "u")
 	cleanSelf := model.ID(strings.TrimPrefix(strings.TrimSpace(selfID.String()), "u"))
-	seenSet := map[model.ID]bool{}
-	delivSet := map[model.ID]bool{}
+	seenPeers = make(map[model.ID]string)
 	for _, s := range objects(raw, "statusInfos") {
 		if id := field(s, "tId", "threadId"); id != "" {
 			gotThread := strings.TrimPrefix(model.ID(id).StripGroupPrefix(), "u")
@@ -806,18 +814,13 @@ func extractStatusWatermarks(raw json.RawMessage, thread model.ID, allowed map[m
 				if maxSeenID == "" || compareMID(seenCursor, maxSeenID) > 0 {
 					maxSeenID = seenCursor
 				}
-				if !seenSet[uid] {
-					seenSet[uid] = true
-					seenPeers = append(seenPeers, uid)
+				if compareMID(seenCursor, seenPeers[uid]) > 0 {
+					seenPeers[uid] = seenCursor
 				}
 			}
 			if delivCursor := strings.TrimSpace(field(m, "deliver")); validID(model.ID(delivCursor)) {
 				if maxDeliverID == "" || compareMID(delivCursor, maxDeliverID) > 0 {
 					maxDeliverID = delivCursor
-				}
-				if !delivSet[uid] {
-					delivSet[uid] = true
-					deliveredPeers = append(deliveredPeers, uid)
 				}
 			}
 		}
@@ -825,9 +828,7 @@ func extractStatusWatermarks(raw json.RawMessage, thread model.ID, allowed map[m
 	if maxSeenID != "" && (maxDeliverID == "" || compareMID(maxSeenID, maxDeliverID) > 0) {
 		maxDeliverID = maxSeenID
 	}
-	slices.Sort(seenPeers)
-	slices.Sort(deliveredPeers)
-	return maxDeliverID, maxSeenID, seenPeers, deliveredPeers
+	return maxDeliverID, maxSeenID, seenPeers
 }
 
 func (n *network) recordThreadStatusWatermark(thread model.ID, mid model.ID, ts int64, kind byte, peers []model.ID) bool {
@@ -839,7 +840,7 @@ func (n *network) recordThreadStatusWatermark(thread model.ID, mid model.ID, ts 
 	if ms == "0" {
 		ms = ""
 	}
-	if ms == "" && ts <= 0 {
+	if ms != "" && !validID(model.ID(ms)) || ms == "" && ts <= 0 {
 		return false
 	}
 	n.receiptMu.Lock()
@@ -859,31 +860,30 @@ func (n *network) recordThreadStatusWatermark(thread model.ID, mid model.ID, ts 
 			changed = true
 		}
 	}
-	if kind == readByPeer && ts > wm.seenMaxTS {
+	if kind == readByPeer && ms == "" && ts > wm.seenMaxTS {
 		wm.seenMaxTS = ts
 		changed = true
 	}
 	for _, uid := range peers {
-		if !validID(uid) {
+		if kind != readByPeer || !validID(uid) {
 			continue
 		}
-		if kind == readByPeer {
-			if wm.seenPeers == nil {
-				wm.seenPeers = make(map[model.ID]bool)
-			}
-			if !wm.seenPeers[uid] && len(wm.seenPeers) < 512 {
-				wm.seenPeers[uid] = true
-				changed = true
-			}
-		} else {
-			if wm.deliveredPeers == nil {
-				wm.deliveredPeers = make(map[model.ID]bool)
-			}
-			if !wm.deliveredPeers[uid] && len(wm.deliveredPeers) < 512 {
-				wm.deliveredPeers[uid] = true
-				changed = true
-			}
+		if wm.seenPeers == nil {
+			wm.seenPeers = make(map[model.ID]peerReadCursor)
 		}
+		cur, exists := wm.seenPeers[uid]
+		if !exists && len(wm.seenPeers) >= 512 {
+			continue
+		}
+		if ms != "" && compareMID(ms, cur.mid) > 0 {
+			cur.mid = ms
+		} else if ms == "" && ts > cur.ts {
+			cur.ts = ts
+		} else {
+			continue
+		}
+		wm.seenPeers[uid] = cur
+		changed = true
 	}
 	if changed {
 		n.receiptMarks[tid] = wm
@@ -902,17 +902,13 @@ func (n *network) threadReceiptStatus(thread model.ID, m inbox.Message) inbox.De
 	if !ok {
 		return inbox.StatusNone
 	}
-	mid := strings.TrimSpace(m.GlobalMsgID())
-	if mid == "" {
-		mid = strings.TrimSpace(m.ID)
-	}
-	if wm.seenMaxID != "" && mid != "" && compareMID(mid, wm.seenMaxID) <= 0 {
+	if reachedMessage(wm.seenMaxID, m.ID) {
 		return inbox.StatusSeen
 	}
 	if wm.seenMaxTS > 0 && m.At > 0 && m.At <= wm.seenMaxTS {
 		return inbox.StatusSeen
 	}
-	if wm.deliveredMaxID != "" && mid != "" && compareMID(mid, wm.deliveredMaxID) <= 0 {
+	if reachedMessage(wm.deliveredMaxID, m.ID) {
 		return inbox.StatusDelivered
 	}
 	return inbox.StatusNone
@@ -929,19 +925,11 @@ func (n *network) threadWatermarkSeenPeers(thread model.ID, m inbox.Message) []m
 		n.receiptMu.RUnlock()
 		return nil
 	}
-	mid := strings.TrimSpace(m.GlobalMsgID())
-	if mid == "" {
-		mid = strings.TrimSpace(m.ID)
-	}
-	reached := (wm.seenMaxID != "" && mid != "" && compareMID(mid, wm.seenMaxID) <= 0) ||
-		(wm.seenMaxTS > 0 && m.At > 0 && m.At <= wm.seenMaxTS)
-	if !reached {
-		n.receiptMu.RUnlock()
-		return nil
-	}
 	out := make([]model.ID, 0, len(wm.seenPeers))
-	for uid := range wm.seenPeers {
-		out = append(out, uid)
+	for uid, cursor := range wm.seenPeers {
+		if cursor.covers(m) {
+			out = append(out, uid)
+		}
 	}
 	n.receiptMu.RUnlock()
 	slices.Sort(out)
@@ -982,7 +970,7 @@ func (n *network) hydrateThreadStatus(id model.ID) {
 		ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 		defer cancel()
 		var maxDeliv, maxSeen string
-		var seenPeers, delivPeers []model.ID
+		var seenPeers map[model.ID]string
 		if direct {
 			peer := resolveDirectPeer(c, tid)
 			if !validID(peer) {
@@ -992,7 +980,7 @@ func (n *network) hydrateThreadStatus(id model.ID) {
 			if err != nil || st == nil {
 				return
 			}
-			maxDeliv, maxSeen, seenPeers, delivPeers = extractStatusWatermarks(st.Raw, peer, map[model.ID]bool{peer: true}, c.SelfID())
+			maxDeliv, maxSeen, seenPeers = extractStatusWatermarks(st.Raw, peer, map[model.ID]bool{peer: true}, c.SelfID())
 		} else {
 			if c.Group == nil {
 				return
@@ -1020,11 +1008,11 @@ func (n *network) hydrateThreadStatus(id model.ID) {
 			if err != nil {
 				return
 			}
-			maxDeliv, maxSeen, seenPeers, delivPeers = extractStatusWatermarks(raw, tid, allow, c.SelfID())
+			maxDeliv, maxSeen, seenPeers = extractStatusWatermarks(raw, tid, allow, c.SelfID())
 		}
 		updated := false
 		if maxDeliv != "" {
-			if n.recordThreadStatusWatermark(tid, model.ID(maxDeliv), 0, delivered, delivPeers) {
+			if n.recordThreadStatusWatermark(tid, model.ID(maxDeliv), 0, delivered, nil) {
 				updated = true
 			}
 			if store != nil {
@@ -1032,8 +1020,10 @@ func (n *network) hydrateThreadStatus(id model.ID) {
 			}
 		}
 		if maxSeen != "" {
-			if n.recordThreadStatusWatermark(tid, model.ID(maxSeen), 0, readByPeer, seenPeers) {
-				updated = true
+			for uid, mid := range seenPeers {
+				if n.recordThreadStatusWatermark(tid, model.ID(mid), 0, readByPeer, []model.ID{uid}) {
+					updated = true
+				}
 			}
 			if store != nil {
 				store.MarkStatusUpTo(tid, model.ID(maxSeen), 0, inbox.StatusSeen)
