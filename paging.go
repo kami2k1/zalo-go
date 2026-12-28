@@ -143,6 +143,10 @@ func (g *groupView) extendPage(r syncResult, edge inbox.Message, archived bool) 
 		g.page = merged
 		g.pageOffset = offset
 	}
+	// The new edge begins just above the previous card. Its pixel
+	// offset must not inherit the height of that card.
+	g.scrollPixels = 0
+	g.captureScrollAnchor()
 	if g.store != nil && selected >= 0 {
 		g.store.ApplyChanges(selected, g.page)
 	}

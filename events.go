@@ -1102,6 +1102,7 @@ func choose(i int) {
 	}
 	if groups != nil {
 		groups.pageOffset = 0
+		groups.scrollPixels = 0
 		groups.lastSelected = -1
 		if groups.store != nil {
 			if online == nil {
@@ -1213,6 +1214,34 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 		}
 		return true
 	}
+	// Window controls are outside the chat. They must not blur the composer,
+	// dismiss a chat overlay or activate a conversation behind the title bar.
+	if y >= 0 && y < titleH && x >= navW && x < W {
+		shell := computeShellLayout(W, H, infoOpen)
+		dragging = false
+		switch {
+		case shell.CloseBtn.contains(x, y):
+			if desktopOS.handleCloseRequest() {
+				return false
+			}
+			return true
+		case shell.MaxBtn.contains(x, y):
+			maximize()
+		case shell.MinBtn.contains(x, y):
+			sdlWindowHost{}.Minimize()
+		case !screenLock.open() && shell.LockBtn.contains(x, y):
+			openAppLockSetupOrLock()
+		case double:
+			maximize()
+		default:
+			if !nativeHitTestActive {
+				dragging = true
+				grabX = int32(logicalToWindowPx(x))
+				grabY = int32(logicalToWindowPx(y))
+			}
+		}
+		return true
+	}
 	// 6B-2: Dismiss non-modal .media-dock popover when clicking outside and pass the click through.
 	sheetOutsideClickPassThrough(x, y)
 	if overlayClick(x, y) {
@@ -1267,28 +1296,6 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 	cl := chatLeft()
 	curTab := currentNavTab()
 	switch {
-	case y < titleH && x >= navW:
-		switch {
-		case shell.CloseBtn.contains(x, y):
-			if desktopOS.handleCloseRequest() {
-				return false
-			}
-			return true
-		case shell.MaxBtn.contains(x, y):
-			maximize()
-		case shell.MinBtn.contains(x, y):
-			api.MinimizeWindow(win)
-		case !screenLock.open() && shell.LockBtn.contains(x, y):
-			openAppLockSetupOrLock()
-		case double:
-			maximize()
-		default:
-			if !nativeHitTestActive {
-				dragging = true
-				grabX = int32(logicalToWindowPx(x))
-				grabY = int32(logicalToWindowPx(y))
-			}
-		}
 	case x < navW:
 		hit := func(r shellRect) bool { return r.H > 0 && y >= r.Y-4 && y < r.Y+r.H+4 }
 		switch {
@@ -1530,6 +1537,14 @@ func switchAdjacentConversation(delta int) bool {
 	convY := convListTopY()
 	offset = max(0, max((targetPos+1)*rowH-H+convY, min(offset, targetPos*rowH)))
 	return true
+}
+
+// conversationWheelOffset applies one wheel packet to the conversation list.
+// Keep the calculation in one place so high-resolution Windows wheel bursts
+// cannot turn into a large jump while the visible rows are being refreshed.
+func conversationWheelOffset(current, maximum, wheelDelta int) int {
+	maximum = max(0, maximum)
+	return min(maximum, max(0, current-48*normalizeTimelineWheel(wheelDelta)))
 }
 
 func runFindNextWithPanelState(dir int) {
@@ -2513,6 +2528,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			windowHidden = false
 			*dirty = true
 		case sdlWindowEventHidden:
+			dragging = false
 			windowHidden = true
 			windowFocused = false
 			if online != nil {
@@ -2533,6 +2549,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			scheduleWindowBoundsSave()
 			*dirty = true
 		case sdlWindowEventMinimized:
+			dragging = false
 			windowMinimized = true
 			windowFocused = false
 			if online != nil {
@@ -2677,6 +2694,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 				*dirty = true
 			}
 		case sdlWindowEventFocusLost:
+			dragging = false
 			wasFocused := windowFocused
 			windowFocused = false
 			stickerSuggestionHide()
@@ -2916,6 +2934,9 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 				break
 			}
 		}
+		if val(16)&1 == 0 {
+			dragging = false
+		}
 		if dragging && !nativeHitTestActive && val(16)&1 != 0 && win != 0 && api.GetGlobalMouseState != nil && api.SetWindowPosition != nil {
 			var mx, my int32
 			api.GetGlobalMouseState(&mx, &my)
@@ -3149,6 +3170,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 		editor.selecting = false
 		dragging = false
 	case 0x403:
+		timelineWheel := normalizeTimelineWheel(val(20))
 		if mainPhotoOverlayOpen() {
 			if photoViewerWheel(*mouseX, *mouseY, val(20)) {
 				*dirty = true
@@ -3279,7 +3301,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 				break
 			}
 			if groups != nil && selected >= 0 && (!isCompactLayout(W) || compactShowChat) && *mouseX >= chatLeft() && *mouseX < split() && *mouseY >= top && *mouseY < H-composerHeight() {
-				groups.scroll(val(20))
+				groups.scrollWheel(timelineWheel)
 				*dirty = true
 			}
 			break
@@ -3308,10 +3330,10 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 				break
 			}
 			if groups != nil && selected >= 0 && (!isCompactLayout(W) || compactShowChat) && *mouseX >= chatLeft() && *mouseX < split() && *mouseY >= chatTop && *mouseY < H-composerHeight() {
-				groups.scroll(val(20))
+				groups.scrollWheel(timelineWheel)
 				*dirty = true
 			} else if (!isCompactLayout(W) || !compactShowChat) && *mouseX >= navW && *mouseX < convPaneRight() && *mouseY >= convY {
-				offset = min(max(0, len(visibleRows())*rowH-H+convY), max(0, offset-48*val(20)))
+				offset = conversationWheelOffset(offset, len(visibleRows())*rowH-H+convY, timelineWheel)
 				*dirty = true
 			}
 		}

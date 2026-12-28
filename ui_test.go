@@ -239,7 +239,7 @@ func TestGPUPixels(t *testing.T) {
 		theme = p
 		scene()
 		verify(3, 34, p.nav)
-		verify(95, 56-13, p.field)
+		verify(95, titleH+19, p.field)
 		verify(navEnd+12, top+198, p.chat)
 		verify(navEnd-23, listY+3*rowH+40, p.selected)
 		verify(W-4, 60, p.bg)

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	titleH             = pcTitleBarH
+	titleH             = 32 // PC 26.12.20 .titlebar.WIN32 min-height, shared by child chats.
 	networkBannerH     = 32
 	rowH               = pcConvRowPitch
 	listY              = titleH + searchH + pcFilterBarH
@@ -1261,14 +1261,14 @@ func drawTitleBar() {
 	}
 	str(navW+16, titleH/2, pcFontFootnote, trim(title, max(40, W-navW-4*pcTitleBtnW-24), pcFontFootnote, 1), ink, 1)
 
-	// 1. Titlebar Padlock button (🔒, 52x24, hidden when screenLock is active).
+	// 1. Titlebar Padlock button (🔒, 52x32, hidden when screenLock is active).
 	if !screenLock.open() {
 		if uiHover.zone == hoverTitleBtn && uiHover.id == 0 {
 			fill(shell.LockBtn.X, shell.LockBtn.Y, shell.LockBtn.W, shell.LockBtn.H, p.tileHover)
 		}
 		ico("Lock_24_Line", shell.LockBtn.cx(), shell.LockBtn.cy(), pcTitleIconSz, ink)
 	}
-	// 2. Minimize (—, 52x24).
+	// 2. Minimize (—, 52x32).
 	if uiHover.zone == hoverTitleBtn && uiHover.id == 1 {
 		fill(shell.MinBtn.X, shell.MinBtn.Y, shell.MinBtn.W, shell.MinBtn.H, p.tileHover)
 	}
@@ -1286,7 +1286,7 @@ func drawTitleBar() {
 		fill(shell.MaxBtn.X, shell.MaxBtn.Y, shell.MaxBtn.W, shell.MaxBtn.H, p.tileHover)
 	}
 	ico(maxIcon, shell.MaxBtn.cx(), shell.MaxBtn.cy(), pcTitleIconSz, ink)
-	// 4. Close (×, 52x24, --R60 badgeRed hover + white glyph).
+	// 4. Close (×, 52x32, --R60 badgeRed hover + white glyph).
 	closeInk := ink
 	if uiHover.zone == hoverTitleBtn && uiHover.id == 3 {
 		fill(shell.CloseBtn.X, shell.CloseBtn.Y, shell.CloseBtn.W, shell.CloseBtn.H, p.badgeRed)

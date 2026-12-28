@@ -384,6 +384,14 @@ func desktopClickOpts(x, y, clicks int, shift bool) bool {
 	if !chatVisible {
 		return false
 	}
+	return chatContentClickOpts(x, y, clicks, shift)
+}
+
+// The standalone chat has no navigation rail, conversation list or network
+// banner. Its leftmost pixels belong to the timeline and composer.
+func chatContentClickOpts(x, y, clicks int, shift bool) bool {
+	bodyTop := mainContentTopY()
+	chatTop := bodyTop + headerH
 	cl := chatLeft()
 	if len(people) == 0 || selected < 0 {
 		if y >= bodyTop && x >= cl {

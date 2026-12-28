@@ -15,10 +15,10 @@ import (
 
 func TestSceneShellGeometryAndDPI(t *testing.T) {
 	// Verify exact Zalo PC constants extracted from compact-app-pc.*.css.
-	if titleH != 24 || navW != 64 || navEnd != 408 || rightW != 344 {
+	if titleH != 32 || navW != 64 || navEnd != 408 || rightW != 344 {
 		t.Fatalf("core shell widths/heights diverged: titleH=%d navW=%d navEnd=%d rightW=%d", titleH, navW, navEnd, rightW)
 	}
-	if navH != 56 || rowH != 78 || listY != 120 || headerH != 68 || avaL != 48 || pcAvaXL != 56 || composerH != 90 {
+	if navH != 56 || rowH != 78 || listY != 128 || headerH != 68 || avaL != 48 || pcAvaXL != 56 || composerH != 90 {
 		t.Fatalf("shell metrics diverged: navH=%d rowH=%d listY=%d headerH=%d avaL=%d pcAvaXL=%d composerH=%d",
 			navH, rowH, listY, headerH, avaL, pcAvaXL, composerH)
 	}
@@ -56,15 +56,15 @@ func TestSceneShellGeometryAndDPI(t *testing.T) {
 			if l.NavRail.X != 0 || l.NavRail.Y != 0 || l.NavRail.W != scaleShellPx(64, dpi) || l.NavRail.H != l.H {
 				t.Fatalf("%s@%d%%: bad NavRail %+v", winCase.name, dpi, l.NavRail)
 			}
-			// Titlebar starts immediately after NavRail, spans to window right edge, with 4x 52x24 buttons (Lock/Min/Max/Close).
-			if l.TitleBar.X != l.NavRail.right() || l.TitleBar.right() != l.W || l.TitleBar.H != scaleShellPx(24, dpi) {
+			// Titlebar starts immediately after NavRail, spans to window right edge, with 4x 52x32 buttons (Lock/Min/Max/Close).
+			if l.TitleBar.X != l.NavRail.right() || l.TitleBar.right() != l.W || l.TitleBar.H != scaleShellPx(32, dpi) {
 				t.Fatalf("%s@%d%%: bad TitleBar %+v", winCase.name, dpi, l.TitleBar)
 			}
 			btnW := scaleShellPx(52, dpi)
 			if l.LockBtn.W != btnW || l.MinBtn.W != btnW || l.MaxBtn.W != btnW || l.CloseBtn.W != btnW ||
 				l.LockBtn.right() != l.MinBtn.X || l.MinBtn.right() != l.MaxBtn.X ||
 				l.MaxBtn.right() != l.CloseBtn.X || l.CloseBtn.right() != l.W {
-				t.Fatalf("%s@%d%%: bad 52x24 caption buttons lock=%+v min=%+v max=%+v close=%+v",
+				t.Fatalf("%s@%d%%: bad 52x32 caption buttons lock=%+v min=%+v max=%+v close=%+v",
 					winCase.name, dpi, l.LockBtn, l.MinBtn, l.MaxBtn, l.CloseBtn)
 			}
 			// Conv pane immediately right of NavRail (344px in split mode, full remaining width in compact list mode).
@@ -430,7 +430,7 @@ func TestSceneSDLRenderParityAndScreenshots(t *testing.T) {
 		scene()
 		verify(tc.name+"/titlebar", navW+4, 4, tc.p.titleBar)
 		verify(tc.name+"/nav-rail", 3, 34, tc.p.nav)
-		verify(tc.name+"/search-field", 95, 43, tc.p.field)
+		verify(tc.name+"/search-field", 95, titleH+19, tc.p.field)
 		verify(tc.name+"/pinned-row", navEnd-23, listY+rowY+2, tc.p.pinned)
 		verify(tc.name+"/selected-row", navEnd-23, listY+3*rowH+40, tc.p.selected)
 		wantInfoActive := uint32(0xe5f1ff)

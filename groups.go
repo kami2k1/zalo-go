@@ -45,22 +45,26 @@ type groupView struct {
 	lastSelected      int
 	lastReceived      uint64
 	pageOffset        int
-	older             int64
-	pageError         error
-	summary           string
-	commonLabel       string
-	status            string
-	minutes           []int64
-	totalUnread       uint64
-	dbOffset          int
-	board, history    []inbox.Message
-	cursors           []int64
-	cursor            int64
-	syncing           bool
-	lastRecall        uint64
-	noOlder           bool
-	detached          bool
-	senderPhotos      map[string]string
+	// scrollPixels is the sub-message wheel position. pageOffset identifies
+	// the message at the lower edge, while this value lets a large media card
+	// move by browser-like pixel increments instead of one whole card per tick.
+	scrollPixels   int
+	older          int64
+	pageError      error
+	summary        string
+	commonLabel    string
+	status         string
+	minutes        []int64
+	totalUnread    uint64
+	dbOffset       int
+	board, history []inbox.Message
+	cursors        []int64
+	cursor         int64
+	syncing        bool
+	lastRecall     uint64
+	noOlder        bool
+	detached       bool
+	senderPhotos   map[string]string
 }
 
 var groups *groupView

@@ -355,6 +355,7 @@ func nextDeadline(now time.Time) time.Time {
 	if stickerSuggestions.pending {
 		dl = earlierDeadline(dl, stickerSuggestions.due)
 	}
+	dl = earlierDeadline(dl, stickerSuggestions.motionDeadline())
 	if previews != nil {
 		dl = earlierDeadline(dl, previews.imagePrefetchDeadline(now))
 	}
@@ -702,8 +703,13 @@ func applyMainWindowConstraints() {
 
 // titleBarButtonsLeft returns the logical X where caption buttons begin.
 func titleBarButtonsLeft(w int, locked bool) int {
-	_ = locked
-	return max(0, w-96)
+	// Keep the native drag region out of every rendered caption control.
+	// The lock screen omits the padlock but retains the three window buttons.
+	n := 4
+	if locked {
+		n--
+	}
+	return max(0, w-n*pcTitleBtnW)
 }
 
 // classifyWindowHitTestState returns the SDL_HitTestResult for logical point
@@ -716,7 +722,7 @@ func classifyWindowHitTestState(x, y, w, h int, loginMode, locked, maximized, ov
 		if overlayOpen {
 			return sdlHitTestNormal
 		}
-		if y < 40 && x >= 40 && x < w-80 {
+		if y < pcLoginTitleH && x >= pcLoginWinBtnW && x < w-2*pcLoginWinBtnW {
 			return sdlHitTestDraggable
 		}
 		return sdlHitTestNormal

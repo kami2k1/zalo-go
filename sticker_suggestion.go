@@ -153,6 +153,8 @@ type stickerSuggestionState struct {
 	keyword          string
 	items            []stickerMeta
 	selected         int
+	hovered          int
+	players          map[int]*stickerSpritePlayer
 	scroll           int
 	pending, visible bool
 	due              time.Time
@@ -258,14 +260,63 @@ func stickerSuggestionPoll() bool {
 		stickerSessionMu.Unlock()
 		s.items = panel.filteredStickers(items[:min(len(items), s.owner.c.ChatDisplayConfig().SuggestedStickers)])
 		s.visible = len(s.items) > 0
-		s.selected = -1
+		s.selected, s.hovered = -1, -1
+		s.players = nil
 		if !s.visible {
 			stickerSuggestionHide()
 		}
 		return s.visible
 	default:
+		return s.tickMotion(stickerMedia.clock())
+	}
+}
+
+// The PC suggestion row autoplays each visible sticker for five loops.
+// Selecting a stopped tile by keyboard or entering it with the pointer
+// replays it once. A stationary pointer must not restart it every frame.
+func (s *stickerSuggestionState) replay(i int, now time.Time) {
+	if p := s.players[i]; p != nil && p.stopped {
+		p.Start(now)
+	}
+}
+
+func (s *stickerSuggestionState) motionDeadline() time.Time {
+	if !s.visible || len(s.players) == 0 || !s.current() || !mainChatExposed() || stickerSuggestionRect().W <= 0 {
+		return time.Time{}
+	}
+	var dl time.Time
+	for _, p := range s.players {
+		dl = earlierDeadline(dl, p.nextTick)
+	}
+	return dl
+}
+
+func (s *stickerSuggestionState) tickMotion(now time.Time) bool {
+	if !s.visible || !mainChatExposed() {
 		return false
 	}
+	r := stickerSuggestionRect()
+	if r.W <= 0 {
+		s.players = nil
+		return false
+	}
+	hovered := suggestionHit(pointerX, pointerY)
+	changed := hovered != s.hovered
+	if changed {
+		s.hovered = hovered
+		s.replay(hovered, now)
+	}
+	for i, p := range s.players {
+		tile := suggestionTile(r, i)
+		if tile.right() <= r.X || tile.X >= r.right() {
+			delete(s.players, i)
+			continue
+		}
+		if p.Advance(now) {
+			changed = true
+		}
+	}
+	return changed
 }
 
 func stickerSuggestionRect() shellRect {
@@ -309,6 +360,7 @@ func scrollToSuggestion(i int) {
 		left = suggestionContentWidth() - r.W
 	}
 	stickerSuggestions.scroll = max(0, min(left, suggestionContentWidth()-r.W))
+	stickerSuggestions.replay(i, stickerMedia.clock())
 }
 func stickerSuggestionWheel(x, y, dy int) bool {
 	s := &stickerSuggestions
@@ -348,6 +400,8 @@ func drawStickerSuggestionStrip() {
 	strokeBox(r.X, r.Y, r.W, r.H, 4, theme.line)
 	clipPush(r.X+1, r.Y+1, r.W-2, r.H-2)
 	defer clipPop()
+	play := mainChatExposed()
+	now := stickerMedia.clock()
 	for i := suggestionOffset(r) / stickerSuggestionStep; i < len(s.items); i++ {
 		tile := suggestionTile(r, i)
 		if tile.X >= r.right() {
@@ -356,7 +410,18 @@ func drawStickerSuggestionStrip() {
 		if i == s.selected || tile.contains(pointerX, pointerY) {
 			box(tile.X, tile.Y, tile.W, tile.H, 4, theme.btnTonal)
 		}
-		drawStickerVisual(s.items[i], nil, tile.X+4, tile.Y+4, stickerSuggestionThumb, wakeUI)
+		meta := hydrateStickerMetaOnDemand(s.items[i])
+		p := s.players[i]
+		if p == nil && play {
+			if p = startStickerVisualPlayer(meta, now, wakeUI); p != nil {
+				if s.players == nil {
+					s.players = make(map[int]*stickerSpritePlayer)
+				}
+				p.autoPlay = true
+				s.players[i] = p
+			}
+		}
+		drawStickerVisual(meta, p, tile.X+4, tile.Y+4, stickerSuggestionThumb, wakeUI)
 	}
 	gear := suggestionSetting(r)
 	if gear.X < r.right() {

@@ -123,8 +123,8 @@ func mainWindowID() uint32 {
 	if mainWinID != 0 {
 		return mainWinID
 	}
-	if win != 0 && api.GetWindowID != nil {
-		mainWinID = api.GetWindowID(win)
+	if mw := mainWindowPtr(); mw != 0 && api.GetWindowID != nil {
+		mainWinID = api.GetWindowID(mw)
 		return mainWinID
 	}
 	return 0
@@ -151,33 +151,40 @@ func currentGoroutineID() int64 {
 	return currentOSThreadID()
 }
 
+func nativeWindowHitTest(wPtr uintptr, area *sdlPoint, _ uintptr) uintptr {
+	if area == nil {
+		return uintptr(sdlHitTestNormal)
+	}
+	if sub := subWindowsByPtr[wPtr]; wPtr != 0 && sub != nil {
+		if sub.onHitTest == nil {
+			return uintptr(sdlHitTestNormal)
+		}
+		s := subWindowCoordScale(sub)
+		return uintptr(sub.onHitTest(sub, int(math.Round(float64(area.X)/s)), int(math.Round(float64(area.Y)/s))))
+	}
+	mw := mainWindowPtr()
+	if wPtr != 0 && mw != 0 && wPtr != mw {
+		return uintptr(sdlHitTestNormal)
+	}
+	w, h := W, H
+	var scale float64
+	if activePaintSub != nil && mainWinRef != 0 {
+		w, h = mainHitWidth, mainHitHeight
+		scale = subWindowCoordScale(&sdlSubWindow{win: mw, renderer: mainRendererRef, dpiScale: mainHitDPI})
+	} else {
+		scale = windowCoordScale()
+	}
+	lx, ly := int(math.Round(float64(area.X)/scale)), int(math.Round(float64(area.Y)/scale))
+	overlayOpen := crop != nil || photoOpenInMain() || len(menuItems) > 0 || settings || filter
+	return uintptr(classifyWindowHitTestState(lx, ly, w, h, windowInLoginMode, screenLock.open(), windowMaximized, overlayOpen))
+}
+
 func installWindowHitTestFor(targetWin uintptr) bool {
 	if targetWin == 0 || api.SetWindowHitTest == nil {
 		return false
 	}
 	hitTestOnce.Do(func() {
-		hitTestCallbackPtr = purego.NewCallback(func(wPtr uintptr, area *sdlPoint, _ uintptr) uintptr {
-			if area == nil {
-				return uintptr(sdlHitTestNormal)
-			}
-			if wPtr != 0 {
-				if sub := subWindowsByPtr[wPtr]; sub != nil {
-					if sub.onHitTest != nil {
-						lx := subWindowToLogicalPx(sub, int(area.X))
-						ly := subWindowToLogicalPx(sub, int(area.Y))
-						return uintptr(sub.onHitTest(sub, lx, ly))
-					}
-					return uintptr(sdlHitTestNormal)
-				}
-				if mw := mainWindowPtr(); mw != 0 && wPtr != mw {
-					return uintptr(sdlHitTestNormal)
-				}
-			}
-			lx := windowToLogicalPx(int(area.X))
-			ly := windowToLogicalPx(int(area.Y))
-			overlayOpen := crop != nil || photoOpenInMain() || len(menuItems) > 0 || settings || filter
-			return uintptr(classifyWindowHitTestState(lx, ly, W, H, windowInLoginMode, screenLock.open(), windowMaximized, overlayOpen))
-		})
+		hitTestCallbackPtr = purego.NewCallback(nativeWindowHitTest)
 	})
 	return hitTestCallbackPtr != 0 && api.SetWindowHitTest(targetWin, hitTestCallbackPtr, 0) == 0
 }

@@ -156,6 +156,9 @@ var (
 	mainTexturesRef map[key]*tex
 	mainRendererRef uintptr
 	mainWinRef      uintptr
+	// SDL can re-enter the main hit-test callback while a child owns W/H and dpiScale.
+	mainHitWidth, mainHitHeight int
+	mainHitDPI                  float64
 
 	// Singleton secondary OS windows for Photo Viewer ("Zalo Photo"), Call ("Zalo Call"),
 	// and Incoming Call ("ZCalleeWindow").
@@ -735,6 +738,7 @@ func withRenderTarget(sub *sdlSubWindow, fn func()) {
 		mainTexturesRef = textures
 		mainRendererRef = renderer
 		mainWinRef = win
+		mainHitWidth, mainHitHeight, mainHitDPI = W, H, dpiScale
 	} else {
 		// Flush outer sub-window live state before nesting into a different sub-window.
 		outer := activePaintSub
@@ -977,7 +981,7 @@ func createSubWindow(kind subWindowKind, title string, x, y, w, h, minW, minH in
 			if onPopoutChatHitTest != nil {
 				return onPopoutChatHitTest(s, lx, ly)
 			}
-			return classifySubWindowHitTest(lx, ly, s.w, s.h, titleH, 138, s.maximized)
+			return classifySubWindowHitTest(lx, ly, s.w, s.h, titleH, 3*popoutTitleBtnW, s.maximized)
 		}
 	}
 	registerSubWindow(sub)

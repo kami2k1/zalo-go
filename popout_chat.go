@@ -19,13 +19,15 @@ const (
 	popoutChatMinH       = 570
 	popoutCascadeStepX   = 18
 	popoutCascadeStepY   = 32
-	popoutTitleBtnW      = 46
+	popoutTitleBtnW      = pcTitleBtnW
 )
 
 type popoutArchivePageResult struct {
-	threadID model.ID
-	msgs     []inbox.Message
-	err      error
+	edge               inbox.Message
+	pageRequest, newer bool
+	threadID           model.ID
+	msgs               []inbox.Message
+	err                error
 }
 
 type popoutChatTimelineState struct {
@@ -33,6 +35,7 @@ type popoutChatTimelineState struct {
 	history            []inbox.Message
 	board              []inbox.Message
 	pageOffset         int
+	scrollPixels       int
 	older              int64
 	cursor             int64
 	cursors            []int64
@@ -385,7 +388,7 @@ func (pc *popoutChatWindow) atLatest() bool {
 	if pc == nil {
 		return true
 	}
-	return !pc.tl.detached && pc.tl.pageOffset == 0 && len(pc.tl.cursors) == 0
+	return !pc.tl.detached && pc.tl.pageOffset == 0 && pc.tl.scrollPixels == 0 && len(pc.tl.cursors) == 0
 }
 
 // computePopoutChatBounds computes exact Real Zalo PC pop-out chat window
@@ -522,11 +525,7 @@ func openPopoutChat(threadID model.ID) *popoutChatWindow {
 	}
 	if existing := findPopoutChatByThreadID(threadID); existing != nil {
 		if existing.sub != nil {
-			existing.sub.show()
 			existing.sub.raise()
-			existing.sub.hidden = false
-			existing.sub.minimized = false
-			existing.sub.dirty = true
 		}
 		return existing
 	}
@@ -602,27 +601,67 @@ func initPopoutChatState(pc *popoutChatWindow) {
 			if len(pc.tl.page) > 0 {
 				oldest = pc.tl.page[len(pc.tl.page)-1]
 			}
-			ch := make(chan popoutArchivePageResult, 1)
-			pc.tl.archiveCh = ch
-			arch := online.archive
-			tid := pc.threadID
-			parentCtx := online.ctx
-			if parentCtx == nil {
-				parentCtx = context.Background()
-			}
-			go func() {
-				ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
-				defer cancel()
-				msgs, err := arch.page(ctx, tid, oldest)
-				ch <- popoutArchivePageResult{threadID: tid, msgs: msgs, err: err}
-				wakeUI()
-			}()
+			pc.requestArchiveWindow(oldest, false, false)
 		}
 	}
 	if online != nil && pc.slot != selected && online.drafts[pc.threadID] != "" {
 		withChildChatContext(pc, func() {
 			online.openDraft(pc.threadID)
 		})
+	}
+}
+
+// A child chat owns its own paging cursor. A wheel event here cannot
+// cancel a request in the main window or change the selected thread there.
+func (pc *popoutChatWindow) requestArchiveWindow(edge inbox.Message, newer, pageRequest bool) bool {
+	if pc == nil || online == nil || online.archive == nil || pc.tl.archiveCh != nil {
+		return false
+	}
+	ch := make(chan popoutArchivePageResult, 1)
+	pc.tl.archiveCh = ch
+	arch, tid, parent := online.archive, pc.threadID, online.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	fetch := func() {
+		ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+		defer cancel()
+		msgs, err := arch.window(ctx, tid, edge, newer)
+		ch <- popoutArchivePageResult{threadID: tid, edge: edge, pageRequest: pageRequest, newer: newer, msgs: msgs, err: err}
+		wakeUI()
+	}
+	if online.wg != nil {
+		online.wg.Go(fetch)
+	} else {
+		go fetch()
+	}
+	return true
+}
+
+func (pc *popoutChatWindow) applyArchiveWindow(res popoutArchivePageResult) {
+	if pc == nil || res.threadID != pc.threadID || groups == nil {
+		return
+	}
+	pc.tl.syncing = false
+	if res.pageRequest {
+		withChildChatContext(pc, func() {
+			groups.extendPage(syncResult{newer: res.newer, history: res.msgs, historyOK: res.err == nil}, res.edge, true)
+		})
+	} else if res.err == nil && len(res.msgs) > 0 {
+		pc.tl.history = mergeHistory(pc.tl.history, res.msgs)
+		if groups.store != nil {
+			groups.store.ApplyChanges(pc.slot, pc.tl.history)
+			if pc.atLatest() {
+				page, older, err := groups.store.Page(pc.slot, -1, inbox.MaxPage)
+				pc.tl.older, pc.tl.pageError = older, err
+				pc.tl.page = mergeHistory(page, pc.tl.history)
+			} else {
+				withChildChatContext(pc, func() { groups.mergeOlderHistory(res.msgs) })
+			}
+		}
+	}
+	if pc.sub != nil {
+		pc.sub.dirty = true
 	}
 }
 
@@ -801,6 +840,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		prevHistory          []inbox.Message
 		prevBoard            []inbox.Message
 		prevPageOffset       int
+		prevScrollPixels     int
 		prevOlder            int64
 		prevCursor           int64
 		prevCursors          []int64
@@ -822,6 +862,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		prevHistory = groups.history
 		prevBoard = groups.board
 		prevPageOffset = groups.pageOffset
+		prevScrollPixels = groups.scrollPixels
 		prevOlder = groups.older
 		prevCursor = groups.cursor
 		prevCursors = groups.cursors
@@ -970,6 +1011,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		groups.history = pc.tl.history
 		groups.board = pc.tl.board
 		groups.pageOffset = pc.tl.pageOffset
+		groups.scrollPixels = pc.tl.scrollPixels
 		groups.older = pc.tl.older
 		groups.cursor = pc.tl.cursor
 		groups.cursors = pc.tl.cursors
@@ -1095,6 +1137,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 			pc.tl.history = groups.history
 			pc.tl.board = groups.board
 			pc.tl.pageOffset = groups.pageOffset
+			pc.tl.scrollPixels = groups.scrollPixels
 			pc.tl.older = groups.older
 			pc.tl.cursor = groups.cursor
 			pc.tl.cursors = groups.cursors
@@ -1277,6 +1320,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 			groups.history = prevHistory
 			groups.board = prevBoard
 			groups.pageOffset = prevPageOffset
+			groups.scrollPixels = prevScrollPixels
 			groups.older = prevOlder
 			groups.cursor = prevCursor
 			groups.cursors = prevCursors
@@ -1447,7 +1491,7 @@ func drawPopoutTitleBar(pc *popoutChatWindow) {
 	}
 	title := "Zalo"
 	if pc.title != "" {
-		title = "Zalo - " + pc.title
+		title = pc.title
 	}
 	btnTotalW := 3 * popoutTitleBtnW
 	maxTitleW := max(60, W-2*(btnTotalW+12))
@@ -1749,6 +1793,12 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 	switch evType {
 	case 0x200: // SDL_WINDOWEVENT
 		switch ev[12] {
+		case sdlWindowEventHidden, sdlWindowEventMinimized, sdlWindowEventFocusLost,
+			sdlWindowEventMaximized, sdlWindowEventRestored:
+			pc.dragging = false
+			pc.hoverTitleBtn = 0
+		}
+		switch ev[12] {
 		case sdlWindowEventClose:
 			closePopoutChat(pc)
 			return false
@@ -1917,6 +1967,9 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 			pc.pointerInWindow = true
 			leftHeld := val(16)&1 != 0
 
+			if !leftHeld {
+				pc.dragging = false
+			}
 			nextTitleBtn := classifyPopoutTitleBtn(mx, my, W)
 			if nextTitleBtn != pc.hoverTitleBtn {
 				pc.hoverTitleBtn = nextTitleBtn
@@ -2071,21 +2124,44 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		if online != nil {
 			online.notePresenceInteraction(time.Now())
 		}
-		var (
-			closeSelf    bool
-			handoffMain  string
-			wasPhotoOpen = photoOpen()
-		)
-		withRenderTarget(sub, func() {
-			mx, my := windowToLogicalPx(val(20)), windowToLogicalPx(val(24))
-			pc.mouseX, pc.mouseY = mx, my
-			pc.pointerInWindow = true
-			btn := ev[16]
-			clicks := int(ev[18])
-			if clicks < 1 {
-				clicks = 1
+		mx, my := subWindowToLogicalPx(sub, val(20)), subWindowToLogicalPx(sub, val(24))
+		if mx < 0 || my < 0 || mx >= sub.w || my >= sub.h {
+			return false
+		}
+		pc.mouseX, pc.mouseY = mx, my
+		pc.pointerInWindow = true
+		btn := ev[16]
+		clicks := max(1, int(ev[18]))
+		// A caption action can synchronously change the native window size.
+		// Do it before binding the child renderer so its old W/H are never
+		// written back over the new geometry by withRenderTarget.
+		if my < titleH {
+			if btn != 1 {
+				return false
 			}
-
+			pc.dragging = false
+			switch classifyPopoutTitleBtn(mx, my, sub.w) {
+			case 3:
+				closePopoutChat(pc)
+				return false
+			case 2:
+				togglePopoutMaximize(sub)
+			case 1:
+				pc.hoverTitleBtn = 0
+				sub.minimize()
+			default:
+				if clicks == 2 {
+					togglePopoutMaximize(sub)
+				} else if !sub.nativeHitTest {
+					pc.dragging = true
+					pc.grabX, pc.grabY = int32(val(20)), int32(val(24))
+				}
+			}
+			return true
+		}
+		var handoffMain string
+		wasPhotoOpen := photoOpen()
+		withRenderTarget(sub, func() {
 			withChildChatContext(pc, func() {
 				if sheet != nil {
 					sheet.entry.selecting = false
@@ -2115,29 +2191,6 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 				if btn != 1 {
 					return
 				}
-				// Titlebar buttons & drag.
-				if my < titleH {
-					switch classifyPopoutTitleBtn(mx, my, W) {
-					case 3:
-						closeSelf = true
-					case 2:
-						togglePopoutMaximize(sub)
-					case 1:
-						if sub.win != 0 && api.MinimizeWindow != nil {
-							api.MinimizeWindow(sub.win)
-						}
-					default:
-						if clicks == 2 {
-							togglePopoutMaximize(sub)
-						} else if !sub.nativeHitTest {
-							pc.dragging = true
-							pc.grabX = int32(logicalToWindowPx(mx))
-							pc.grabY = int32(logicalToWindowPx(my))
-						}
-					}
-					return
-				}
-
 				setChatHeaderPressed(mx, my, true)
 				sheetOutsideClickPassThrough(mx, my)
 				if overlayClick(mx, my) {
@@ -2182,7 +2235,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 				}
 
 				// Timeline & composer body.
-				if groups != nil && desktopClickOpts(mx, my, clicks, currentShiftHeld()) {
+				if groups != nil && chatContentClickOpts(mx, my, clicks, currentShiftHeld()) {
 					syncTextInputRect()
 					return
 				}
@@ -2241,10 +2294,6 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 				_ = currentPhoto()
 			}
 			stampPhotoOpenerIfDetached(sub.windowID)
-		}
-		if closeSelf {
-			closePopoutChat(pc)
-			return false
 		}
 		if handoffMain != "" {
 			handoffPopoutToMain(pc.threadID, handoffMain)
@@ -2316,7 +2365,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					return
 				}
 				if groups != nil && selected >= 0 && my >= titleH+headerH && my < H-composerHeight() {
-					groups.scroll(dy)
+					groups.scrollWheel(dy)
 					dirty = true
 				}
 			})
@@ -2492,17 +2541,7 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 			select {
 			case res := <-pc.tl.archiveCh:
 				pc.tl.archiveCh = nil
-				if res.err == nil && len(res.msgs) > 0 {
-					pc.tl.history = mergeHistory(pc.tl.history, res.msgs)
-					if groups != nil && groups.store != nil && pc.atLatest() {
-						page, older, err := groups.store.Page(pc.slot, -1, inbox.MaxPage)
-						pc.tl.older = older
-						pc.tl.pageError = err
-						groups.store.ApplyChanges(pc.slot, pc.tl.history)
-						pc.tl.page = mergeHistory(page, pc.tl.history)
-					}
-					pc.sub.dirty = true
-				}
+				pc.applyArchiveWindow(res)
 			default:
 			}
 		}

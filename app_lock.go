@@ -423,18 +423,32 @@ func (l *screenLockState) event(ev *[64]byte) bool {
 	case 0x1000, 0x1001:
 		releaseDropText(ev)
 	case 0x200:
-		if ev[12] == 14 {
-			if desktopOS.handleCloseRequest() {
-				return false
-			}
-			return true
-		}
-		if win != 0 && api.GetWindowSize != nil {
-			var w, h int32
-			api.GetWindowSize(win, &w, &h)
-			if w > 0 && h > 0 {
-				W, H = int(w), int(h)
-			}
+		// A locked window still receives frame events. Keep the renderer and
+		// title buttons in logical coordinates, including after monitor changes.
+		switch ev[12] {
+		case sdlWindowEventClose:
+			return !desktopOS.handleCloseRequest()
+		case sdlWindowEventHidden:
+			windowHidden, windowFocused, dragging = true, false, false
+		case sdlWindowEventMinimized:
+			windowMinimized, windowFocused, dragging = true, false, false
+		case sdlWindowEventShown, sdlWindowEventExposed:
+			windowHidden = false
+		case sdlWindowEventMaximized, sdlWindowEventRestored:
+			windowMaximized = ev[12] == sdlWindowEventMaximized
+			windowHidden, windowMinimized = false, false
+			syncWindowSize()
+		case sdlWindowEventResized, sdlWindowEventSizeChanged:
+			syncWindowSize()
+		case sdlWindowEventDisplayChanged, sdlWindowEventMoved:
+			syncWindowDisplayDPI()
+		case sdlWindowEventFocusGained:
+			windowFocused, windowHidden, windowMinimized = true, false, false
+		case sdlWindowEventFocusLost:
+			windowFocused, dragging = false, false
+			l.hoverTitleBtn = -1
+		case sdlWindowEventLeave:
+			l.hoverTitleBtn = -1
 		}
 	case 0x302:
 		clear(ev[12:44])
@@ -498,7 +512,7 @@ func (l *screenLockState) event(ev *[64]byte) bool {
 	case 0x400:
 		x, y := windowToLogicalPx(val(20)), windowToLogicalPx(val(24))
 		next := -1
-		if y >= 0 && y < titleH {
+		if y >= 0 && y < titleH && x >= 0 && x < W {
 			switch {
 			case x >= W-pcTitleBtnW:
 				next = 2
@@ -514,6 +528,9 @@ func (l *screenLockState) event(ev *[64]byte) bool {
 			return true
 		}
 		x, y := windowToLogicalPx(val(20)), windowToLogicalPx(val(24))
+		if x < 0 || y < 0 || x >= W || y >= H {
+			return true
+		}
 		cx, cy := W/2, H/2
 		if l.confirmLogout {
 			bx, by, bw, bh, closeR, checkR, cancelR, confirmR := appLockLogoutModalRects()
@@ -577,7 +594,7 @@ func (l *screenLockState) draw() {
 	cx, cy := W/2, H/2
 	fill(0, 0, W, H, p.bg)
 
-	// .titlebar.locked (24px height, 52px Min/Max/Close, NO Lock icon)
+	// .titlebar.locked uses the chat title height and omits the padlock.
 	fill(0, 0, W, titleH, p.titleBar)
 	tbTitle := "Zalo"
 	if strings.TrimSpace(profileName) != "" {

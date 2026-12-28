@@ -259,6 +259,9 @@ type timelineAnchorState struct {
 	view             *groupView
 	threadID         model.ID
 	anchorID         string
+	measured         map[string]int
+	measuredThread   model.ID
+	measuredWidth    int
 	unreadThreadID   model.ID
 	unreadBoundaryID string
 	unreadExtra      uint64
@@ -364,7 +367,7 @@ func (g *groupView) isGroupChat() bool {
 }
 
 func (g *groupView) atLatest() bool {
-	return !g.detached && g.pageOffset == 0 && len(g.cursors) == 0
+	return !g.detached && g.pageOffset == 0 && g.scrollPixels == 0 && len(g.cursors) == 0
 }
 
 func (g *groupView) captureScrollAnchor() {
@@ -1398,6 +1401,8 @@ func (g *groupView) resetScroll() {
 	g.detached = false
 	g.noOlder = false
 	g.pageOffset = 0
+	g.scrollPixels = 0
+	timelineState.measured = nil
 	g.dbOffset = 0
 	g.cursors = nil
 	g.cursor = -1
@@ -1414,10 +1419,10 @@ func (g *groupView) resetScroll() {
 }
 
 func (g *groupView) latest() {
-	if online != nil {
+	if online != nil && childChatContext == nil {
 		online.cancelSearch()
 	}
-	if live && online != nil && (g.detached || online.before.ID != "") {
+	if live && online != nil && childChatContext == nil && (g.detached || online.before.ID != "") {
 		// Invalidate a late page so it cannot jump back after the user returns.
 		online.schedule(online.current)
 	}
@@ -1430,14 +1435,185 @@ func (g *groupView) latest() {
 }
 
 func (g *groupView) scroll(delta int) {
-	if online != nil {
+	g.scrollWithStep(delta, 2)
+}
+
+// scrollWheel applies a mouse/trackpad wheel delta to the timeline. SDL's
+// wheel y value is a device-dependent tick count, while the keyboard path
+// above intentionally moves two messages per unit. Keeping a separate wheel
+// path prevents a high-resolution wheel packet from jumping through a large
+// portion of the conversation in one event. Pixel progress is retained until
+// the current card has actually crossed the viewport edge, so a 300px photo
+// does not jump by its full height on a single wheel tick.
+func (g *groupView) scrollWheel(delta int) {
+	if online != nil && childChatContext == nil {
+		online.cancelSearch()
+	}
+	if g == nil || len(g.page) == 0 {
+		return
+	}
+	delta = normalizeTimelineWheel(delta)
+	if delta == 0 {
+		return
+	}
+	g.pageOffset = min(max(0, g.pageOffset), len(g.page)-1)
+	distance := absInt(delta) * timelineWheelPixels
+	if delta > 0 {
+		g.scrollPixels += distance
+		for {
+			extent := g.timelineScrollExtent(g.pageOffset)
+			if g.scrollPixels < extent {
+				break
+			}
+			g.scrollPixels -= extent
+			if g.pageOffset+1 < len(g.page) {
+				g.pageOffset++
+				g.captureScrollAnchor()
+				continue
+			}
+			// At the oldest loaded item. Keep the partial pixel position while
+			// requesting more history, then let the existing paging path replace
+			// the page when data arrives.
+			g.scrollPixels = extent - 1
+			if live && online != nil && len(g.cursors) == 0 {
+				if !g.syncing && !g.noOlder {
+					g.requestTimelineEdge(false)
+				}
+			} else if g.older >= 0 && len(g.cursors) < 256 && (local != nil || g.store != nil) {
+				prev, next := g.cursor, g.older
+				if local != nil {
+					g.dbOffset += 64
+					local.loadPage()
+				} else if g.store != nil {
+					g.read(next)
+				}
+				if len(g.page) > 0 {
+					g.cursors = append(g.cursors, prev)
+					g.pageOffset = 0
+					g.scrollPixels = 0
+					g.captureScrollAnchor()
+				}
+			}
+			break
+		}
+		g.captureScrollAnchor()
+		return
+	}
+
+	g.scrollPixels -= distance
+	for g.scrollPixels < 0 {
+		if g.pageOffset > 0 {
+			g.pageOffset--
+			g.scrollPixels += g.timelineScrollExtent(g.pageOffset)
+			g.captureScrollAnchor()
+			continue
+		}
+		// There is no newer loaded page. Reuse the normal latest transition
+		// and do not leave a negative pixel offset for the renderer.
+		g.scrollPixels = 0
+		if g.detached && online != nil && online.archive != nil {
+			if !g.syncing {
+				g.requestTimelineEdge(true)
+			}
+			break
+		}
+		if len(g.cursors) > 0 {
+			j := len(g.cursors) - 1
+			cursor := g.cursors[j]
+			g.cursors = g.cursors[:j]
+			if local != nil {
+				g.dbOffset = max(0, g.dbOffset-64)
+				local.loadPage()
+			} else if g.store != nil {
+				g.read(cursor)
+			}
+			g.pageOffset = max(0, len(g.page)-1)
+			g.scrollPixels = 0
+			g.captureScrollAnchor()
+		} else {
+			g.latest()
+		}
+		break
+	}
+	g.captureScrollAnchor()
+}
+
+func (g *groupView) requestTimelineEdge(newer bool) {
+	if online == nil || len(g.page) == 0 {
+		return
+	}
+	edge := g.page[len(g.page)-1]
+	if newer {
+		edge = g.page[0]
+	}
+	if pc := childChatContext; pc != nil {
+		if pc.requestArchiveWindow(edge, newer, true) {
+			g.syncing = true
+		}
+		return
+	}
+	if !newer {
+		online.earlier(edge)
+		return
+	}
+	online.schedule(online.current)
+	online.before = inbox.Message{ID: edge.ID, At: edge.At}
+	online.newer = true
+	online.due = time.Now()
+}
+
+const timelineWheelPixels = 48
+
+// Prefer the exact distance between painted items, including wrapped text,
+// date dividers and reactions. Use the card layout before the first paint.
+func (g *groupView) timelineScrollExtent(index int) int {
+	if g == nil || index < 0 || index >= len(g.page) {
+		return timelineWheelPixels
+	}
+	m := g.page[index]
+	if timelineState.measuredThread == g.activeThreadID() && timelineState.measuredWidth == split()-chatPaneLeftEdge() && m.ID != "" {
+		if h, ok := timelineState.measured[m.ID]; ok {
+			return max(1, h)
+		}
+	}
+	maxW := max(110, min(630, (split()-chatPaneLeftEdge())*78/100-24))
+	h := 64
+	if card := cardPresentation(m, m.Details(), maxW); card != nil {
+		h = card.h
+	}
+	return max(timelineWheelPixels, h+timelineGapDivider)
+}
+
+// normalizeTimelineWheel bounds a single SDL wheel event. Trackpads and some
+// Windows mouse drivers report bursts larger than one tick. The browser
+// implementation consumes those as incremental scrollTop updates, so the
+// native view must not turn one packet into dozens of message-row moves.
+func normalizeTimelineWheel(delta int) int {
+	const maxWheelUnits = 3
+	if delta > maxWheelUnits {
+		return maxWheelUnits
+	}
+	if delta < -maxWheelUnits {
+		return -maxWheelUnits
+	}
+	return delta
+}
+
+func (g *groupView) scrollWithStep(delta, rowsPerUnit int) {
+	if online != nil && childChatContext == nil {
 		online.cancelSearch()
 	}
 	if len(g.page) == 0 {
 		return
 	}
+	// Keyboard paging is discrete. Clear any partial wheel position before
+	// applying its historical row-step behavior.
+	g.scrollPixels = 0
+	if rowsPerUnit < 1 {
+		rowsPerUnit = 1
+	}
 	g.pageOffset = min(max(0, g.pageOffset), len(g.page)-1)
-	for i := 0; i < min(12, absInt(delta)*2); i++ {
+	for i := 0; i < min(12, absInt(delta)*rowsPerUnit); i++ {
 		if delta > 0 {
 			if g.pageOffset+1 < len(g.page) {
 				g.pageOffset++
@@ -1449,7 +1625,7 @@ func (g *groupView) scroll(delta int) {
 					break
 				}
 				if !g.noOlder {
-					online.earlier(g.page[len(g.page)-1])
+					g.requestTimelineEdge(false)
 					break
 				}
 				if online.archive != nil {
@@ -1493,10 +1669,7 @@ func (g *groupView) scroll(delta int) {
 			}
 			if g.detached && online != nil && online.archive != nil {
 				if !g.syncing {
-					online.schedule(online.current)
-					online.before = inbox.Message{ID: g.page[0].ID, At: g.page[0].At}
-					online.newer = true
-					online.due = time.Now()
+					g.requestTimelineEdge(true)
 				}
 				break
 			}
@@ -4072,7 +4245,7 @@ func (g *groupView) drawChat(right, bottom int) {
 	}
 
 	// Official Zalo PC --audit-message-spacing: padding-bottom 24px, 40px incoming avatar (avaM).
-	y := bottom - 24
+	y := bottom - 24 + g.scrollPixels
 	avatarX := paneLeft + chatPad
 	leftBase := paneLeft + chatPad + avaM + timelineAvatarGap
 	if picking {
@@ -4095,7 +4268,16 @@ func (g *groupView) drawChat(right, bottom int) {
 	var anyDateNearTop bool
 
 	startIdx := min(max(0, g.pageOffset), len(page)-1)
+	if timelineState.measured == nil || timelineState.measuredThread != curRow.ID || timelineState.measuredWidth != right-paneLeft || len(timelineState.measured) > 2*historyWindow {
+		timelineState.measured = make(map[string]int)
+		timelineState.measuredThread, timelineState.measuredWidth = curRow.ID, right-paneLeft
+	}
+	previousID, previousBottom := "", y
 	for i := startIdx; i < len(page) && y > topEdge; i++ {
+		if previousID != "" {
+			timelineState.measured[previousID] = previousBottom - y
+		}
+		previousID, previousBottom = page[i].ID, y
 		if albumSkipped[i] {
 			continue
 		}
@@ -4724,6 +4906,9 @@ func (g *groupView) drawChat(right, bottom int) {
 		}
 	}
 
+	if previousID != "" {
+		timelineState.measured[previousID] = previousBottom - y
+	}
 	if g.syncing && len(page) > 0 {
 		drawTopLoadingPill(middle, topEdge, tp)
 	} else if !g.atLatest() && !anyDateNearTop && topVisibleDateLabel != "" {

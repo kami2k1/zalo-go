@@ -2835,12 +2835,39 @@ func hydrateStickerMetaOnDemand(meta stickerMeta) stickerMeta {
 	return meta
 }
 
+// startStickerVisualPlayer shares the decoded media and texture with the
+// timeline. Each visible tile owns its playback position and loop count.
+// A pending load wakes the UI through the media cache, never a frame timer.
+func startStickerVisualPlayer(meta stickerMeta, now time.Time, notify func()) *stickerSpritePlayer {
+	url := meta.animURL()
+	if url == "" || (!meta.isAnimated() && stickerMedia.getWebPAnim(url) == nil) {
+		return nil
+	}
+	t := stickerMedia.textureSprite(url, meta, notify)
+	if t == nil {
+		return nil
+	}
+	p := newStickerSpritePlayer(meta, t.w, t.h, stickerDefaultIterations)
+	if anim := stickerMedia.getWebPAnim(url); anim != nil && len(anim.frames) > 1 {
+		p.setAnimFrames(url, anim, meta.Item.Fkey, meta.DurationMS)
+	}
+	if p.IsStaticFallback() || p.totalFrames < 2 {
+		return nil
+	}
+	p.Start(now)
+	p.syncFrameTexture(t)
+	return p
+}
+
 func drawStickerVisual(meta stickerMeta, player *stickerSpritePlayer, x, y, size int, notify func()) {
 	meta = hydrateStickerMetaOnDemand(meta)
 	c := theme
 	// 1. Animated sprite frame (CPU-sliced strip or animated WebP/GIF) if active.
 	animURL := meta.animURL()
-	if player != nil && !player.IsStaticFallback() && player.playing && animURL != "" {
+	// Auto-stopped strips rest at fkey. Animated WebP uses a separate
+	// thumbnail when supplied, otherwise restore its first decoded frame.
+	if player != nil && !player.IsStaticFallback() && animURL != "" &&
+		(player.playing || player.autoPlay && player.stopped && (!player.webpAnim || meta.staticURL() == "" || meta.staticURL() == animURL)) {
 		if spriteTex := stickerMedia.textureSprite(animURL, meta, notify); spriteTex != nil {
 			if player.hasStreamFrames() {
 				player.syncFrameTexture(spriteTex)
@@ -3074,6 +3101,13 @@ func hydrateStickerMetaListCore(ctx context.Context, c *zalo.Client, items []sti
 	return hydrateStickerMeta(ctx, c, items, lookupStickerMetaInMemory)
 }
 
+// A suggestion can include only a poster even when the service has
+// explicitly advertised multiple sprite frames. Keep the poster as a
+// fallback, but resolve the missing strip just as for an ID-only result.
+func (m stickerMeta) needsStickerMediaDetail() bool {
+	return m.spriteURL() == "" && (m.staticURL() == "" || (m.TotalFrames > 1 && !m.isWebPAnim()))
+}
+
 // A background suggestion lookup must not read the live SDL panel or another
 // account's UI state. The shared detail cache is already synchronized.
 func hydrateStickerMeta(ctx context.Context, c *zalo.Client, items []stickerMeta, lookup func(int) (stickerMeta, bool)) []stickerMeta {
@@ -3085,7 +3119,7 @@ func hydrateStickerMeta(ctx context.Context, c *zalo.Client, items []stickerMeta
 	missingCates := make([]int, 0, 12)
 	seenCate := make(map[int]bool, 12)
 	for i := range out {
-		if out[i].staticURL() != "" || out[i].spriteURL() != "" {
+		if !out[i].needsStickerMediaDetail() {
 			continue
 		}
 		sid := out[i].Item.ID
@@ -3098,15 +3132,19 @@ func hydrateStickerMeta(ctx context.Context, c *zalo.Client, items []stickerMeta
 				continue
 			}
 		}
-		if cached, ok := stickerDetails.get(sid); ok && (cached.staticURL() != "" || cached.spriteURL() != "") {
+		if cached, ok := stickerDetails.get(sid); ok {
 			out[i] = mergeStickerMeta(cached, out[i])
-			continue
+			if !out[i].needsStickerMediaDetail() {
+				continue
+			}
 		}
 		if lookup != nil {
-			if found, ok := lookup(sid); ok && (found.staticURL() != "" || found.spriteURL() != "") {
+			if found, ok := lookup(sid); ok {
 				stickerDetails.put(found)
 				out[i] = mergeStickerMeta(found, out[i])
-				continue
+				if !out[i].needsStickerMediaDetail() {
+					continue
+				}
 			}
 		}
 		missingIdx = append(missingIdx, i)
@@ -3146,9 +3184,11 @@ func hydrateStickerMeta(ctx context.Context, c *zalo.Client, items []stickerMeta
 	stillMissing := make([]int, 0, len(missingIdx))
 	for _, idx := range missingIdx {
 		sid := out[idx].Item.ID
-		if cached, ok := stickerDetails.get(sid); ok && (cached.staticURL() != "" || cached.spriteURL() != "") {
+		if cached, ok := stickerDetails.get(sid); ok {
 			out[idx] = mergeStickerMeta(cached, out[idx])
-			continue
+			if !out[idx].needsStickerMediaDetail() {
+				continue
+			}
 		}
 		if len(stillMissing) < 16 {
 			stillMissing = append(stillMissing, idx)
@@ -5937,28 +5977,10 @@ func (sp *stickerPanel) tryStartHoverPlayer(meta stickerMeta) bool {
 			sp.loadEffectAsync(meta.EffectID)
 		}
 	}
-	animURL := meta.animURL()
-	if animURL == "" {
+	sp.hoverPlayer = startStickerVisualPlayer(meta, sp.clock(), sp.notifyFn)
+	if sp.hoverPlayer == nil {
 		return false
 	}
-	if !meta.isAnimated() && stickerMedia.getWebPAnim(animURL) == nil {
-		return false
-	}
-	spriteTex := stickerMedia.textureSprite(animURL, meta, sp.notifyFn)
-	if spriteTex == nil {
-		return false
-	}
-	player := newStickerSpritePlayer(meta, spriteTex.w, spriteTex.h, stickerDefaultIterations)
-	if wa := stickerMedia.getWebPAnim(animURL); wa != nil && len(wa.frames) > 1 {
-		player.setAnimFrames(animURL, wa, meta.Item.Fkey, meta.DurationMS)
-	}
-	if player.IsStaticFallback() {
-		return false
-	}
-	player.autoPlay = false
-	player.Start(sp.clock())
-	player.syncFrameTexture(spriteTex)
-	sp.hoverPlayer = player
 	wakeUI()
 	return true
 }
@@ -7479,24 +7501,10 @@ func (p *stickerPackPreviewPanel) tryStartHoverPlayer(idx int) bool {
 		return false
 	}
 	meta := p.pack.Stickers[idx]
-	animURL := meta.animURL()
-	if animURL == "" || (!meta.isAnimated() && stickerMedia.getWebPAnim(animURL) == nil) {
+	p.hoverPlayer = startStickerVisualPlayer(meta, time.Now(), wakeUI)
+	if p.hoverPlayer == nil {
 		return false
 	}
-	t := stickerMedia.textureSprite(animURL, meta, wakeUI)
-	if t == nil {
-		return false
-	}
-	pl := newStickerSpritePlayer(meta, t.w, t.h, stickerDefaultIterations)
-	if wa := stickerMedia.getWebPAnim(animURL); wa != nil && len(wa.frames) > 1 {
-		pl.setAnimFrames(animURL, wa, meta.Item.Fkey, meta.DurationMS)
-	}
-	if pl.IsStaticFallback() {
-		return false
-	}
-	pl.Start(time.Now())
-	pl.syncFrameTexture(t)
-	p.hoverPlayer = pl
 	wakeUI()
 	return true
 }
