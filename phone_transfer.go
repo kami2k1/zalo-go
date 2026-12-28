@@ -1980,6 +1980,12 @@ func phoneTransferForNetwork(n *network) *PhoneTransferManager {
 	if n.c == nil || arch == nil {
 		return nil
 	}
+	// Bind the dynamic Cloud of Me thread before any V2 import classifies rows.
+	// Login refresh normally does this first, but a manual transfer can be
+	// opened before that refresh completes.
+	if cloudID := cloudOfMeThreadID(n.c); cloudID != "" {
+		arch.SetCloudThread(cloudID)
+	}
 	mgr := NewAccountPhoneTransferManager(n.c, arch)
 	// Avoid double OnSyncState delivery when network.syncStates already dispatches
 	// via syncStateHook -> handleNetworkSyncState.
