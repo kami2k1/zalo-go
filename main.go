@@ -156,6 +156,7 @@ func main() {
 	remember = opts.remember
 	launchProfile = opts.profile
 	launchDataDir = opts.dataDir
+	profileMigrationAllowed = true
 	if shouldUseSingleInstance(opts) {
 		fwd := strings.TrimSpace(opts.protocolURI)
 		if fwd == "" {
@@ -176,6 +177,7 @@ func main() {
 		_ = desktopOS.enqueueProtocolURI(opts.protocolURI)
 	}
 	cfg, e := clientConfig(remember)
+	profileMigrationAllowed = false
 	must(e)
 	sessionPath = cfg.SessionFile
 	client, e := zalo.NewClient(cfg)
