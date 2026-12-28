@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kami2k1/zalo-api/event"
@@ -134,6 +135,34 @@ func syncV2MessageWork(parts []string) []syncV2Work {
 	return out
 }
 
+// ensureSyncV2SendToMePartition keeps the account's Cloud of Me conversation
+// in the message phase even when the mobile conversation metadata omits it.
+// The PC client treats SendToMe as a normal one-to-one partition for transfer,
+// while the UI gives it a dedicated Cloud of Me presentation.
+func (m *PhoneTransferManager) ensureSyncV2SendToMePartition(parts []string) []string {
+	if m == nil {
+		return parts
+	}
+	m.mu.Lock()
+	sendToMe := strings.TrimSpace(m.sendToMeID.String())
+	m.mu.Unlock()
+	if sendToMe == "" || sendToMe == "0" {
+		return parts
+	}
+	want := "oneone/" + strings.TrimPrefix(sendToMe, "u")
+	wantID := strings.TrimPrefix(sendToMe, "u")
+	for _, part := range parts {
+		got := strings.TrimSpace(part)
+		if got == want {
+			return parts
+		}
+		if strings.HasPrefix(got, "oneone/") && strings.TrimPrefix(strings.TrimPrefix(got, "oneone/"), "u") == wantID {
+			return parts
+		}
+	}
+	return append(parts, want)
+}
+
 func (m *PhoneTransferManager) nextSyncV2Session(ctx context.Context, index int) (string, error) {
 	if _, err := m.rotateSync2EphemeralKey(ctx); err != nil {
 		return "", err
@@ -249,6 +278,7 @@ func (m *PhoneTransferManager) runSyncV2Requests(ctx context.Context, opts Phone
 			continue
 		}
 		if work.kind == "conversation" {
+			parts = m.ensureSyncV2SendToMePartition(parts)
 			todo = syncV2MessageWork(parts)
 		}
 		if len(todo) > 0 {

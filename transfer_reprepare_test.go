@@ -20,6 +20,18 @@ type configuredTransferAPI struct {
 
 func (a *configuredTransferAPI) PhoneSyncConfig() zalo.PhoneSyncConfig { return a.policy }
 
+func TestV2ConversationAddsSendToMePartition(t *testing.T) {
+	m := &PhoneTransferManager{sendToMeID: "u9990001"}
+	got := m.ensureSyncV2SendToMePartition([]string{"group/501", "oneone/42"})
+	if !slices.Equal(got, []string{"group/501", "oneone/42", "oneone/9990001"}) {
+		t.Fatalf("partitions=%v", got)
+	}
+	got = m.ensureSyncV2SendToMePartition([]string{"group/501", "oneone/u9990001"})
+	if len(got) != 2 {
+		t.Fatalf("duplicate SendToMe partition: %v", got)
+	}
+}
+
 func TestV2RetryAfterHundredUnterminatedBatches(t *testing.T) {
 	a, store, api, m, _ := openTestTransferSetup(t, "10001")
 	cfg := m.phonePolicy()
