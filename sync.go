@@ -1636,8 +1636,14 @@ func (n *network) fetch() {
 			} else {
 				r.historyOK = !r.cacheError
 			}
-			if !isOA && !strings.HasPrefix(id.String(), "u") && ctx.Err() == nil {
-				data, e := n.c.Board.ListPins(ctx, id, 0)
+			if !isOA && ctx.Err() == nil {
+				var data json.RawMessage
+				var e error
+				if strings.HasPrefix(id.String(), "u") {
+					data, e = n.c.Board.ListFriendBoard(ctx, model.ID(strings.TrimPrefix(id.String(), "u")), 0)
+				} else {
+					data, e = n.c.Board.ListPins(ctx, id, 0)
+				}
 				if e == nil {
 					r.board, r.version, r.pinsOK = decodePins(data)
 				}
