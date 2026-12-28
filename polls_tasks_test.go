@@ -241,9 +241,18 @@ func TestPollLifecycleVoteUnvoteAddOptionCloseAndTimelineSync(t *testing.T) {
 	}
 	sheetPick(t, "Thời hạn bình chọn")
 	sheetPick(t, "Sau 4 giờ")
-	sheetPick(t, "Chọn nhiều phương án")
+	if _, row := findSheetRow("Chọn nhiều phương án"); row == nil || !row.checked {
+		t.Fatal("Zalo PC defaults to multiple choices")
+	}
+	sheetPick(t, "Ẩn kết quả khi chưa bình chọn")
+	if _, row := findSheetRow("Có thể thêm phương án"); row == nil || row.checked || !row.disabled {
+		t.Fatal("hide preview must disable the add-option toggle")
+	}
+	sheetPick(t, "Ẩn kết quả khi chưa bình chọn")
+	if _, row := findSheetRow("Có thể thêm phương án"); row == nil || !row.checked || row.disabled {
+		t.Fatal("turning off hide preview must restore the previous add-option setting")
+	}
 	sheet.commit()
-	acceptSocial(t)
 
 	// Verify poll saved and timeline card created with structured PollCard payload
 	saved := personal().Polls[gid]
@@ -277,7 +286,6 @@ func TestPollLifecycleVoteUnvoteAddOptionCloseAndTimelineSync(t *testing.T) {
 	sheetPick(t, "Đà Lạt")
 	sheetPick(t, "Phú Quốc")
 	sheet.commit()
-	acceptSocial(t)
 
 	p = personal().Polls[gid][0]
 	if !p.Joined || p.Options[0].Votes != 3 || p.Options[1].Votes != 1 || len(p.Options[0].Voters) != 3 {
@@ -300,7 +308,6 @@ func TestPollLifecycleVoteUnvoteAddOptionCloseAndTimelineSync(t *testing.T) {
 	sheetPick(t, "Đà Lạt")
 	sheetPick(t, "Phú Quốc")
 	sheet.commit()
-	acceptSocial(t)
 
 	p = personal().Polls[gid][0]
 	if p.Joined || p.Options[0].Votes != 2 || p.Options[1].Votes != 0 || !slices.Equal(p.Options[0].Voters, []model.ID{"20", "21"}) {
@@ -318,6 +325,13 @@ func TestPollLifecycleVoteUnvoteAddOptionCloseAndTimelineSync(t *testing.T) {
 	sheet.input = ""
 	appendInput("Nha Trang")
 	sheet.commit()
+	if len(personal().Polls[gid][0].Options) != 2 {
+		t.Fatal("a draft option was published without confirmation")
+	}
+	if _, row := findSheetRow("Nha Trang"); row == nil || row.checked {
+		t.Fatal("draft must start without a vote")
+	}
+	sheet.commit()
 
 	p = personal().Polls[gid][0]
 	if len(p.Options) != 3 || p.Options[2].Content != "Nha Trang" {
@@ -328,8 +342,14 @@ func TestPollLifecycleVoteUnvoteAddOptionCloseAndTimelineSync(t *testing.T) {
 	}
 
 	// Close poll -> timeline card marks Closed=true and survives restart
+	sheetPick(t, "Thêm phương án")
+	appendInput("Chưa xác nhận")
+	sheet.commit()
 	sheetPick(t, "Kết thúc bình chọn")
 	acceptSocial(t)
+	if opts := personal().Polls[gid][0].Options; len(opts) != 3 {
+		t.Fatalf("closing published an unconfirmed draft option: %+v", opts)
+	}
 	if sheet.accept != nil || sheet.status != "Bình chọn đã đóng" {
 		t.Fatalf("closed poll UI mismatch: accept=%v status=%q", sheet.accept != nil, sheet.status)
 	}
@@ -563,28 +583,16 @@ func TestPollLiveSDKPermissionsAndSync(t *testing.T) {
 			})
 			return string(b), nil
 		case "/api/poll/option/add":
-			optText, _ := params["option"].(string)
-			if optText == "" {
-				if rawNew, ok := params["new_options"].(string); ok {
-					var objs []struct {
-						Content string `json:"content"`
-					}
-					if json.Unmarshal([]byte(rawNew), &objs) == nil && len(objs) > 0 && objs[0].Content != "" {
-						optText = objs[0].Content
-					} else {
-						var arr []string
-						if json.Unmarshal([]byte(rawNew), &arr) == nil && len(arr) > 0 {
-							optText = arr[0]
-						}
-					}
-				} else if arr, ok := params["new_options"].([]any); ok && len(arr) > 0 {
-					if s, ok := arr[0].(string); ok {
-						optText = s
-					} else if obj, ok := arr[0].(map[string]any); ok {
-						optText, _ = obj["content"].(string)
-					}
-				}
+			rawNew, _ := params["new_options"].(string)
+			var added []zalo.PollNewOption
+			if json.Unmarshal([]byte(rawNew), &added) != nil || len(added) != 1 || added[0].Content != "Zig" || added[0].Voted {
+				return "", fmt.Errorf("expected a new unselected option, got %q", rawNew)
 			}
+			ids, _ := params["voted_option_ids"].([]any)
+			if len(ids) != 1 || ids[0] != float64(1) {
+				return "", fmt.Errorf("adding an option lost the existing vote: %v", params["voted_option_ids"])
+			}
+			optText := added[0].Content
 			pollOptions = append(pollOptions, map[string]any{"option_id": 3, "content": optText, "vote": 0, "voters": []string{}})
 			b, _ := json.Marshal(map[string]any{
 				"error_code": 0,
@@ -645,7 +653,6 @@ func TestPollLiveSDKPermissionsAndSync(t *testing.T) {
 		sheet.commit()
 	}
 	sheet.commit()
-	acceptSocial(t)
 	waitSheetPending(t) // Create
 	waitSheetPending(t) // openPoll GetDetail
 	if personal().Polls["42"][0].PollID != 501 {
@@ -690,7 +697,6 @@ func TestPollLiveSDKPermissionsAndSync(t *testing.T) {
 	// 4. Vote via SDK -> updates timeline poll card & persists updated card to encrypted archive
 	sheetPick(t, "Go")
 	sheet.commit()
-	acceptSocial(t)
 	waitSheetPending(t)
 
 	if card := groups.page[0].Card(); card.Poll == nil || card.Poll.TotalVotes != 2 || card.Poll.Options[0].Votes != 2 {
@@ -711,7 +717,10 @@ func TestPollLiveSDKPermissionsAndSync(t *testing.T) {
 	sheetPick(t, "Thêm phương án")
 	appendInput("Zig")
 	sheet.commit()
-	acceptSocial(t)
+	if sheet.pending != nil {
+		t.Fatal("option sent before user confirmed the poll")
+	}
+	sheet.commit()
 	waitSheetPending(t) // AddOption
 	waitSheetPending(t) // openPoll refresh
 	if card := groups.page[0].Card(); card.Poll == nil || len(card.Poll.Options) != 3 || card.Poll.Options[2].Content != "Zig" {
@@ -720,7 +729,6 @@ func TestPollLiveSDKPermissionsAndSync(t *testing.T) {
 
 	// 6. Share poll into group
 	sheetPick(t, "Gửi vào nhóm")
-	acceptSocial(t)
 	waitSheetPending(t)
 
 	// 7. Mid-operation demotion before locking poll -> must block /api/poll/end!

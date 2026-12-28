@@ -179,18 +179,16 @@ func TestPollLifecycle(t *testing.T) {
 		appendInput(s)
 		sheet.commit()
 	}
-	sheetPick(t, "Chọn nhiều phương án")
 	sheet.commit()
-	acceptSocial(t)
 	sheetPick(t, "Huế")
 	sheetPick(t, "Đà Nẵng")
 	sheet.commit()
-	acceptSocial(t)
 	if draft != "Bản nháp" {
 		t.Fatal("draft was sent")
 	}
 	sheetPick(t, "Thêm phương án")
 	appendInput("Hà Nội")
+	sheet.commit()
 	sheet.commit()
 	sheetPick(t, "Kết thúc bình chọn")
 	acceptSocial(t)

@@ -172,14 +172,13 @@ var todoCommentsCache struct {
 }
 
 func loadTodoComments(taskID model.ID) []todoCommentItem {
+	if local == nil {
+		return nil
+	}
 	if !todoCommentsCache.loaded {
 		todoCommentsCache.byTask = map[model.ID][]todoCommentItem{}
-		if local != nil {
-			if raw := local.pref(todoCommentsPrefKey); raw != "" {
-				_ = json.Unmarshal([]byte(raw), &todoCommentsCache.byTask)
-			}
-		} else if online != nil && online.archive != nil {
-			_ = online.archive.readSettingQueued(todoCommentsPrefKey, &todoCommentsCache.byTask)
+		if raw := local.pref(todoCommentsPrefKey); raw != "" {
+			_ = json.Unmarshal([]byte(raw), &todoCommentsCache.byTask)
 		}
 		if todoCommentsCache.byTask == nil {
 			todoCommentsCache.byTask = map[model.ID][]todoCommentItem{}
@@ -190,7 +189,7 @@ func loadTodoComments(taskID model.ID) []todoCommentItem {
 }
 
 func appendTodoComment(taskID model.ID, author, text string, system bool) {
-	if taskID == "" || strings.TrimSpace(text) == "" {
+	if local == nil || taskID == "" || strings.TrimSpace(text) == "" {
 		return
 	}
 	_ = loadTodoComments(taskID)
@@ -206,14 +205,8 @@ func appendTodoComment(taskID model.ID, author, text string, system bool) {
 		list = list[len(list)-100:]
 	}
 	todoCommentsCache.byTask[taskID] = list
-	if local != nil {
-		if b, err := json.Marshal(todoCommentsCache.byTask); err == nil {
-			local.savePref(todoCommentsPrefKey, string(b))
-		}
-		return
-	}
-	if online != nil && online.archive != nil {
-		_ = online.archive.QueueSetting(todoCommentsPrefKey, todoCommentsCache.byTask)
+	if b, err := json.Marshal(todoCommentsCache.byTask); err == nil {
+		local.savePref(todoCommentsPrefKey, string(b))
 	}
 }
 
@@ -313,6 +306,7 @@ type todoPreviewState struct {
 	commentPreedit string
 	commentFocused bool
 	commentRect    shellRect
+	thread         todoPreviewThread
 	detailCh       chan todoDetailAsyncResult
 	actionCh       chan todoActionAsyncResult
 }
@@ -604,7 +598,7 @@ func openTodoEditorForThread(slot int, msg inbox.Message) {
 func openTodoEditorModal(t remoteTask, slot int) {
 	todoModals.preview.open = false
 	if slot < 0 {
-		slot = resolveTaskThreadSlot(t.extra)
+		slot = resolveTaskThreadSlot(t)
 	}
 	if slot < 0 && groups != nil && selected >= 0 && selected < len(groups.rows) && !groups.rows[selected].Left {
 		slot = selected
@@ -944,7 +938,7 @@ func (ws *todoWorkspaceState) deleteTaskConfirmed(t remoteTask) {
 }
 
 func todoWorkspacePoll() bool {
-	changed := false
+	changed := todoModals.preview.pollThread()
 	if todoWS.listCh != nil {
 		select {
 		case res := <-todoWS.listCh:
@@ -1028,6 +1022,7 @@ func todoWorkspacePoll() bool {
 				} else {
 					todoModals.preview.task = res.task
 					todoModals.preview.errMsg = ""
+					todoModals.preview.loadThread()
 					persistAccountTodoCache(func(cache *accountTodoCache) { cache.upsert(res.task) })
 				}
 			}
@@ -2121,7 +2116,7 @@ func drawTodoPreviewModal() {
 		}
 
 		// Linked source thread / message card
-		if slot := resolveTaskThreadSlot(t.extra); slot >= 0 {
+		if slot := resolveTaskThreadSlot(t); slot >= 0 {
 			thread := groups.rows[slot].ID
 			mid := field(t.extra, "msgId")
 			linkTitle := "Mở hội thoại · " + people[slot].name
@@ -2155,11 +2150,11 @@ func drawTodoPreviewModal() {
 		tdStr(mx+16, ly+8, pcFontSmall, "Trao đổi & Hoạt động", p.fg, 1)
 		ly += 26
 
-		comments := loadTodoComments(t.id)
-		if len(comments) == 0 {
-			tdStr(mx+16, ly+10, pcFont12, "Chưa có bình luận nào. Nhập bên dưới để trao đổi về công việc này.", p.soft, 0)
-			ly += 30
-		} else {
+		comments := st.thread.comments
+		if local != nil {
+			comments = loadTodoComments(t.id)
+		}
+		if len(comments) != 0 {
 			for _, cm := range comments {
 				ts := time.UnixMilli(cm.At).In(time.Local).Format("15:04 02/01")
 				if cm.System {
@@ -2199,7 +2194,7 @@ func drawTodoPreviewModal() {
 	todoModals.addHit(cr, "pv:cmtInput", func(int, int) { st.commentFocused = true })
 
 	sendR := shellRect{X: cr.right() + 8, Y: cmtY + 10, W: 56, H: 32}
-	canSend := strings.TrimSpace(st.commentText) != ""
+	canSend := strings.TrimSpace(st.commentText) != "" && st.thread.receipt == nil && (local != nil || st.canComment())
 	tdBox(sendR.X, sendR.Y, sendR.W, sendR.H, 4, socialPrimaryBtnBg(canSend))
 	tdCenter(sendR.cx(), sendR.cy(), pcFontSmall, "Gửi", socialPrimaryBtnFG(), 1)
 	todoModals.addHit(sendR, "pv:cmtSend", func(int, int) { st.submitComment() })
@@ -2325,6 +2320,10 @@ func drawTodoPreviewModal() {
 func (p *todoPreviewState) submitComment() {
 	txt := strings.TrimSpace(p.commentText)
 	if txt == "" {
+		return
+	}
+	if local == nil {
+		p.sendThreadComment(txt)
 		return
 	}
 	author := "Bạn"

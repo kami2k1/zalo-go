@@ -722,18 +722,46 @@ func verifyAccountTodos(ctx context.Context, c *zalo.Client, cache *accountTodoC
 	return updatedCount, deletedCount, nil
 }
 
-func resolveTaskThreadSlot(extra object) int {
-	if groups == nil || len(extra) == 0 {
+// PC getToUid (compact-app-pc.pretty.js:181793): direct tasks store the
+// assignee as toUid. The assignee opens the creator's chat, not their own.
+func taskThreadID(t remoteTask, me model.ID) model.ID {
+	if len(t.extra) == 0 || !validID(me) {
+		return ""
+	}
+	cid := model.ID(field(t.extra, "toUid"))
+	isGroup := strings.Trim(string(t.extra["isGroup"]), "\" ")
+	switch isGroup {
+	case "true", "1":
+		if !validID(cid) {
+			return ""
+		}
+		return activityID(cid, true)
+	case "false", "0":
+		if !validID(t.creator) || !validID(cid) {
+			return ""
+		}
+		if t.creator != me {
+			if cid != me {
+				return ""
+			}
+			cid = t.creator
+		}
+		return activityID(cid, false)
+	default:
+		return ""
+	}
+}
+
+func resolveTaskThreadSlot(t remoteTask) int {
+	if groups == nil {
 		return -1
 	}
-	cid := field(extra, "toUid")
-	if cid == "" {
+	thread := taskThreadID(t, todoSelfID())
+	if thread == "" {
 		return -1
 	}
-	group := string(extra["isGroup"]) == "true" || field(extra, "isGroup") == "1"
-	thread := activityID(model.ID(cid), group)
 	for slot, r := range groups.rows {
-		if r.ID == thread {
+		if r.ID == thread && r.Direct == strings.HasPrefix(thread.String(), "u") {
 			return slot
 		}
 	}
@@ -970,7 +998,7 @@ func taskDetail(id model.ID, back func()) {
 			}
 			d.add("icon-outline-member", "Người tham gia", fmt.Sprintf("%d người nhận · %d người theo dõi", len(t.assignees), len(t.watchers)), func() { showMessagePeople("Người tham gia", members, again) })
 
-			if slot := resolveTaskThreadSlot(t.extra); slot >= 0 {
+			if slot := resolveTaskThreadSlot(t); slot >= 0 {
 				thread := groups.rows[slot].ID
 				mid := field(t.extra, "msgId")
 				linkLabel := "Mở hội thoại"
@@ -1044,7 +1072,7 @@ func taskDetail(id model.ID, back func()) {
 				})
 			}
 			if perms.canEdit {
-				slot := resolveTaskThreadSlot(t.extra)
+				slot := resolveTaskThreadSlot(t)
 				d.add("icn-todo-list-edit", "Chỉnh sửa công việc", "", func() { editTask(t, slot, again) })
 			}
 			if perms.canRemind {

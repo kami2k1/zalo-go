@@ -244,6 +244,13 @@ func validateCreatePollReq(req zalo.CreatePollReq, nowMS int64) (zalo.CreatePoll
 	return req, ""
 }
 
+func pollOptionSelected(opt model.PollOption, me model.ID) bool {
+	if opt.Voted != nil {
+		return *opt.Voted
+	}
+	return slices.Contains(opt.Voters, me)
+}
+
 func applyLocalPollVote(p model.Poll, me model.ID, picked map[int64]bool, nowMS int64) (model.Poll, error) {
 	if pollIsClosed(p, nowMS) {
 		return p, errors.New("poll is closed or expired")
@@ -268,13 +275,18 @@ func applyLocalPollVote(p model.Poll, me model.ID, picked map[int64]bool, nowMS 
 	for j, opt := range p.Options {
 		opt.Voters = slices.Clone(opt.Voters)
 		idx := slices.Index(opt.Voters, me)
-		wasVoted := idx >= 0
+		wasVoted := pollOptionSelected(opt, me)
 		wantVote := picked[opt.OptionID]
+		opt.Voted = &wantVote
 		if wantVote && !wasVoted {
-			opt.Voters = append(opt.Voters, me)
+			if !p.IsAnonymous && idx < 0 {
+				opt.Voters = append(opt.Voters, me)
+			}
 			opt.Votes++
 		} else if !wantVote && wasVoted {
-			opt.Voters = slices.Delete(opt.Voters, idx, idx+1)
+			if idx >= 0 {
+				opt.Voters = slices.Delete(opt.Voters, idx, idx+1)
+			}
 			if opt.Votes > 0 {
 				opt.Votes--
 			}
@@ -696,7 +708,7 @@ func startCreatePoll(i int) {
 	}
 	id := groups.rows[i].ID
 	if online == nil {
-		editPoll(i, zalo.CreatePollReq{GroupID: id, AllowAddNewOption: true})
+		editPoll(i, zalo.CreatePollReq{GroupID: id, AllowMultiChoices: true, AllowAddNewOption: true})
 		return
 	}
 	d := newSheet("Tạo bình chọn", func() { pollList(i) })
@@ -707,7 +719,7 @@ func startCreatePoll(i int) {
 				return func() { d.status = reason }, nil
 			}
 		}
-		return func() { editPoll(i, zalo.CreatePollReq{GroupID: id, AllowAddNewOption: true}) }, nil
+		return func() { editPoll(i, zalo.CreatePollReq{GroupID: id, AllowMultiChoices: true, AllowAddNewOption: true}) }, nil
 	})
 }
 
@@ -817,45 +829,21 @@ func editPoll(i int, req zalo.CreatePollReq) {
 	d.add("outline-clock", "Thời hạn bình chọn", pollDeadlineText(req.ExpiredTime, pollNowMS()), func() {
 		editPollDeadline(i, req)
 	})
-	multiState := "Tắt"
-	if req.AllowMultiChoices {
-		multiState = "Bật"
-	}
-	d.add("outline-settings", "Chọn nhiều phương án", multiState, func() {
+	d.addToggle("outline-settings", "Chọn nhiều phương án", "", req.AllowMultiChoices, func() {
 		req.AllowMultiChoices = !req.AllowMultiChoices
 		again()
 	})
-	addOptState := "Tắt"
-	if req.HideVotePreview {
-		addOptState = "Tắt (đang bật ẩn kết quả)"
-	} else if req.AllowAddNewOption {
-		addOptState = "Bật"
-	}
-	d.add("outline-settings", "Có thể thêm phương án", addOptState, func() {
-		if req.HideVotePreview {
-			d.status = "Không thể bật thêm phương án khi đang ẩn kết quả trước khi bình chọn"
-			return
-		}
+	d.addToggle("outline-settings", "Có thể thêm phương án", "", req.AllowAddNewOption && !req.HideVotePreview, func() {
 		req.AllowAddNewOption = !req.AllowAddNewOption
 		again()
 	})
-	anonState := "Tắt"
-	if req.IsAnonymous {
-		anonState = "Bật"
-	}
-	d.add("outline-settings", "Ẩn người bình chọn", anonState, func() {
-		req.IsAnonymous = !req.IsAnonymous
+	d.rows[len(d.rows)-1].disabled = req.HideVotePreview
+	d.addToggle("outline-settings", "Ẩn kết quả khi chưa bình chọn", "", req.HideVotePreview, func() {
+		req.HideVotePreview = !req.HideVotePreview
 		again()
 	})
-	hideState := "Tắt"
-	if req.HideVotePreview {
-		hideState = "Bật"
-	}
-	d.add("outline-settings", "Ẩn kết quả khi chưa bình chọn", hideState, func() {
-		req.HideVotePreview = !req.HideVotePreview
-		if req.HideVotePreview {
-			req.AllowAddNewOption = false
-		}
+	d.addToggle("outline-settings", "Ẩn người bình chọn", "", req.IsAnonymous, func() {
+		req.IsAnonymous = !req.IsAnonymous
 		again()
 	})
 	d.ok = "Tạo bình chọn"
@@ -865,52 +853,46 @@ func editPoll(i int, req zalo.CreatePollReq) {
 			d.status = msg
 			return
 		}
-		summary := people[i].name + "\n" + validated.Question + "\n• " + strings.Join(validated.Options, "\n• ")
-		if validated.ExpiredTime > 0 {
-			summary += "\n" + pollDeadlineText(validated.ExpiredTime, pollNowMS())
-		}
-		confirm("Tạo bình chọn", summary, func() {
-			if local != nil {
-				nowMS := pollNowMS()
-				p := model.Poll{
-					PollID:            nowMS,
-					Question:          validated.Question,
-					Creator:           "self",
-					AllowMultiChoices: validated.AllowMultiChoices,
-					AllowAddNewOption: validated.AllowAddNewOption,
-					HideVotePreview:   validated.HideVotePreview,
-					IsAnonymous:       validated.IsAnonymous,
-					CreatedTime:       nowMS,
-					UpdatedTime:       nowMS,
-					ExpiredTime:       validated.ExpiredTime,
-				}
-				for j, s := range validated.Options {
-					p.Options = append(p.Options, model.PollOption{OptionID: int64(j + 1), Content: s})
-				}
-				if rememberPoll(validated.GroupID, p) {
-					postSamplePoll(i, p)
-					showPoll(i, p)
-				}
-				return
+		if local != nil {
+			nowMS := pollNowMS()
+			p := model.Poll{
+				PollID:            nowMS,
+				Question:          validated.Question,
+				Creator:           "self",
+				AllowMultiChoices: validated.AllowMultiChoices,
+				AllowAddNewOption: validated.AllowAddNewOption,
+				HideVotePreview:   validated.HideVotePreview,
+				IsAnonymous:       validated.IsAnonymous,
+				CreatedTime:       nowMS,
+				UpdatedTime:       nowMS,
+				ExpiredTime:       validated.ExpiredTime,
 			}
-			d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-				if g, gErr := c.Group.GetInfo(ctx, validated.GroupID); gErr == nil && g != nil {
-					if ok, reason := pollCanCreateInGroup(g, c.SelfID()); !ok {
-						return func() { d.status = reason }, nil
-					}
+			for j, s := range validated.Options {
+				p.Options = append(p.Options, model.PollOption{OptionID: int64(j + 1), Content: s})
+			}
+			if rememberPoll(validated.GroupID, p) {
+				postSamplePoll(i, p)
+				showPoll(i, p)
+			}
+			return
+		}
+		d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
+			if g, gErr := c.Group.GetInfo(ctx, validated.GroupID); gErr == nil && g != nil {
+				if ok, reason := pollCanCreateInGroup(g, c.SelfID()); !ok {
+					return func() { d.status = reason }, nil
 				}
-				p, e := c.Poll.Create(ctx, validated)
-				if e != nil {
-					if msg, ok := pollErrorMessage("create", e); ok {
-						return func() { d.status = msg }, nil
-					}
-					return nil, e
+			}
+			p, e := c.Poll.Create(ctx, validated)
+			if e != nil {
+				if msg, ok := pollErrorMessage("create", e); ok {
+					return func() { d.status = msg }, nil
 				}
-				if p == nil || p.PollID <= 0 {
-					return nil, errors.New("missing poll")
-				}
-				return func() { rememberPoll(validated.GroupID, *p); openPoll(i, *p) }, nil
-			})
+				return nil, e
+			}
+			if p == nil || p.PollID <= 0 {
+				return nil, errors.New("missing poll")
+			}
+			return func() { rememberPoll(validated.GroupID, *p); openPoll(i, *p) }, nil
 		})
 	}
 }
@@ -927,7 +909,8 @@ func openPoll(i int, p model.Poll) {
 		return
 	}
 	d := newSheet("Bình chọn", func() { pollList(i) })
-	gid := groups.rows[i].ID
+	row := groups.rows[i]
+	gid := row.ID
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
 		latest, e := c.Poll.GetDetail(ctx, p.PollID)
 		if e != nil {
@@ -940,20 +923,23 @@ func openPoll(i int, p model.Poll) {
 			return nil, errors.New("invalid poll")
 		}
 		var gInfo *model.GroupInfo
-		if !groups.rows[i].Direct && !groups.rows[i].Left {
+		if !row.Direct && !row.Left {
 			if g, ge := c.Group.GetInfo(ctx, gid); ge == nil && g != nil && g.GroupID.StripGroupPrefix() == gid.StripGroupPrefix() {
 				gInfo = g
 			}
 		}
 		return func() {
+			if groups == nil || i >= len(groups.rows) || groups.rows[i].ID != gid {
+				d.close(false)
+				return
+			}
 			rememberPoll(gid, *latest)
 			showPollWithRole(i, *latest, gInfo)
 		}, nil
 	})
 }
 
-func showPollVoters(i int, p model.Poll, g *model.GroupInfo) {
-	back := func() { showPollWithRole(i, p, g) }
+func showPollVoters(p model.Poll, back func()) {
 	d := newSheet("Chi tiết bình chọn", back)
 	nowMS := pollNowMS()
 	if p.IsAnonymous {
@@ -1022,25 +1008,41 @@ func showPoll(i int, p model.Poll) {
 }
 
 func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
+	me := pollCurrentUserID()
+	picked := make(map[int64]bool, len(p.Options))
+	for _, opt := range p.Options {
+		picked[opt.OptionID] = pollOptionSelected(opt, me)
+	}
+	showPollDraft(i, p, g, picked, len(p.Options))
+}
+
+// The PC editor keeps new options and vote changes together until confirmation.
+// The first existing options have server IDs. Draft-only IDs never go on the wire.
+func showPollDraft(i int, p model.Poll, g *model.GroupInfo, picked map[int64]bool, existing int) {
 	if groups == nil || i < 0 || i >= len(groups.rows) {
 		return
 	}
-	id := model.ID(groups.rows[i].ID.StripGroupPrefix())
+	row := groups.rows[i]
+	id := model.ID(row.ID.StripGroupPrefix())
 	me := pollCurrentUserID()
 	nowMS := pollNowMS()
+	published := p
+	published.Options = p.Options[:existing:existing]
 	d := newSheet("Bình chọn", func() { pollList(i) })
 	headerDetail := pollHeaderDetail(p, people[i].name, me, nowMS)
 	d.add("outline-poll", p.Question, headerDetail, func() {
 		confirm("Bình chọn", p.Question+"\n"+headerDetail, nil)
 	})
-	picked := map[int64]bool{}
-	p.Options = slices.Clone(p.Options)
+	resume := func() { showPollDraft(i, p, g, picked, existing) }
 	closed := pollIsClosed(p, nowMS)
 	lockedAfterVote := pollLockedAfterVote(p, nowMS)
 	canInteract, interactReason := pollCanInteractInGroup(g, me)
+	if row.Left || row.Direct {
+		canInteract, interactReason = false, "Bạn không còn trong nhóm này"
+	}
 	hidden := pollResultsHidden(p, nowMS)
 	totalVotes := pollTotalVotes(p)
-	refresh := func() { openPoll(i, p) }
+	refresh := func() { openPoll(i, published) }
 	save := func(next model.Poll) {
 		if rememberPoll(id, next) {
 			showPollWithRole(i, next, g)
@@ -1049,26 +1051,18 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 	update := func() {
 		for j, v := range p.Options {
 			row := &d.rows[j+1]
-			row.icon = "icn-todo-list-checkbox-empty"
-			if picked[v.OptionID] {
-				row.icon = "icn-todo-list-checkbox-checked"
-			}
+			row.checked = picked[v.OptionID]
 		}
 	}
 	for _, v := range p.Options {
 		opt := v
-		picked[opt.OptionID] = slices.Contains(opt.Voters, me)
 		sub := fmt.Sprintf("%d lượt chọn", opt.Votes)
 		if hidden {
 			sub = "Ẩn kết quả khi chưa bình chọn"
 		} else if totalVotes > 0 {
 			sub = fmt.Sprintf("%d lượt chọn (%d%%)", opt.Votes, opt.Votes*100/totalVotes)
 		}
-		d.add("", opt.Content, sub, func() {
-			if closed || lockedAfterVote || !canInteract {
-				confirm("Phương án", opt.Content+"\n"+sub, nil)
-				return
-			}
+		d.addCheckbox("", opt.Content, sub, picked[opt.OptionID], func() {
 			old := picked[opt.OptionID]
 			if !p.AllowMultiChoices {
 				clear(picked)
@@ -1076,6 +1070,11 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 			picked[opt.OptionID] = !old
 			update()
 		})
+		optionRow := &d.rows[len(d.rows)-1]
+		if !p.AllowMultiChoices {
+			optionRow.control = sheetControlRadio
+		}
+		optionRow.disabled = closed || lockedAfterVote || !canInteract
 	}
 	update()
 
@@ -1086,7 +1085,7 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 			countText = fmt.Sprintf("%d người bình chọn, %d lượt bình chọn", voterCount, totalVotes)
 		}
 		d.add("icon-outline-member", "Xem chi tiết bình chọn", countText, func() {
-			showPollVoters(i, p, g)
+			showPollVoters(published, resume)
 		})
 	} else if p.IsAnonymous && !hidden && totalVotes > 0 {
 		d.add("icon-outline-member", "Bình chọn ẩn danh", fmt.Sprintf("%d lượt bình chọn · Ẩn người bình chọn", totalVotes), nil)
@@ -1106,38 +1105,38 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 	} else if lockedAfterVote {
 		d.status = "Không thể thay đổi bình chọn"
 	} else {
-		d.ok = "Bình chọn"
+		d.ok = "Xác nhận"
 		d.accept = func(string) {
 			if pollIsClosed(p, pollNowMS()) {
 				d.status = "Bình chọn đã hết hạn"
 				return
 			}
-			if ok, reason := pollCanInteractInGroup(g, me); !ok {
-				d.status = reason
+			if groups == nil || i >= len(groups.rows) || groups.rows[i].ID != row.ID || groups.rows[i].Left {
+				d.status = "Bạn không còn trong nhóm này"
 				return
 			}
 			var ids []int64
-			var texts []string
-			for _, v := range p.Options {
-				if picked[v.OptionID] {
-					ids = append(ids, v.OptionID)
-					texts = append(texts, v.Content)
+			var added []zalo.PollNewOption
+			changed, voted := false, false
+			for j, opt := range p.Options {
+				selected := picked[opt.OptionID]
+				voted = voted || selected
+				if j >= existing {
+					added = append(added, zalo.PollNewOption{Content: opt.Content, Voted: selected})
+					continue
+				}
+				changed = changed || selected != pollOptionSelected(opt, me)
+				if selected {
+					ids = append(ids, opt.OptionID)
 				}
 			}
-			if len(ids) == 0 && !p.Joined {
-				d.status = "Chọn một phương án"
+			if !changed && len(added) == 0 {
 				return
 			}
-			if len(ids) == 0 {
-				texts = []string{"Bỏ phiếu đã chọn"}
-			}
-			title := "Xác nhận bình chọn"
-			body := p.Question + "\n" + strings.Join(texts, "\n")
-			if p.HideVotePreview && len(ids) > 0 {
-				title = "Ẩn kết quả khi chưa bình chọn"
-				body += "\nBạn không thể thay đổi lựa chọn sau khi bình chọn."
-			}
-			confirm(title, body, func() {
+			submit := func() {
+				if sheet != d || groups == nil || i >= len(groups.rows) || groups.rows[i].ID != row.ID || groups.rows[i].Left {
+					return
+				}
 				if local != nil {
 					next, err := applyLocalPollVote(p, me, picked, pollNowMS())
 					if err != nil {
@@ -1148,19 +1147,27 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 					return
 				}
 				d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-					if gLatest, ge := c.Group.GetInfo(ctx, groups.rows[i].ID); ge == nil && gLatest != nil {
+					if gLatest, ge := c.Group.GetInfo(ctx, row.ID); ge == nil && gLatest != nil {
 						if ok, reason := pollCanInteractInGroup(gLatest, c.SelfID()); !ok {
 							return func() { d.status = reason }, nil
 						}
 					}
-					updated, e := c.Poll.Vote(ctx, p.PollID, ids)
-					if e != nil {
-						if msg, ok := pollErrorMessage("vote", e); ok {
+					var updated *model.Poll
+					var err error
+					action := "vote"
+					if len(added) != 0 {
+						action = "add_option"
+						updated, err = c.Poll.AddOptions(ctx, p.PollID, added, ids)
+					} else {
+						updated, err = c.Poll.Vote(ctx, p.PollID, ids)
+					}
+					if err != nil {
+						if msg, ok := pollErrorMessage(action, err); ok {
 							return func() { d.status = msg }, nil
 						}
-						return nil, e
+						return nil, err
 					}
-					if updated != nil && updated.PollID == p.PollID && len(updated.Options) > 0 {
+					if updated != nil && updated.PollID == p.PollID && len(updated.Options) > 0 && updated.Question != "" {
 						return func() {
 							rememberPoll(id, *updated)
 							showPollWithRole(i, *updated, g)
@@ -1168,86 +1175,52 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 					}
 					return refresh, nil
 				})
-			})
+			}
+			if p.HideVotePreview && voted {
+				confirm("Ẩn kết quả khi chưa bình chọn", p.Question+"\nBạn không thể thay đổi lựa chọn sau khi bình chọn.", submit)
+				return
+			}
+			submit()
 		}
 	}
 
 	if canInteract && pollCanAddOption(p, nowMS) {
 		d.add("outline-add-list", "Thêm phương án", "", func() {
-			form("Thêm phương án", "Nhập nội dung", "", "Thêm", func() { showPollWithRole(i, p, g) }, func(s string) {
-				if pollIsClosed(p, pollNowMS()) {
-					sheet.status = "Bình chọn đã hết hạn"
-					return
-				}
-				existing := make([]string, len(p.Options))
-				for j, opt := range p.Options {
-					existing[j] = opt.Content
-				}
-				clean, msg := validatePollOption(s, existing, -1)
-				if msg != "" {
-					sheet.status = msg
-					return
-				}
-				if local != nil {
-					next, err := applyLocalPollAddOption(p, clean, pollNowMS())
-					if err != nil {
-						sheet.status = friendlyErrorVN(err, "Không thể thêm phương án")
-						return
+			form("Thêm phương án", "Nhập nội dung", "", "Thêm", resume, func(s string) {
+				next, err := applyLocalPollAddOption(p, s, pollNowMS())
+				if err != nil {
+					if pollIsClosed(p, pollNowMS()) {
+						sheet.status = "Bình chọn đã hết hạn"
+					} else {
+						sheet.status = err.Error()
 					}
-					save(next)
 					return
 				}
-				confirm("Thêm phương án", clean, func() {
-					cur := sheet
-					if cur == nil {
-						return
-					}
-					cur.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-						if gLatest, ge := c.Group.GetInfo(ctx, groups.rows[i].ID); ge == nil && gLatest != nil {
-							if ok, reason := pollCanInteractInGroup(gLatest, c.SelfID()); !ok {
-								return func() { cur.status = reason }, nil
-							}
-						}
-						_, e := c.Poll.AddOption(ctx, p.PollID, clean)
-						if e != nil {
-							if errMsg, ok := pollErrorMessage("add_option", e); ok {
-								return func() { cur.status = errMsg }, nil
-							}
-							return nil, e
-						}
-						return refresh, nil
-					})
-				})
+				showPollDraft(i, next, g, picked, existing)
 			})
 		})
 	}
 
-	if online != nil && !groups.rows[i].Left {
+	if online != nil && !row.Left && !row.Direct {
 		d.add("outline-share", "Gửi vào nhóm", people[i].name, func() {
-			confirm("Gửi bình chọn vào nhóm", p.Question+"\n"+people[i].name, func() {
-				if sheet != d {
-					return
-				}
-				d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-					_, e := c.Poll.Share(ctx, p.PollID)
-					if e != nil {
-						if errMsg, ok := pollErrorMessage("share", e); ok {
-							return func() { d.status = errMsg }, nil
-						}
-						return nil, e
+			d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
+				_, e := c.Poll.Share(ctx, p.PollID)
+				if e != nil {
+					if errMsg, ok := pollErrorMessage("share", e); ok {
+						return func() { d.status = errMsg }, nil
 					}
-					return func() { notice("Đã gửi bình chọn vào nhóm") }, nil
-				})
+					return nil, e
+				}
+				return func() { notice("Đã gửi bình chọn vào nhóm") }, nil
 			})
 		})
-		d.add("icon-outline-sync", "Cập nhật kết quả", "", refresh)
 	}
 
-	if pollCanClose(p, g, me, nowMS) {
+	if !row.Left && !row.Direct && pollCanClose(p, g, me, nowMS) {
 		d.remove("Kết thúc bình chọn", func() {
 			confirm("Khóa bình chọn?", p.Question+"\nBạn không thể mở lại sau khi khóa bình chọn này.", func() {
 				if local != nil {
-					next, err := applyLocalPollClose(p, g, me, pollNowMS())
+					next, err := applyLocalPollClose(published, g, me, pollNowMS())
 					if err != nil {
 						d.status = friendlyErrorVN(err, "Không thể kết thúc bình chọn")
 						return
@@ -1256,7 +1229,7 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 					return
 				}
 				d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-					if gLatest, ge := c.Group.GetInfo(ctx, groups.rows[i].ID); ge == nil && gLatest != nil {
+					if gLatest, ge := c.Group.GetInfo(ctx, row.ID); ge == nil && gLatest != nil {
 						if !pollCanClose(p, gLatest, c.SelfID(), pollNowMS()) {
 							return func() { d.status = "Bạn không có quyền khóa bình chọn này" }, nil
 						}
@@ -1269,7 +1242,7 @@ func showPollWithRole(i int, p model.Poll, g *model.GroupInfo) {
 						return nil, e
 					}
 					return func() {
-						closedPoll := p
+						closedPoll := published
 						closedPoll.Closed = true
 						rememberPoll(id, closedPoll)
 						openPoll(i, closedPoll)

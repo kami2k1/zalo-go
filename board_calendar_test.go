@@ -221,6 +221,11 @@ func TestNoteGroupPermissionsAndPayloads(t *testing.T) {
 	// 3. OnlyMe reminder: invisible to everyone except creator, even group owner!
 	ownerRole := boardGroupRole{Loaded: true, IsOwner: true, IsAdmin: true}
 	pOnlyMeOther := computeBoardPermissions(true, false, ownerID, ownerRole, privateReminder)
+	for _, group := range []bool{true, false} {
+		if perms := computeBoardPermissions(group, true, ownerID, ownerRole, privateReminder); perms.CanView {
+			t.Fatal("leaving a conversation exposed somebody else's private reminder")
+		}
+	}
 	if pOnlyMeOther.CanView || pOnlyMeOther.CanEdit || pOnlyMeOther.CanDelete || pOnlyMeOther.CanRSVP {
 		t.Fatalf("onlyMe reminder must not be visible/editable by non-creator owner, got %+v", pOnlyMeOther)
 	}

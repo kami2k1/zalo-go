@@ -935,14 +935,16 @@ func (t boardTopic) icon() string {
 
 // computeBoardPermissions matches Zalo PC getBoardItemAuth + getReminderPermission + isUserHavingAllowance.
 func computeBoardPermissions(isGroup, left bool, selfID model.ID, role boardGroupRole, t boardTopic) boardPermissions {
+	isCreator := validID(selfID) && (t.Owner == selfID || t.Owner == "0")
+	// Check the audience before read-only states. A deleted item or a group
+	// that was left must not make somebody else's private reminder visible.
+	if t.OnlyMe && !isCreator {
+		return boardPermissions{}
+	}
 	if left {
 		return boardPermissions{CanView: true}
 	}
-	isCreator := validID(selfID) && (t.Owner == selfID || t.Owner == "0")
 	if !isGroup {
-		if t.OnlyMe && t.Owner != "" && t.Owner != "0" && t.Owner != selfID {
-			return boardPermissions{}
-		}
 		if t.Deleted {
 			return boardPermissions{CanView: true}
 		}
@@ -955,9 +957,6 @@ func computeBoardPermissions(isGroup, left bool, selfID model.ID, role boardGrou
 			CanManagePins: true,
 			CanRSVP:       false,
 		}
-	}
-	if t.OnlyMe && !isCreator {
-		return boardPermissions{}
 	}
 	admin := role.IsOwner || role.IsAdmin
 	canCreatePost := admin || !role.Loaded || role.Setting.LockCreatePost == 0
