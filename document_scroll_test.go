@@ -1,0 +1,161 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kami2k1/zalo-api/model"
+	"zalo-go/internal/inbox"
+)
+
+// Exercise the real wheel and archive boundary logic in both directions.
+// Loading the SQLite pages independently misses blank or skipped viewports.
+func TestDocumentWheelAcrossArchiveWindowsSDL(t *testing.T) {
+	if os.Getenv("TEST_GPU") != "1" {
+		t.Skip("hidden SDL")
+	}
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	const id model.ID = "u777"
+	a.SetCloudThread(id)
+	for i := 1; i <= historyWindow+2*inbox.MaxPage+3; i++ {
+		key := strconv.Itoa(i)
+		a.Put(id, inbox.Message{
+			ID: key, ClientID: key, UID: "100", Self: true, Plain: true,
+			Text: strings.Repeat("Dòng thử "+key+" ", 1+i%28),
+			At:   1700000000000 + int64(i/5),
+		})
+	}
+	if err := a.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	checkDocumentWheelSDL(t, a, id)
+}
+
+// This helper can also run against the opt-in, read-only account probe.
+// Do not start a listener, send receipts, fetch media, or print identifiers.
+func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID) {
+	t.Helper()
+	var expected []string
+	var edge inbox.Message
+	for {
+		page, e := a.page(t.Context(), id, edge)
+		if e != nil {
+			t.Fatal("could not read reference page")
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, m := range page {
+			expected = append(expected, m.ID)
+		}
+		edge = page[len(page)-1]
+	}
+	if len(expected) == 0 {
+		t.Fatal("no visible documents")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	timelineTestReset(t)
+	online, local, live = nil, nil, false
+	W, H = 1100, 800
+	initSDL(true)
+	defer shutdown()
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.Describe(id, "My Documents", 0)
+	installGroups(s, 1)
+	live, infoOpen = true, false
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	oldGIF := gifAnims
+	gifAnims = newGIFCache(gifCacheConfig{fetchFn: func(context.Context, string) ([]byte, bool, error) {
+		return nil, true, errors.New("offline test")
+	}})
+	defer func() {
+		cancel()
+		gifAnims.stop()
+		wg.Wait()
+		gifAnims.destroyAll()
+		gifAnims = oldGIF
+	}()
+	online = &network{archive: a, ctx: ctx, wg: &wg, ready: make(chan syncResult, 4), hidden: knownHiddenState()}
+	online.directory.broken = true
+	online.saver.blocked = true
+	pump := func() {
+		t.Helper()
+		if groups.syncing {
+			online.due = time.Now().Add(-time.Second)
+			limit := time.Now().Add(10 * time.Second)
+			// GIF workers share the network wait group for the whole session.
+			// Wait for the requested history page only, like the active event loop.
+			for groups.syncing && time.Now().Before(limit) {
+				online.tick()
+				if groups.syncing {
+					time.Sleep(time.Millisecond)
+				}
+			}
+		}
+		if groups.syncing || groups.pageOffset < 0 || groups.pageOffset >= len(groups.page) || groups.pageError != nil {
+			t.Fatal("wheel could not retrieve the next window")
+		}
+	}
+	online.schedule(id)
+	pump()
+	if groups.page[0].ID != expected[0] {
+		t.Fatal("newest document is missing")
+	}
+	for _, direction := range []int{1, -1} {
+		drawn := map[string]bool{}
+		frames := 0
+		for {
+			groups.drawChat(split(), H-composerH)
+			if frames%128 == 0 {
+				api.RenderPresent(renderer)
+			}
+			frames++
+			if len(timelineBubbles) == 0 {
+				t.Fatal("empty viewport during scroll")
+			}
+			for _, b := range timelineBubbles {
+				if b.msgID != "" {
+					drawn[b.msgID] = true
+				}
+			}
+			if direction > 0 && groups.noOlder && groups.pageOffset == len(groups.page)-1 {
+				break
+			}
+			if direction < 0 && groups.atLatest() {
+				break
+			}
+			if frames > max(2000, 100*len(expected)) {
+				t.Fatal("scroll did not settle")
+			}
+			groups.scrollWheel(direction)
+			pump()
+		}
+		var missing int
+		for _, key := range expected {
+			if !drawn[key] {
+				missing++
+			}
+		}
+		t.Logf("wheel direction=%d frames=%d expected=%d not_rendered=%d", direction, frames, len(expected), missing)
+		if missing > 0 {
+			t.Error("wheel skipped messages")
+		}
+	}
+	if !groups.atLatest() || groups.page[0].ID != expected[0] {
+		t.Error("did not return to the newest document")
+	}
+}

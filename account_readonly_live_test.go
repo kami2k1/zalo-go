@@ -361,7 +361,9 @@ func TestLiveMyDocumentsReadOnly(t *testing.T) {
 		t.Log("checking isolated rehearsal")
 	}
 	compareMyDocumentsHistory(t, c, a)
-	if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_SDL") == "1" {
+	if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_WHEEL") == "1" {
+		checkDocumentWheelSDL(t, a, cloudOfMeThreadID(c))
+	} else if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_SDL") == "1" {
 		checkReadOnlyTimeline(t, t.Context(), a, cloudOfMeThreadID(c))
 	}
 }
@@ -760,6 +762,7 @@ func checkLiveArchiveBindings(t *testing.T, ctx context.Context, c *zalo.Client,
 		decoded := json.Unmarshal(decodeObject(pins), &list) == nil && list.Conversations != nil
 		missing, legacy, direct, group, cloud, unknownPrefix, rawUID := 0, 0, 0, 0, 0, 0, 0
 		pagesOK, boards, topics, targets, jumps := 0, 0, 0, 0, 0
+		oldestOK, oldestJump, multiPage := 0, 0, 0
 		for _, key := range list.Conversations {
 			if len(key) < 2 {
 				continue
@@ -785,6 +788,18 @@ func checkLiveArchiveBindings(t *testing.T, ctx context.Context, c *zalo.Client,
 			}
 			if page, e := a.page(ctx, normal, inbox.Message{}); e == nil && len(page) > 0 {
 				pagesOK++
+				// Read the far edge independently. An updated preview alone
+				// cannot show that a pinned chat's older history is reachable.
+				if tail, e := a.window(ctx, normal, inbox.Message{}, true); e == nil && len(tail) > 0 {
+					oldestOK++
+					oldest := tail[len(tail)-1].ID
+					if oldest != page[len(page)-1].ID {
+						multiPage++
+					}
+					if _, e := a.around(ctx, normal, oldest); e == nil {
+						oldestJump++
+					}
+				}
 			}
 			if key[0] == 'u' && !isCloudOfMeThread(c, normal) && validID(normal[1:]) && boards < 10 {
 				if raw, e := c.Board.ListFriendBoard(ctx, resolveDirectPeer(c, normal), 0); e == nil {
@@ -809,6 +824,7 @@ func checkLiveArchiveBindings(t *testing.T, ctx context.Context, c *zalo.Client,
 		}
 		t.Logf("pinned conversations decoded=%t direct=%d group=%d unindexed=%d legacy_groups=%d cloud=%d non_u=%d numeric=%d", decoded, direct, group, missing, legacy, cloud, unknownPrefix, rawUID)
 		t.Logf("pinned chats with readable first page=%d other_direct_boards=%d topics=%d message_targets=%d jumpable=%d", pagesOK, boards, topics, targets, jumps)
+		t.Logf("pinned chats with readable oldest page=%d multi_page=%d oldest_jumpable=%d", oldestOK, multiPage, oldestJump)
 	}
 	uid := cloudOfMeUID(c)
 	if raw, err := c.Profile.EncryptGID(ctx, []model.ID{uid}); err == nil {

@@ -66,6 +66,12 @@ Khi chẩn đoán, hãy phân biệt ba trường hợp.
 
 Khi chạy thử có chủ đích, có thể đặt `ZALOGO_SYNC_TRACE=1` cho riêng tiến trình trước khi mở app. Nhật ký nằm trong `%LOCALAPPDATA%\ZaloGo\sync-check-<PID>.log`, ghi tối đa 4.096 dòng trong 30 phút và giảm tần suất ghi các bước lặp lại. Nó chỉ nhận các tên lệnh đã định, mã số, giai đoạn và bộ đếm. Không ghi nội dung hội thoại, cookie, đường dẫn tải hoặc mã phiên. Mặc định ứng dụng tắt chế độ này.
 
+## Kiểm tra cuộn lịch sử My Documents
+
+Với `TEST_GPU=1`, bài `TestDocumentWheelAcrossArchiveWindowsSDL` tạo một kho tạm gồm 195 tin có chiều cao khác nhau và nhiều tin trùng thời điểm. Bài thử cuộn từng nấc từ tin mới nhất đến tin cũ nhất rồi trở về đầu, kiểm tra từng mã tin đã xuất hiện trên màn hình theo cả hai chiều và phát hiện khung nhìn trống.
+
+Để đối chiếu hồ sơ của chính bạn, chỉ chạy `TestLiveMyDocumentsReadOnly` khi bạn muốn dùng phiên đã đăng nhập. Bật `LIVE_ACCOUNT_READ_PROBE=1`, `LIVE_MY_DOCUMENTS_READ_PROBE=1` và `LIVE_DOCS_DEEP_COMPARE=1` để so sánh kho chỉ đọc với lịch sử máy chủ, tối đa 60 trang cũ. Thêm `TEST_GPU=1` và `LIVE_DOCS_WHEEL=1` để thử cuộn trong cửa sổ ẩn. Phần cuộn đọc dữ liệu cục bộ, không gửi xác nhận đã xem. Kết quả chỉ in số liệu tổng hợp. Nếu còn `more=true`, lần đối chiếu chưa đi đến trang cuối.
+
 ## Kiểm tra hiệu năng F5 trên Windows
 
 Kết quả ngày 27-12-2026 dùng `GOWORK=off`, core công khai `1229536` và Core i3-10105F. Mỗi lượt chạy trên một kho SQLite mới với 25 nhóm × 10 trang × 50 tin. Máy chủ giả lập trả thêm 25 bản xem trước trùng với lịch sử. Bài đo kiểm tra số tin duy nhất trên đĩa và số chưa đọc.
