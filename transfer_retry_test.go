@@ -114,3 +114,29 @@ func TestOptInTransferDiagnosticsNeverLogUntrustedFields(t *testing.T) {
 		}
 	}
 }
+
+func TestTransferTraceRetainsTerminalAfterBurst(t *testing.T) {
+	d := &phoneDiagnostic{lines: make(chan string, 128)}
+	if !diagnosticPhoneRun.CompareAndSwap(nil, d) {
+		t.Fatal("diagnostic writer busy")
+	}
+	defer diagnosticPhoneRun.CompareAndSwap(d, nil)
+	for i := range 5000 {
+		phoneDiagnosticEvent("batch_received", "")
+		phoneDiagnosticEvent("transfer_sync2/upload_batch", "")
+		phoneDiagnosticEvent("wait_data", "")
+		phoneDiagnosticSnapshot(TransferSnapshot{Mode: ModePhoneTransferV2, State: TransferImporting, ReceivedChunks: i})
+	}
+	phoneDiagnosticEvent("WS 591 · retry", "")
+	phoneDiagnosticSnapshot(TransferSnapshot{Mode: ModePhoneTransferV2, State: TransferCompleted, ReceivedChunks: 5000, ImportedCommitted: true, AckSent: true})
+	if len(d.lines) > 12 {
+		t.Fatal("burst used entire trace budget")
+	}
+	var log strings.Builder
+	for len(d.lines) > 0 {
+		log.WriteString(<-d.lines)
+	}
+	if !strings.Contains(log.String(), "WS 591 retry") || !strings.Contains(log.String(), "committed=true ack=true") {
+		t.Fatal("final disposition was lost")
+	}
+}

@@ -101,6 +101,9 @@ const (
 	threadKindGroup   = 1
 	threadKindDirect  = 2
 	threadKindCloud   = 3
+	// A phone import can be the only recoverable copy on this PC. It is
+	// separate from the optional size limit for cloud history.
+	threadKindPhoneGroup = 4
 )
 
 const archiveSchema = `
@@ -356,7 +359,8 @@ func openArchive(root string, self model.ID) (*archive, error) {
 		db.Close()
 		return nil, err
 	}
-	var keep bool
+	// A missing setting is not consent to remove older history.
+	keep := true
 	if e := a.readSetting(retentionKey, &keep); e != nil {
 		keep = true
 	}
@@ -1131,7 +1135,7 @@ func (a *archive) backfillThreadKindsTx(tx *sql.Tx) error {
 // pruneHistoryTx enforces archiveLimit when keepAll is false.
 // It ONLY prunes oldest non-hidden rows belonging to cloud-backed group threads
 // (kind == threadKindGroup AND hidden == 0). It NEVER prunes 1-on-1 DM threads,
-// Cloud của tôi rows, unclassified legacy rows, or hidden=1 recall tombstones.
+// Cloud của tôi, phone imports, unclassified rows, or recall tombstones.
 func (a *archive) pruneHistoryTx(tx *sql.Tx, limit int) error {
 	if limit <= 0 {
 		return nil
@@ -1140,13 +1144,15 @@ func (a *archive) pruneHistoryTx(tx *sql.Tx, limit int) error {
 		return err
 	}
 	var activeCount int
-	if err := tx.QueryRow("SELECT count(*) FROM history WHERE hidden=0").Scan(&activeCount); err != nil {
+	if err := tx.QueryRow("SELECT count(*) FROM history WHERE hidden=0 AND kind<>?", threadKindPhoneGroup).Scan(&activeCount); err != nil {
 		return err
 	}
 	if activeCount <= limit {
 		return nil
 	}
-	excess := activeCount - limit
+	// A user can opt in after years of history. Bound each writer
+	// transaction even when there is a large backlog.
+	excess := min(activeCount-limit, 4*archivePruneBatch)
 	_, err := tx.Exec(
 		"DELETE FROM history WHERE seq IN (SELECT seq FROM history WHERE hidden=0 AND kind=? ORDER BY seq ASC LIMIT ?)",
 		threadKindGroup, excess,

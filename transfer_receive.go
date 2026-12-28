@@ -76,6 +76,9 @@ func (m *PhoneTransferManager) resetTransferSignalsLocked() {
 // Read server configuration after protocol resolution, which can fetch it.
 // V1 cfTimeout and waitDbTimeout are seconds. V2 uses milliseconds.
 func (m *PhoneTransferManager) phonePolicy() zalo.PhoneSyncConfig {
+	if provider, ok := m.api.(interface{ PhoneSyncConfig() zalo.PhoneSyncConfig }); ok {
+		return provider.PhoneSyncConfig()
+	}
 	var client *zalo.Client
 	if api, ok := m.api.(*zaloTransferAPI); ok && api != nil {
 		client = api.c
@@ -110,7 +113,8 @@ func (m *PhoneTransferManager) waitPolicy() (confirm, receive, paused time.Durat
 
 func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming bool) time.Time {
 	confirm, receive, paused := m.waitPolicy()
-	maxWait := time.Duration(m.phonePolicy().V2PausedMS) * time.Millisecond
+	policy := m.phonePolicy()
+	maxWait := time.Duration(policy.V2PausedMS) * time.Millisecond
 	start := time.Now()
 	m.mu.Lock()
 	if confirming {
@@ -129,6 +133,8 @@ func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming
 	}
 	m.waitStarted, m.waitDeadline = start, deadline
 	m.waitLimit, m.waitBatch, m.waitPaused, m.waitChanged = deadline, receive, 0, nil
+	m.waitKeepSpent = m.mode == ModePhoneTransferV2 && !policy.V2ResetWaitAfterIdle
+	m.waitResumed, m.waitSpent, m.waitActiveAt = false, 0, start
 	if confirming {
 		m.traceLocked("wait_confirm", "")
 	} else {
@@ -159,10 +165,18 @@ func (m *PhoneTransferManager) beginTransferWait(ctx context.Context, confirming
 	return deadline
 }
 
-// V2 uses a short batch timer after confirmation. When the phone reports idle,
-// the renderer clears that timer and starts its longer wake-up timer. A later
-// active/confirmed status starts a fresh batch timer. Repeated idle and
-// confirmation events cannot keep a stalled session alive.
+// Match the desktop worker's pauseBatchWait/resumeBatchWait. Idle time is
+// charged to the separate wake timer. On resume, preserve elapsed active
+// time and give at most ten seconds of grace, subject to the outer limit.
+func resumedBatchBudget(batch, spent time.Duration) time.Duration {
+	grace := min(10*time.Second, batch)
+	remaining := batch - spent
+	if remaining >= grace {
+		return remaining
+	}
+	return max(time.Duration(0), min(grace, remaining+grace))
+}
+
 func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
 	if m.mobileIdle == idle {
 		return
@@ -174,13 +188,27 @@ func (m *PhoneTransferManager) setMobileIdleLocked(idle bool) {
 	}
 	next := m.waitDeadline
 	if idle {
+		// Repeated routing of the same idle/active pair must not create
+		// additional wake windows while WS 592 itself is rate limited.
+		if m.waitResumed && !m.lastWakeAt.IsZero() && now.Sub(m.lastWakeAt) < mobileWakeCooldown {
+			return
+		}
 		if m.waitIdleSeen {
 			return
 		}
 		m.waitIdleSeen = true
+		if m.waitKeepSpent && !m.waitActiveAt.IsZero() {
+			m.waitSpent += max(time.Duration(0), now.Sub(m.waitActiveAt))
+		}
 		next = now.Add(m.waitPaused)
-	} else if m.wakePending && m.waitBatch > 0 {
-		next = now.Add(m.waitBatch)
+	} else if (m.wakePending || (m.waitKeepSpent && m.waitIdleSeen)) && m.waitBatch > 0 {
+		budget := m.waitBatch
+		if m.waitKeepSpent {
+			budget = resumedBatchBudget(m.waitBatch, m.waitSpent)
+			m.waitResumed = true
+		}
+		m.waitActiveAt = now
+		next = now.Add(budget)
 		m.wakePending = false
 		m.waitIdleSeen = false
 	}
@@ -197,7 +225,7 @@ func (m *PhoneTransferManager) boundedDeadlineLocked(next time.Time) time.Time {
 // The desktop worker restarts the batch timer on Active. Only an explicit
 // mobile signal for the running session can renew it here. Coalesce bursts.
 func (m *PhoneTransferManager) renewActiveWaitLocked(now time.Time) bool {
-	if m.waitChanged == nil || m.waitBatch <= 0 || !m.mobileConfirmed || m.mobileIdle ||
+	if m.waitChanged == nil || m.waitBatch <= 0 || !m.mobileConfirmed || m.mobileIdle || m.waitResumed ||
 		m.state != TransferReceiving || !now.Before(m.waitDeadline) {
 		return false
 	}
@@ -205,6 +233,7 @@ func (m *PhoneTransferManager) renewActiveWaitLocked(now time.Time) bool {
 	if next.Sub(m.waitDeadline) < min(time.Second, m.waitBatch/3) || !next.After(m.waitDeadline) {
 		return false
 	}
+	m.waitActiveAt = now
 	m.updateWaitDeadlineLocked(next)
 	return true
 }
@@ -261,6 +290,32 @@ func (m *PhoneTransferManager) waitForCrossDB(ctx context.Context, ticket, sessi
 }
 
 func (m *PhoneTransferManager) waitForTransferBatch(ctx context.Context) (TransferChunkDescriptor, bool, error) {
+	// The phone often queues dozens of descriptors while the worker is
+	// writing a chunk. Do not start a timer, write another checkpoint and
+	// report a spurious wait for data that is already here.
+	if len(m.batchCh) > 0 {
+		if ctx.Err() != nil {
+			return TransferChunkDescriptor{}, false, transferWaitError(ctx, false)
+		}
+		for {
+			select {
+			case err := <-m.batchErrCh:
+				return TransferChunkDescriptor{}, false, err
+			case status := <-m.confirmCh:
+				if err := mobileTransferError(status); err != nil {
+					return TransferChunkDescriptor{}, false, err
+				}
+			default:
+				select {
+				case desc := <-m.batchCh:
+					return desc, true, nil
+				default:
+				}
+				goto wait
+			}
+		}
+	}
+wait:
 	items, err := m.waitForDescriptors(ctx, nil, "", "")
 	if err != nil {
 		return TransferChunkDescriptor{}, false, err

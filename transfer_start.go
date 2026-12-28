@@ -32,6 +32,9 @@ func (m *PhoneTransferManager) reserveTransferStart(parent context.Context, mode
 	m.receivedBytes, m.chunkBytes, m.chunkSize, m.previousChunks = 0, 0, 0, 0
 	m.totalChunks, m.uploadedChunks, m.importedMessages, m.duplicateChunks = 0, 0, 0, 0
 	m.seenChunks = nil
+	m.sync2RetryRound, m.sync2RetryPartitions = 0, 0
+	m.importedCommitted, m.ackSent = false, false
+	m.deduplicatedMsgs, m.recallsApplied = 0, 0
 	m.mobileStatus = 0
 	m.mobileIdle = false
 	m.resetTransferTraceLocked()

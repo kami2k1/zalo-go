@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,6 +18,14 @@ func transferBarPercent(s TransferSnapshot) int {
 		return int(s.ChunkBytes * 100 / s.ChunkSize)
 	}
 	return s.ProgressPercent
+}
+
+func groupedCount(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "." + s[i:]
+	}
+	return s
 }
 
 // transferActivityText displays only the phase/counters that the worker has
@@ -96,34 +105,33 @@ func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, t
 			detail = fmt.Sprintf("HTTP %d · Tự thử lại sau 5 giây", s.DownloadStatus)
 		}
 	}
-	var counts []string
 	if s.Mode == ModePCBackupUpload {
 		if s.TotalChunks > 0 {
-			counts = append(counts, fmt.Sprintf("Đã gửi %d/%d gói dữ liệu", s.UploadedChunks, s.TotalChunks))
+			detail = fmt.Sprintf("Đã gửi %d/%d gói dữ liệu", s.UploadedChunks, s.TotalChunks)
 		} else if s.UploadedChunks > 0 {
-			counts = append(counts, fmt.Sprintf("Đã gửi %d gói dữ liệu", s.UploadedChunks))
+			detail = fmt.Sprintf("Đã gửi %d gói dữ liệu", s.UploadedChunks)
 		}
-	} else {
+	} else if s.State == TransferReceiving && s.DownloadRetry == 0 && s.ReceivedChunks > 0 {
+		detail = "Đang nhận dữ liệu từ điện thoại"
+		if s.WaitDeadlineMS > 0 {
+			detail = "Đang chờ điện thoại gửi gói tiếp theo"
+		}
 		if s.TotalChunks > 0 {
-			counts = append(counts, fmt.Sprintf("Đã nhận %d/%d gói dữ liệu", s.ReceivedChunks, s.TotalChunks))
-		} else if s.ReceivedChunks > 0 {
-			counts = append(counts, fmt.Sprintf("Đã nhận %d gói dữ liệu", s.ReceivedChunks))
+			detail = fmt.Sprintf("Đã nhận %d/%d gói dữ liệu", s.ReceivedChunks, s.TotalChunks)
 		}
-		if s.ImportedMessages > 0 {
-			counts = append(counts, fmt.Sprintf("Đã cập nhật %d tin nhắn", s.ImportedMessages))
-		}
-	}
-	if len(counts) > 0 && s.DownloadRetry == 0 {
-		detail = strings.Join(counts, " · ")
 	}
 	if s.ProgressPercent > 0 {
 		title = fmt.Sprintf("%s %d%%", strings.TrimSuffix(strings.TrimSuffix(title, "..."), "…"), s.ProgressPercent)
-	} else if s.Mode != ModePCBackupUpload && (s.State == TransferReceiving || s.State == TransferImporting) {
+	} else if s.Mode != ModePCBackupUpload && (s.State == TransferReceiving || s.State == TransferImporting) && s.DownloadRetry == 0 {
 		if s.ImportedMessages > 0 {
-			title = fmt.Sprintf("Đã cập nhật %d tin nhắn", s.ImportedMessages)
-		} else if s.ReceivedChunks > 0 {
+			title = "Đã lưu " + groupedCount(s.ImportedMessages) + " tin nhắn"
+		} else if s.ReceivedChunks > 0 && s.TotalChunks == 0 {
 			title = fmt.Sprintf("Đã nhận %d gói dữ liệu", s.ReceivedChunks)
 		}
+	}
+	if s.RetryRound > 0 && s.RetryPartitions > 0 && (s.State == TransferRequesting || s.State == TransferReceiving && s.WaitDeadlineMS > 0) {
+		title = fmt.Sprintf("Đang yêu cầu lại phần còn thiếu · Lần %d", s.RetryRound)
+		detail = fmt.Sprintf("%d cuộc trò chuyện · Đã giữ các gói đã lưu", s.RetryPartitions)
 	}
 	return title, detail, tone
 }
@@ -204,6 +212,17 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 			count = "Đã xác nhận · PC chưa nhận được gói nào"
 		}
 	}
+	// Keep the saved count in exactly one place in the sheet. The banner
+	// uses the headline independently when the sheet is minimized.
+	if s.ImportedMessages > 0 {
+		saved := groupedCount(s.ImportedMessages)
+		count = strings.Replace(count, fmt.Sprintf("Đã lưu %d tin", s.ImportedMessages), "Đã lưu "+saved+" tin", 1)
+		if len(d.rows) > 0 && strings.Contains(d.rows[0].title+" "+d.rows[0].detail, saved+" tin") {
+			count, _, _ = strings.Cut(count, " · Đã lưu ")
+		}
+	} else if s.ReceivedChunks > 0 && len(d.rows) > 0 && strings.HasPrefix(d.rows[0].title, "Đã nhận ") {
+		count = "Đang xử lý dữ liệu đã nhận"
+	}
 	d.add("Backup_24_Line", line, count, nil)
 	if s.State == TransferFailed && s.FailureStep != "" {
 		d.add("Info_24_Line", "Bước xảy ra lỗi", s.FailureStep, nil)
@@ -220,6 +239,12 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 	}
 	if s.LastControlEvent != "" || isActiveTransferState(s.State) || s.ErrorCode == TransferErrConfirmTimeout || s.ErrorCode == TransferErrReceiveTimeout {
 		title, detail := "Chưa có tín hiệu từ điện thoại", "Chưa nhận được phản hồi cho yêu cầu này"
+		if s.ReceivedChunks > 0 || s.ReceivedBytes > 0 {
+			if s.WaitDeadlineMS == 0 && s.LastControlEvent == "" {
+				return
+			}
+			title, detail = "Đang chờ phản hồi tiếp theo", "Đã lưu dữ liệu của phần trước trên máy"
+		}
 		if s.LastControlEvent != "" {
 			title, detail = "Tín hiệu cuối", s.LastControlEvent
 			if s.LastControlAtMS > 0 {

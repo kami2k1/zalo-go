@@ -46,14 +46,18 @@ func (m *PhoneTransferManager) disposeV2(ctx context.Context, sessionID string, 
 }
 
 func (m *PhoneTransferManager) closeIntermediateSession(ctx context.Context, sessionID string) error {
-	if err := m.disposeV2(ctx, sessionID, SyncDisposeSyncSuccess, "intermediate"); err != nil {
+	return m.closeV2ForNext(ctx, sessionID, SyncDisposeSyncSuccess, "intermediate")
+}
+
+func (m *PhoneTransferManager) closeV2ForNext(ctx context.Context, sessionID string, reason int, step string) error {
+	if err := m.disposeV2(ctx, sessionID, reason, step); err != nil {
 		m.mu.Lock()
 		if cancelled := m.workerCancellationLocked(ctx); cancelled != nil {
 			m.mu.Unlock()
 			return cancelled
 		}
 		// Do not advance the cursor or advertise a final ACK for a partial import.
-		m.markDisposePendingLocked(SyncDisposeSyncSuccess)
+		m.markDisposePendingLocked(reason)
 		m.mu.Unlock()
 		return &TransferError{Code: TransferErrSessionClose, Message: "intermediate session disposal failed", Err: err}
 	}

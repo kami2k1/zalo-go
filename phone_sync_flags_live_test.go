@@ -36,8 +36,10 @@ func TestLivePhoneSyncFlagsReadOnly(t *testing.T) {
 	t.Logf("native client metadata: zpw_version=%d zpw_type=%d login_type=%d", version.ZPWVersion, version.ZPWType, version.LoginType)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	if _, err := c.Auth.GetServerInfo(ctx); err != nil {
+	if response, err := c.Auth.GetServerInfo(ctx); err != nil {
 		t.Fatalf("read-only server configuration request failed: category=%s", classifyAuthError(err).Kind)
+	} else {
+		logSyncFeaturePresence(t, "settings", version.ZPWVersion, response)
 	}
 	flags := c.PhoneSyncConfig()
 	t.Logf("server sync flags: legacy_known=%t legacy_enabled=%t legacy_off=%t legacy_manual=%t legacy_first_login=%t v2_known=%t v2_enabled=%t v2_setting=%t v2_auto=%t",
@@ -116,6 +118,16 @@ func logSyncFeaturePresence(t *testing.T, stage string, version int, raw json.Ra
 		settings, _ := data[location].(map[string]any)
 		features, _ := settings["features"].(map[string]any)
 		v2, _ := features["sync_2_pc"].(map[string]any)
+		for _, field := range []string{"sync_re_prepare_max_rounds", "sync_prepare_max_attempts", "sync_conv_list_batch_max_attempts", "sync_keep_batch_wait_across_idle", "batch_size", "conversations_batch_size", "max_number_of_concurrent_sync_items", "max_batch_fail", "full_resync_round", "promote_orphan_ranges"} {
+			switch num := v2[field].(type) {
+			case float64:
+				if num >= 0 && num <= 10000 {
+					t.Logf("sync setting %s=%g", field, num)
+				}
+			case bool:
+				t.Logf("sync setting %s=%t", field, num)
+			}
+		}
 		global, globalPresent := v2["enable"]
 		setting, settingPresent := v2["enable_on_sync_source_setting"]
 		globalBool, globalStrict := global.(bool)

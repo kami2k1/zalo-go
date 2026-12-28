@@ -1,0 +1,160 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/kami2k1/zalo-api/model"
+	"zalo-go/internal/inbox"
+)
+
+// Full-size local replay. The SDL event loop never uses the worker's
+// connection. No account, external network or profile is opened.
+func TestPhoneLargeImportResidentSDL(t *testing.T) {
+	if os.Getenv("TEST_GPU") != "1" || os.Getenv("ZALOGO_STRESS_PHONE") != "1" {
+		t.Skip("opt-in large SDL import")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	defer saveSyncP2UIState()()
+	oldRef, oldMgr, oldTick := transferStatusSheetRef, transferStatusSheetManager, transferStatusNextTick
+	defer func() {
+		transferStatusSheetRef, transferStatusSheetManager, transferStatusNextTick = oldRef, oldMgr, oldTick
+	}()
+	live = false
+	W, H = 1100, 800
+	initSDL(true)
+	defer shutdown()
+	root := t.TempDir()
+	const self = "91101"
+	a, err := openArchive(root, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if a != nil {
+			a.Close()
+		}
+	}()
+	if err := a.writeSetting("sync-probe", true); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n := &network{ctx: ctx, archive: a, bgSyncActions: make(chan func(), 8)}
+	online = n
+	m := NewPhoneTransferManager(PhoneTransferConfig{SelfID: self})
+	m.mode, m.state = ModePhoneTransferV2, TransferReceiving
+	phoneTransferBindings.Store(n, &networkTransferBinding{mgr: m, unbind: func() {}})
+	defer phoneTransferBindings.Delete(n)
+	bindBackgroundTransferUIListener(n, m)
+	openPhoneTransferStatusSheet(m)
+	defer dismissSheet()
+	measure := func() error {
+		var ok bool
+		if err := a.readSetting("sync-probe", &ok); err != nil || !ok {
+			return fmt.Errorf("read preference: %v", err)
+		}
+		if _, err := a.page(ctx, "204", inbox.Message{}); err != nil {
+			return err
+		}
+		refreshPhoneTransferUI(n)
+		fill(0, 0, W, H, theme.bg)
+		sheet.draw()
+		api.RenderPresent(renderer)
+		return nil
+	}
+	if err := measure(); err != nil {
+		t.Fatal(err)
+	}
+	const count = 435454
+	const perPackage = 1800
+	const groupsN = 60
+	store := &archiveTransferStore{a: a}
+	done := make(chan error, 1)
+	started := time.Now()
+	go func() {
+		entries := make([]TransferMessageEntry, perPackage)
+		for offset := 0; offset < count; offset += perPackage {
+			size := min(count-offset, perPackage)
+			for i := range size {
+				pos := offset + i + 1
+				tid := model.ID(strconv.Itoa(200 + (pos/900)%groupsN))
+				id := strconv.Itoa(pos)
+				entries[i] = TransferMessageEntry{ThreadID: tid, Message: inbox.Message{ID: id, ThreadID: tid.String(), At: 1700000000000 + int64(pos), Text: "Tin nhắn thử lưu lịch sử trong khi cửa sổ đồng bộ đang hiển thị."}}
+			}
+			cp := TransferCheckpoint{Mode: ModePhoneTransferV2, ImportedMessages: offset}
+			rep, err := store.ImportTransferBatch(ctx, self, entries[:size], &cp)
+			if err != nil || rep.Imported != size {
+				done <- fmt.Errorf("offset %d: %+v %v", offset, rep, err)
+				return
+			}
+			m.mu.Lock()
+			m.state = TransferImporting
+			m.recordControlLocked("transfer_sync2", "upload_batch", "")
+			m.importedMessages += rep.Imported
+			m.receivedBytes += int64(size * 80)
+			m.previousChunks++
+			m.mu.Unlock()
+			m.emitSnapshot()
+		}
+		for i := range archivePruneBatch {
+			a.Put("333", inbox.Message{ID: strconv.Itoa(i + 1), At: int64(i + 1), Text: "live"})
+		}
+		done <- a.Flush()
+	}()
+	var latency []time.Duration
+	var workerErr error
+	var uiErr error
+	saved := false
+	for running := true; running; {
+		var ev [64]byte
+		if api.WaitEventTimeout(&ev, 80) != 0 && isWakeEvent(binary.LittleEndian.Uint32(ev[:])) {
+			clearWakeUI()
+		}
+		select {
+		case workerErr = <-done:
+			running = false
+		default:
+		}
+		t0 := time.Now()
+		if err := measure(); err != nil {
+			uiErr = err
+			cancel()
+		}
+		latency = append(latency, time.Since(t0))
+		if folder := os.Getenv("ZALO_SYNC_PREVIEW_DIR"); !saved && folder != "" && m.Snapshot().ImportedMessages >= 250000 {
+			snap(filepath.Join(folder, "sync-v2-large.png"))
+			saved = true
+		}
+	}
+	if workerErr != nil || uiErr != nil {
+		t.Fatalf("worker=%v ui=%v", workerErr, uiErr)
+	}
+	elapsed := time.Since(started)
+	slices.Sort(latency)
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a, err = openArchive(root, self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int
+	if err := a.reader().QueryRow("SELECT count(*) FROM history WHERE hidden=0").Scan(&total); err != nil || total != count+archivePruneBatch {
+		t.Fatalf("missing rows %d: %v", total, err)
+	}
+	maxFrame := latency[len(latency)-1]
+	t.Logf("imported=%d reopened=%d elapsed=%s ui_samples=%d ui_p95=%s ui_max=%s", count, total, elapsed, len(latency), latency[len(latency)*95/100], maxFrame)
+	if len(latency) < 10 || maxFrame > 2*time.Second {
+		t.Fatal("SDL UI stalled during import")
+	}
+}

@@ -236,6 +236,45 @@ func TestLiveSavedTransferStatusReadOnly(t *testing.T) {
 	}
 	t.Logf("previous transfer protocol=%s active_at_save=%t failed=%t cancelled=%t complete=%t confirm_timeout=%t receive_timeout=%t interrupted=%t", transferProtocol(cp.Mode), isActiveTransferState(cp.State), cp.State == TransferFailed, cp.State == TransferCancelled, cp.State == TransferCompleted, cp.LastErrorCode == TransferErrConfirmTimeout, cp.LastErrorCode == TransferErrReceiveTimeout, cp.LastErrorCode == TransferErrInterrupted)
 	t.Logf("confirm=%t bypass=%t signal_code=%d total_chunks=%d prior_chunks=%d chunks=%d bytes=%d imported=%d committed=%t ack=%t cleanup_pending=%t", cp.Confirmed, cp.BypassConfirmed, signal, cp.TotalChunks, cp.PriorChunks, len(cp.ReceivedChunks), cp.ReceivedBytes, cp.ImportedMessages, cp.ImportedCommitted, cp.AckSent, cp.DisposePending)
+	last := savedPhoneResultFrom(cp).snapshot
+	maxIndex, contiguous := -1, 0
+	for i := range cp.ReceivedChunks {
+		maxIndex = max(i, maxIndex)
+	}
+	for contiguous < len(cp.ReceivedChunks) {
+		if _, ok := cp.ReceivedChunks[contiguous]; !ok {
+			break
+		}
+		contiguous++
+	}
+	t.Logf("last_signal=%s contiguous=%d max_index=%d received_to_wait_ms=%d wait_ms=%d last_write_ms=%d dedup=%d recalled=%d",
+		last.LastControlEvent, contiguous, maxIndex, durationBetweenMarks(cp.LastSignalMS, cp.WaitStartedMS),
+		durationBetweenMarks(cp.WaitStartedMS, cp.WaitDeadlineMS), durationBetweenMarks(cp.RequestStartedMS, cp.UpdatedAtMS), cp.DeduplicatedMsgs, cp.RecallsApplied)
+	if os.Getenv("LIVE_ARCHIVE_COUNT_PROBE") == "1" {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		var records int64
+		if err := a.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM history").Scan(&records); err != nil {
+			t.Fatal("could not count local history within the read budget")
+		}
+		t.Logf("archive rows=%d (includes earlier history and tombstones)", records)
+		var retention *bool
+		if err := a.readSetting(retentionKey, &retention); err != nil {
+			t.Fatal("cannot check retention option")
+		}
+		t.Logf("retention configured=%t keep_all=%t", retention != nil, retention == nil || *retention)
+		var unknown, groups, imported, hidden int
+		if err := a.db.QueryRowContext(ctx, "SELECT COUNT(*) FILTER(WHERE kind=0),COUNT(*) FILTER(WHERE kind=1 AND hidden=0),COUNT(*) FILTER(WHERE kind=4 AND hidden=0),COUNT(*) FILTER(WHERE hidden!=0) FROM history").Scan(&unknown, &groups, &imported, &hidden); err == nil {
+			t.Logf("legacy rows=%d group rows=%d phone group rows=%d hidden rows=%d", unknown, groups, imported, hidden)
+		}
+	}
+}
+
+func durationBetweenMarks(start, end int64) int64 {
+	if start <= 0 || end < start {
+		return -1
+	}
+	return end - start
 }
 
 func openReadProbeArchive(t *testing.T, c *zalo.Client, cfg zalo.Config) *archive {

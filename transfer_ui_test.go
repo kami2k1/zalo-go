@@ -18,8 +18,8 @@ func TestTransferUIUsesObservedPhasesAndCounts(t *testing.T) {
 		{"requesting", TransferSnapshot{State: TransferRequesting}, false, "Đang gửi yêu cầu", "Đang liên hệ điện thoại"},
 		{"confirmation", TransferSnapshot{State: TransferWaitingConfirm}, false, "Đang chờ xác nhận", "xác nhận yêu cầu"},
 		{"waiting-data", TransferSnapshot{State: TransferReceiving}, false, "Đang đồng bộ", "Đang chờ điện thoại gửi dữ liệu"},
-		{"unknown-total", TransferSnapshot{State: TransferReceiving, ReceivedChunks: 3}, false, "Đã nhận 3 gói dữ liệu", "Đã nhận 3 gói dữ liệu"},
-		{"imported", TransferSnapshot{State: TransferImporting, ReceivedChunks: 3, ImportedMessages: 417}, false, "Đã cập nhật 417 tin nhắn", "Đã cập nhật 417 tin nhắn"},
+		{"unknown-total", TransferSnapshot{State: TransferReceiving, ReceivedChunks: 3}, false, "Đã nhận 3 gói dữ liệu", "Đang nhận dữ liệu"},
+		{"imported", TransferSnapshot{State: TransferImporting, ReceivedChunks: 3, ImportedMessages: 417}, false, "Đã lưu 417 tin nhắn", "Đang lưu tin nhắn"},
 		{"known-total", TransferSnapshot{State: TransferReceiving, ReceivedChunks: 2, TotalChunks: 4, ProgressPercent: 45}, false, "45%", "2/4"},
 		{"checking", TransferSnapshot{State: TransferVerifying}, false, "Đang kiểm tra", "Đang kiểm tra"},
 		{"stopping", TransferSnapshot{State: TransferCancelling}, false, "Đang dừng", "Đang dừng"},
@@ -159,4 +159,26 @@ func TestTransferStartFinalizesValidationFailure(t *testing.T) {
 		t.Fatal("failed start left reservation held")
 	}
 	mgr.finishTransferStart(gen)
+}
+
+func TestPhoneTransferStatusReportsTotalsOnceAndRetry(t *testing.T) {
+	for _, state := range []TransferState{TransferReceiving, TransferImporting, TransferVerifying, TransferFailed, TransferCompleted} {
+		snap := TransferSnapshot{Mode: ModePhoneTransferV2, State: state, ReceivedChunks: 142, ImportedMessages: 251490, ReceivedBytes: 20761804}
+		title, detail, _ := transferActivityText(snap, false)
+		d := &deskSheet{}
+		d.add("icon-outline-sync", title, detail, nil)
+		addTransferCounters(d, snap)
+		var b strings.Builder
+		for _, row := range d.rows {
+			b.WriteString(row.title + " " + row.detail + " ")
+		}
+		if strings.Count(b.String(), "251.490") != 1 || strings.Contains(b.String(), "251490") {
+			t.Fatalf("%s: %s", state, b.String())
+		}
+	}
+	s := TransferSnapshot{State: TransferReceiving, Mode: ModePhoneTransferV2, RetryRound: 1, RetryPartitions: 7, WaitDeadlineMS: 9000, ReceivedChunks: 248, ImportedMessages: 435454}
+	title, detail, _ := transferActivityText(s, false)
+	if !strings.Contains(title, "còn thiếu") || !strings.Contains(detail, "7 cuộc trò chuyện") {
+		t.Fatalf("retry %q %q", title, detail)
+	}
 }

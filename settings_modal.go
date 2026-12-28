@@ -317,12 +317,12 @@ func loadSettingsModalPrefs() {
 	loaded := false
 	if online != nil && online.archive != nil {
 		p := def
-		if online.archive.readSetting(uiSettingsPrefsKey, &p) == nil && p.Language != "" {
+		if online.archive.readSettingQueued(uiSettingsPrefsKey, &p) == nil && p.Language != "" {
 			def = mergeSettingsDefaults(p, def)
 			loaded = true
 		}
 		autoSync := def.AutoSync
-		if online.archive.readSetting(autoSyncPrefsKey, &autoSync) == nil {
+		if online.archive.readSettingQueued(autoSyncPrefsKey, &autoSync) == nil {
 			def.AutoSync = autoSync
 		}
 	} else if local != nil {
@@ -370,8 +370,8 @@ func saveReceiveIncomingCalls(enabled bool) {
 
 func saveSettingsModalPrefs() {
 	if online != nil && online.archive != nil {
-		_ = online.archive.writeSetting(uiSettingsPrefsKey, settingsUI.prefs)
-		_ = online.archive.writeSetting(autoSyncPrefsKey, settingsUI.prefs.AutoSync)
+		_ = online.archive.QueueSetting(uiSettingsPrefsKey, settingsUI.prefs)
+		_ = online.archive.QueueSetting(autoSyncPrefsKey, settingsUI.prefs.AutoSync)
 	} else if local != nil {
 		if raw, err := json.Marshal(settingsUI.prefs); err == nil {
 			local.savePref(uiSettingsPrefsKey, string(raw))

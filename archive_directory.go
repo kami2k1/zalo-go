@@ -209,7 +209,7 @@ func (a *archive) restoreDirectoryRows(ctx context.Context, s *inbox.Store, name
 	}
 	var after []byte = []byte{}
 	for {
-		rows, e := a.db.QueryContext(ctx, "SELECT k.thread,k.identity,h.mid,h.body FROM thread_keys k JOIN history h ON h.seq=(SELECT seq FROM history WHERE thread=k.thread AND hidden=0 ORDER BY ts DESC,mid DESC LIMIT 1) WHERE k.thread>? ORDER BY k.thread LIMIT 64", after)
+		rows, e := a.reader().QueryContext(ctx, "SELECT k.thread,k.identity,h.mid,h.body FROM thread_keys k JOIN history h ON h.seq=(SELECT seq FROM history WHERE thread=k.thread AND hidden=0 ORDER BY ts DESC,mid DESC LIMIT 1) WHERE k.thread>? ORDER BY k.thread LIMIT 64", after)
 		if e != nil {
 			return e
 		}

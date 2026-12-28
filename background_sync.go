@@ -93,7 +93,7 @@ func (q *groupQueue) rotate(failed bool) {
 }
 func (a *archive) readSetting(key string, v any) error {
 	var blob []byte
-	e := a.db.QueryRow("SELECT v FROM preferences WHERE k=?", key).Scan(&blob)
+	e := a.reader().QueryRow("SELECT v FROM preferences WHERE k=?", key).Scan(&blob)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil
 	}
@@ -581,7 +581,7 @@ func chooseSyncMode(list []syncTarget) {
 			}
 			note := fmt.Sprintf("%d nhóm · %s.\nCó thể tạm dừng trong Đồng bộ tin nhắn.", len(list), detail)
 			if !online.archive.keepAll.Load() {
-				note += "\nMáy đang giữ khoảng 100.000 bản ghi gần nhất. Các bản ghi lưu trước có thể bị dọn."
+				note += "\nMáy giới hạn bộ nhớ đệm ở khoảng 100.000 tin. Tin nhóm cũ tải từ máy chủ có thể bị dọn."
 			}
 			confirm(title, note, func() { online.startBackground(q) })
 		})
@@ -595,7 +595,7 @@ func retentionMenu(back func()) {
 	a := online.archive
 	d := newSheet("Lịch sử trên máy", back)
 	for _, keep := range []bool{false, true} {
-		title, sub := "Giữ khoảng 100.000 bản ghi", "Tự dọn theo thứ tự lưu vào máy"
+		title, sub := "Giới hạn bộ nhớ đệm ở 100.000 tin", "Chỉ dọn tin nhóm cũ tải từ máy chủ"
 		if keep {
 			title, sub = "Giữ toàn bộ lịch sử đã tải", "Có thể tốn nhiều dung lượng đĩa"
 		}
@@ -617,7 +617,7 @@ func retentionMenu(back func()) {
 			if keep {
 				apply()
 			} else {
-				confirm("Giới hạn lịch sử trên máy?", "Các bản ghi lưu trước giới hạn sẽ bị xóa khi ứng dụng dọn dữ liệu. Không thể hoàn tác.", apply)
+				confirm("Giới hạn lịch sử trên máy?", "Tin nhóm cũ tải từ máy chủ có thể bị xóa khỏi máy này. Tin đồng bộ từ điện thoại vẫn được giữ. Không thể hoàn tác.", apply)
 			}
 		})
 	}
