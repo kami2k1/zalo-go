@@ -743,7 +743,7 @@ func TestPhotoCropRegionDragSaveAndCancel(t *testing.T) {
 		end:    image.Pt(104, 54), // 2x2 -> too small
 		pixels: pic,
 	}
-	if _, err := crop.saveTo(t.TempDir(), false); !errors.Is(err, errCropTooSmall) {
+	if _, err := crop.saveTo(t.TempDir()); !errors.Is(err, errCropTooSmall) {
 		t.Fatalf("expected errCropTooSmall for 2x2 selection, got %v", err)
 	}
 
@@ -754,7 +754,7 @@ func TestPhotoCropRegionDragSaveAndCancel(t *testing.T) {
 		t.Fatalf("reversed selection failed: %v", sel)
 	}
 	outDir := t.TempDir()
-	savedPath, err := crop.saveTo(outDir, false)
+	savedPath, err := crop.saveTo(outDir)
 	if err != nil {
 		t.Fatalf("saveTo failed: %v", err)
 	}

@@ -148,16 +148,21 @@ func pasteDraft() {
 		appendInput(clipboard())
 		return
 	}
-	if len(people) == 0 || selected < 0 || composerReadOnly() {
+	if len(people) == 0 || selected < 0 || composerReadOnly() || quickEmojiSettingOpen() || screenLock.open() {
 		return
 	}
-	if online == nil || groups == nil || groups.picking() || selected >= len(groups.rows) {
+	if groups == nil || selected >= len(groups.rows) || groups.picking() || selectedBlocked() {
 		appendInput(clipboard())
 		return
 	}
 	text := clipboard()
 	if text != "" {
-		appendInput(text)
+		if !pasteFormattedDraft(text) {
+			appendInput(text)
+		}
+		return
+	}
+	if online == nil {
 		return
 	}
 	paths, pixels, err := clipboardMedia()

@@ -165,21 +165,16 @@ func TestPollLifecycle(t *testing.T) {
 		t.Fatal("inline More popover did not open")
 	}
 	composerBarPop.items[0].onClick()
-	sheetPick(t, "Tạo bình chọn")
-	sheet.commit()
-	if sheet.status == "" {
-		t.Fatal("accepted empty poll")
+	pe := requirePollEditor(t)
+	if pe.req.Src != pollSourceChatBar {
+		t.Fatal("missing chat bar entry point")
 	}
-	for j, s := range []string{"Đi đâu?", "Đà Nẵng", "Huế"} {
-		if j == 0 {
-			sheetPick(t, "Câu hỏi")
-		} else {
-			sheetPick(t, "Thêm phương án")
-		}
-		appendInput(s)
-		sheet.commit()
+	tapPoll(pe.layout().create)
+	if sheet.panel != pe || sheet.status != "" {
+		t.Fatal("empty poll button is not disabled")
 	}
-	sheet.commit()
+	fillTestPoll(t, "Đi đâu?", "Đà Nẵng", "Huế")
+	tapPoll(pe.layout().create)
 	sheetPick(t, "Huế")
 	sheetPick(t, "Đà Nẵng")
 	sheet.commit()

@@ -478,6 +478,10 @@ func (d *deskSheet) tabsY() int {
 }
 
 func (d *deskSheet) bounds() sheetBounds {
+	if p, ok := d.panel.(*pollEditor); ok {
+		l := p.layout()
+		return sheetBounds{x: l.x, y: l.y, w: l.w, h: l.h}
+	}
 	if p, ok := d.panel.(*forwardDialog); ok {
 		l := p.layout()
 		return sheetBounds{l.x, l.y, l.w, l.h, int(l.list.Y) - l.y, l.rows()}
@@ -1038,6 +1042,11 @@ func (d *deskSheet) click(x, y int) {
 }
 
 func (d *deskSheet) drawEntry(b sheetBounds) {
+	d.drawEntryInset(b, 0)
+}
+
+// Reserve the trailing part of a field for its inline action.
+func (d *deskSheet) drawEntryInset(b sheetBounds, reserve int) {
 	p, c := theme, chromeTokens()
 	x, y := b.x, b.y
 	in := d.inputRect(b)
@@ -1072,7 +1081,7 @@ func (d *deskSheet) drawEntry(b sheetBounds) {
 		ico("outline-search", ix+18, inCY, 16, p.sub)
 		left = ix + 34
 	}
-	rightPad := 12
+	rightPad := 12 + reserve
 	if d.search && d.input != "" && focused {
 		clr := d.inputClearRect(b)
 		ico("circleX-icon", x+int(clr.X)+int(clr.W)/2, inCY, 15, p.soft)
@@ -1255,9 +1264,7 @@ func (d *deskSheet) textInputRect() (rect, bool) {
 	}
 	if d.panel != nil {
 		if rp, ok := any(d.panel).(interface{ textInputRect() (rect, bool) }); ok {
-			if r, ok := rp.textInputRect(); ok {
-				return r, true
-			}
+			return rp.textInputRect()
 		}
 		if d.hint != "" {
 			x, y, w, _ := gifPanelBounds()

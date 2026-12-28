@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"runtime"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -67,40 +65,31 @@ func directory(raw json.RawMessage) (map[string]model.GroupInfo, bool) {
 		}
 	}
 	add := func(key string, value json.RawMessage) {
-		var info struct {
-			GroupID     model.ID
-			Grid        model.ID
-			Name        string
-			Avt         string
-			FullAvt     string
-			TotalMember int
-			Type        int
-			GroupType   int
-		}
-		_ = json.Unmarshal(value, &info)
-		if info.GroupID != "" {
-			key = string(info.GroupID)
-		} else if info.Grid != "" {
-			key = string(info.Grid)
-		}
-		gid := normalizeGroupID(model.ID(key))
-		if gid != "" {
-			avt := info.Avt
-			if avt == "" {
-				avt = info.FullAvt
+		var info model.GroupInfo
+		// A partial summary can contain unsupported member shapes. Keep
+		// its ID for the normal detail request without inventing settings.
+		if json.Unmarshal(value, &info) != nil {
+			var ids struct{ GroupID, Grid model.ID }
+			_ = json.Unmarshal(value, &ids)
+			info = model.GroupInfo{GroupID: ids.GroupID}
+			if info.GroupID == "" {
+				info.GroupID = ids.Grid
 			}
-			gtype := info.Type
-			if gtype == 0 {
-				gtype = info.GroupType
-			}
-			out[gid.String()] = model.GroupInfo{
-				Name:        info.Name,
-				TotalMember: info.TotalMember,
-				Avatar:      avt,
-				Type:        gtype,
-				Raw:         append(json.RawMessage(nil), value...),
-			}
+		} else {
+			info.Raw = value
 		}
+		gid := normalizeGroupID(info.GroupID)
+		if gid == "" {
+			gid = normalizeGroupID(model.ID(key))
+		}
+		if gid == "" {
+			return
+		}
+		info.GroupID = gid
+		if info.Avatar == "" {
+			info.Avatar = info.FullAvatar
+		}
+		out[gid.String()] = info
 	}
 	for k, v := range response.Info {
 		add(k, v)
@@ -164,8 +153,16 @@ func extractGroupMemberAvatars(raw json.RawMessage) []string {
 
 func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 	var arch *archive
-	if online != nil {
-		arch = online.archive
+	var owner *network
+	if v, ok := activeNetworks.Load(c); ok {
+		owner, _ = v.(*network)
+		if owner != nil {
+			arch = owner.currentArchive()
+		}
+	}
+	var epoch uint64
+	if owner != nil {
+		epoch = owner.groupPolicyEpoch()
 	}
 	if arch != nil {
 		_ = contactAliases.restore(arch, s)
@@ -216,7 +213,11 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 	for _, id := range ids {
 		v := index[id]
 		gid := model.ID(id)
+		if owner != nil {
+			owner.stageGroupPolicy(gid, v, epoch)
+		}
 		s.DescribeWithAvatar(gid, v.Name, v.TotalMember, v.Avatar)
+
 		if s.Left(gid) {
 			s.ConfirmJoined(gid)
 		}
@@ -268,7 +269,11 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 				if avt == "" {
 					avt = g.FullAvatar
 				}
+				if owner != nil {
+					owner.stageGroupPolicy(gid, g, epoch)
+				}
 				s.DescribeWithAvatar(gid, g.Name, g.TotalMember, avt)
+
 				memberAvts := extractGroupMemberAvatars(g.Raw)
 				if g.Type == 2 || len(memberAvts) > 0 {
 					s.SetGroupMeta(gid, g.Type == 2, memberAvts)
@@ -284,8 +289,6 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 	if ctx.Err() == nil {
 		_ = contactAliases.sync(ctx, c, s, arch)
 	}
-	runtime.GC()
-	debug.FreeOSMemory()
 }
 
 // normalizeUserID returns a clean numeric user ID without any "u" prefix.

@@ -11,15 +11,17 @@ import (
 )
 
 type activityEvent struct {
-	peers   []model.ID
-	id, mid model.ID
-	uid     model.ID
-	cliID   string
-	name    string
-	action  string
-	isGroup bool
-	isPC    bool
-	kind    byte
+	membershipMS int64
+	groupControl *event.GroupControl
+	peers        []model.ID
+	id, mid      model.ID
+	uid          model.ID
+	cliID        string
+	name         string
+	action       string
+	isGroup      bool
+	isPC         bool
+	kind         byte
 }
 
 type typingPeer struct {
@@ -40,6 +42,7 @@ const (
 	rejoined
 	newName
 	echoConfirmed
+	groupPermissions
 )
 
 type activityState struct {
@@ -205,10 +208,17 @@ func (n *network) listenActivity() {
 			return
 		}
 		kind := byte(0)
+		var ctrl *event.GroupControl
 		switch v.Type {
+		case event.GroupSettingUpdate, event.GroupAdminAdded, event.GroupAdminRemoved, event.GroupOwnerChanged:
+			kind = groupPermissions
+			v.Raw = nil
+			v.GroupSetting = cloneBoundedRaw(v.GroupSetting)
+			v.UpdateMembers = slices.Clone(v.UpdateMembers)
+			ctrl = &v
 		case event.GroupDispersed:
 			kind = leftGroup
-		case event.GroupRenamed:
+		case event.GroupRenamed, "update":
 			if v.GroupName != "" {
 				offer(activityEvent{id: id, kind: newName, name: v.GroupName})
 			}
@@ -223,17 +233,21 @@ func (n *network) listenActivity() {
 					break
 				}
 			}
-			if v.Type == event.GroupMemberLeft && v.SourceID == self {
-				kind = leftGroup
-			}
+			// sourceId is the actor, not the member who left. A group
+			// leader removing another user must keep their own conversation.
 		}
 		if kind != 0 {
+			var at int64
+			if !v.Timestamp.IsZero() {
+				at = v.Timestamp.UnixMilli()
+			}
 			var done <-chan struct{}
 			if n.ctx != nil {
 				done = n.ctx.Done()
 			}
 			select {
-			case a.events <- activityEvent{id: id, kind: kind}:
+			case a.events <- activityEvent{id: id, kind: kind, groupControl: ctrl, membershipMS: at}:
+				wakeUI()
 			case <-done:
 			}
 		}
@@ -588,11 +602,19 @@ drain:
 				if v.id == n.current {
 					changed = true
 				}
+			case groupPermissions:
+				if n.applyGroupControl(v.groupControl) {
+					changed = true
+				}
 			case leftGroup, rejoined:
+				if n != online || !n.membership.accept(v.id, v.kind == rejoined, v.membershipMS) {
+					continue
+				}
 				if v.kind == leftGroup {
 					markLeft(v.id)
 					delete(n.pins, v.id)
 				} else if groups != nil && groups.store != nil {
+					n.forgetGroupPolicy(v.id)
 					groups.store.SetLeft(v.id, false)
 				}
 				changed = true

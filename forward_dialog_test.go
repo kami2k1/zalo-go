@@ -206,8 +206,8 @@ func TestForwardDialogTabsLabelsIdentityAndInput(t *testing.T) {
 	}
 	op.forwardDone <- nil
 	sheet.poll()
-	if sheet != nil {
-		t.Fatal("completed forward stayed open")
+	if sheet != nil || toast != "Đã chia sẻ tin nhắn" {
+		t.Fatalf("bad forward completion: open=%v, toast=%q", sheet != nil, toast)
 	}
 }
 
@@ -486,6 +486,19 @@ func TestForwardDialogSDL(t *testing.T) {
 		}
 		if dir := os.Getenv("FORWARD_SNAP_DIR"); dir != "" {
 			saveProofPNG(t, readRendererRectNRGBA(t, renderer, l.x-8, l.y-8, l.w+16, l.h+16), filepath.Join(dir, "share-"+tc.name+".png"))
+		}
+	}
+	W, H, theme = 1024, 740, day
+	for i, suffix := range []string{"groups", "friends"} {
+		tapForwardRect(p.layout().tabs[i+1])
+		l := p.layout()
+		fill(0, 0, W, H, theme.field)
+		sheet.draw()
+		if p.letter(l, 0) == 0 || p.recipientAt(l, int(l.list.Y)) >= 0 || p.recipientAt(l, int(l.list.Y)+forwardLetterHeight) != 0 {
+			t.Fatalf("wrong letter header geometry on %s", suffix)
+		}
+		if dir := os.Getenv("FORWARD_SNAP_DIR"); dir != "" {
+			saveProofPNG(t, readRendererRectNRGBA(t, renderer, l.x-8, l.y-8, l.w+16, l.h+16), filepath.Join(dir, "share-"+suffix+".png"))
 		}
 	}
 	dismissSheet()

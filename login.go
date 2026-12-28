@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -592,7 +591,6 @@ func runLive(c *zalo.Client) {
 		reloginReason = ""
 		forceQR = false
 		clearScaledTextures()
-		runtime.GC()
 		debug.FreeOSMemory()
 
 		sessionCtx, sessionCancel := context.WithCancel(rootCtx)
@@ -604,6 +602,7 @@ func runLive(c *zalo.Client) {
 		unbind := s.Bind(curClient)
 		installGroups(s, 128)
 		var wg sync.WaitGroup
+		resetThreadPolicies()
 		online = startNetwork(sessionCtx, curClient, &wg)
 		applyAudio(audioChoices{})
 
@@ -624,6 +623,7 @@ func runLive(c *zalo.Client) {
 					_ = cache.close()
 				}
 				_ = s.Close()
+				resetThreadPolicies()
 				online = nil
 				api.ShowSimpleMessageBox(0x10, "Zalo", "Không đọc được lịch sử hoặc cài đặt mã khóa. Phiên đã lưu chưa được mở. Dữ liệu cũ vẫn được giữ nguyên.", win)
 				return
@@ -784,6 +784,7 @@ func runLive(c *zalo.Client) {
 			}
 		}
 		_ = s.Close()
+		resetThreadPolicies()
 		online = nil
 
 		if forgetLocal {

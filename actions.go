@@ -342,6 +342,8 @@ type threadPolicy struct {
 	KnownPrivacy bool
 	KnownGroup   bool
 	IsCommunity  bool
+	Visibility   int
+	groupVersion string
 }
 
 var (
@@ -368,27 +370,9 @@ func setThreadPolicy(id model.ID, p threadPolicy) {
 }
 
 func setGroupRolePolicy(g *model.GroupInfo, self model.ID) {
-	if g == nil || g.GroupID == "" {
-		return
+	if p, ok := groupPolicyFromInfo(g, self); ok {
+		applyGroupPolicy(normalizeGroupID(g.GroupID), p)
 	}
-	id := model.ID(g.GroupID.StripGroupPrefix())
-	policyMu.Lock()
-	p := threadPolicies[id]
-	p.CreatorID = g.CreatorID
-	p.AdminIDs = slices.Clone(g.AdminIDs)
-	p.Setting = g.Setting
-	p.KnownGroup = true
-	p.IsCommunity = isCommunityGroup(g)
-	switch {
-	case self != "" && g.CreatorID == self:
-		p.Role = roleLeader
-	case self != "" && slices.Contains(g.AdminIDs, self):
-		p.Role = roleDeputy
-	default:
-		p.Role = roleMember
-	}
-	threadPolicies[id] = p
-	policyMu.Unlock()
 }
 
 func setBlockSharingPolicy(id model.ID, blocked bool) {
@@ -4854,7 +4838,7 @@ func findNext(dir int) {
 	notice("Không tìm thấy tin nhắn")
 }
 func appendInput(s string) {
-	if modalTitle != "" {
+	if modalTitle != "" || quickEmojiSettingOpen() {
 		return
 	}
 	if len(menuItems) > 0 {

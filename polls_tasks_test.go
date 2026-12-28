@@ -177,8 +177,8 @@ func TestPollValidationAndSettingsRules(t *testing.T) {
 	if _, msg := validateCreatePollReq(zalo.CreatePollReq{Question: "Họp lúc nào?", Options: []string{"Sáng"}}, baseNow); msg == "" {
 		t.Fatal("expected error for fewer than 2 options")
 	}
-	// Duplicate option case-insensitively
-	if _, msg := validateCreatePollReq(zalo.CreatePollReq{Question: "Đi ăn gì?", Options: []string{"Phở", "phở"}}, baseNow); msg == "" {
+	// The PC creation form uses a Set of trimmed strings.
+	if _, msg := validateCreatePollReq(zalo.CreatePollReq{Question: "Đi ăn gì?", Options: []string{"Phở", " Phở "}}, baseNow); msg == "" {
 		t.Fatal("expected duplicate option rejection")
 	}
 	// Past deadline rejected
@@ -231,28 +231,31 @@ func TestPollLifecycleVoteUnvoteAddOptionCloseAndTimelineSync(t *testing.T) {
 	// Create poll via UI with deadline & multi-choice
 	pollList(i)
 	sheetPick(t, "Tạo bình chọn")
-	sheetPick(t, "Câu hỏi")
-	appendInput("Team building ở đâu?")
-	sheet.commit()
-	for _, opt := range []string{"Đà Lạt", "Phú Quốc"} {
-		sheetPick(t, "Thêm phương án")
-		appendInput(opt)
-		sheet.commit()
+	pe := requirePollEditor(t)
+	if pe.req.Src != pollSourceBoard {
+		t.Fatal("board creation source")
 	}
-	sheetPick(t, "Thời hạn bình chọn")
-	sheetPick(t, "Sau 4 giờ")
-	if _, row := findSheetRow("Chọn nhiều phương án"); row == nil || !row.checked {
-		t.Fatal("Zalo PC defaults to multiple choices")
+	fillTestPoll(t, "Team building ở đâu?", "Đà Lạt", "Phú Quốc")
+	tapPoll(pe.layout().gear)
+	pe.offset = pe.layout().maxScroll
+	tapPoll(pe.layout().deadline)
+	for range 3 {
+		tapPoll(pe.dateLayout(pe.layout()).moreHour)
 	}
-	sheetPick(t, "Ẩn kết quả khi chưa bình chọn")
-	if _, row := findSheetRow("Có thể thêm phương án"); row == nil || row.checked || !row.disabled {
-		t.Fatal("hide preview must disable the add-option toggle")
+	tapPoll(pe.dateLayout(pe.layout()).ok)
+	if !pe.req.AllowMultiChoices || pe.req.ExpiredTime != fixedNow.Add(4*time.Hour).UnixMilli() {
+		t.Fatal("Zalo PC defaults or deadline lost", pe.req)
 	}
-	sheetPick(t, "Ẩn kết quả khi chưa bình chọn")
-	if _, row := findSheetRow("Có thể thêm phương án"); row == nil || !row.checked || row.disabled {
-		t.Fatal("turning off hide preview must restore the previous add-option setting")
+	tapPoll(pe.layout().settings[3])
+	tapPoll(pe.layout().settings[2])
+	if !pe.req.HideVotePreview || !pe.req.AllowAddNewOption {
+		t.Fatal("hide preview must disable add-option clicks")
 	}
-	sheet.commit()
+	tapPoll(pe.layout().settings[3])
+	if !pe.req.AllowAddNewOption || pe.req.HideVotePreview {
+		t.Fatal("expected previous add-option setting")
+	}
+	tapPoll(pe.layout().create)
 
 	// Verify poll saved and timeline card created with structured PollCard payload
 	saved := personal().Polls[gid]
@@ -538,6 +541,9 @@ func TestPollLiveSDKPermissionsAndSync(t *testing.T) {
 			b, _ := json.Marshal(map[string]any{"error_code": 0, "data": g})
 			return string(b), nil
 		case "/api/poll/create":
+			if params["pinAct"] != true || fmt.Sprint(params["src"]) != "3" {
+				return "", fmt.Errorf("expected pinAct and PC board-plus source")
+			}
 			b, _ := json.Marshal(map[string]any{
 				"error_code": 0,
 				"data": map[string]any{
@@ -641,18 +647,46 @@ func TestPollLiveSDKPermissionsAndSync(t *testing.T) {
 	adminIDs = []string{"888", "777"}
 	mu.Unlock()
 
-	// 1b. Deputy creates poll via SDK -> calls POST /api/poll/create
-	startCreatePoll(0)
+	// A deputy can pin at creation even if the server hides the topic feature for members.
+	startCreatePollFrom(0, pollSourceBoardPlus)
 	waitSheetPending(t)
-	sheetPick(t, "Câu hỏi")
-	appendInput("Chọn ngôn ngữ?")
-	sheet.commit()
-	for _, opt := range []string{"Go", "Rust"} {
-		sheetPick(t, "Thêm phương án")
-		appendInput(opt)
-		sheet.commit()
+	pe := requirePollEditor(t)
+	fillTestPoll(t, "Chọn ngôn ngữ?", "Go", "Rust")
+	tapPoll(pe.layout().gear)
+	pe.offset = pe.layout().maxScroll
+	tapPoll(pe.layout().settings[0])
+	if !pe.req.PinAct {
+		t.Fatal("deputy pin switch was disabled")
 	}
-	sheet.commit()
+	// A demotion can arrive after the panel opens. Keep the draft intact,
+	// turn pin off, and never send a request under revoked privileges.
+	mu.Lock()
+	adminIDs = []string{"888"}
+	lockCreatePoll = 0
+	mu.Unlock()
+	tapPoll(pe.layout().create)
+	waitSheetPending(t)
+	if requirePollEditor(t) != pe || pe.req.PinAct || pe.canPin || pe.req.Question != "Chọn ngôn ngữ?" || !strings.Contains(sheet.status, "ghim") {
+		t.Fatal("editor lost the draft or ignored a pin permission change")
+	}
+	mu.Lock()
+	for _, r := range routes {
+		if strings.Contains(r, "/api/poll/create") {
+			mu.Unlock()
+			t.Fatal("create sent after losing pin permission")
+		}
+	}
+	adminIDs = []string{"888", "777"}
+	lockCreatePoll = 1
+	mu.Unlock()
+	startCreatePollFrom(0, pollSourceBoardPlus)
+	waitSheetPending(t)
+	pe = requirePollEditor(t)
+	fillTestPoll(t, "Chọn ngôn ngữ?", "Go", "Rust")
+	tapPoll(pe.layout().gear)
+	pe.offset = pe.layout().maxScroll
+	tapPoll(pe.layout().settings[0])
+	tapPoll(pe.layout().create)
 	waitSheetPending(t) // Create
 	waitSheetPending(t) // openPoll GetDetail
 	if personal().Polls["42"][0].PollID != 501 {

@@ -79,9 +79,16 @@ func findDeletionWatermark(ctx context.Context, s *inbox.Store, a *archive, slot
 
 func confirmConversationDeletion(slot int, r inbox.Row, name string) {
 	owner, view := online, groups
+	var joined uint64
+	if owner != nil && !r.Direct {
+		joined = owner.membership.generation(r.ID)
+	}
 	parent := sheet
 	confirmDanger("Xóa hội thoại", "Bạn có muốn xóa lịch sử trò chuyện với "+name+"?", "Xóa", nil, func() {
 		if online != owner || owner == nil || groups != view || view == nil || sheet != parent || slot < 0 || slot >= len(view.rows) || view.rows[slot].ID != r.ID {
+			return
+		}
+		if !r.Direct && owner.membership.generation(r.ID) != joined {
 			return
 		}
 		d := newSheet("Xóa hội thoại", nil)
@@ -102,6 +109,13 @@ func confirmConversationDeletion(slot int, r inbox.Row, name string) {
 					return func() { d.status = "Máy chủ chưa xác nhận xóa. Lịch sử trên máy vẫn được giữ." }, nil
 				}
 			}
+			if !r.Direct && owner.membership.generation(r.ID) != joined {
+				return func() {
+					if sheet == d {
+						dismissSheet()
+					}
+				}, nil
+			}
 			if cache != nil {
 				if err := cache.ClearHistoryThrough(r.ID, cut); err != nil {
 					return func() {
@@ -117,6 +131,9 @@ func confirmConversationDeletion(slot int, r inbox.Row, name string) {
 					return
 				}
 				dismissSheet()
+				if !r.Direct && owner.membership.generation(r.ID) != joined {
+					return
+				}
 				finishConversationDeletion(owner, r.ID)
 				if ok {
 					notice("Đã xóa hội thoại")

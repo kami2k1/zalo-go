@@ -392,7 +392,7 @@ func setComposition(text string, start, length int) bool {
 	if isFullWidthNavTab(currentNavTab()) {
 		return false
 	}
-	if selectedBlocked() || groups.picking() || composerReadOnly() {
+	if selectedBlocked() || groups.picking() || composerReadOnly() || quickEmojiSettingOpen() {
 		return false
 	}
 	if text != "" {
@@ -409,7 +409,7 @@ func activeTextInputRect() (rect, bool) {
 		bx, by, iw, _, bh := appLockBarRect()
 		return rr(bx+14, by, max(1, iw-28), bh), true
 	}
-	if modalTitle != "" || mainPhotoOverlayOpen() || crop != nil {
+	if modalTitle != "" || mainPhotoOverlayOpen() || crop != nil || quickEmojiSettingOpen() {
 		return rect{}, false
 	}
 	if len(menuItems) > 0 {
@@ -1299,7 +1299,7 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 			navPopover = "tools"
 			openBizToolsPopover(shellRectToRect(shell.NavTools))
 		case hit(shell.NavScreenshot):
-			startCropWithMode(false)
+			startSidebarCapture()
 		case hit(shell.NavOverflow):
 			navPopover = "overflow"
 			openNavOverflowMenu(shell.NavOverflow)
@@ -1572,6 +1572,9 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 	if ctrl && !shift && !alt && (code == 'l' || code == 'L') {
 		openAppLockSetupOrLock()
 		return true
+	}
+	if quickEmojiSettingOpen() && modalTitle == "" && !screenLock.open() && !mainPhotoOverlayOpen() && crop == nil {
+		return composerInlinePopoverKey(code, ctrl, shift)
 	}
 	if code == 27 && floatingCallEsc() {
 		return true
@@ -1910,14 +1913,7 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 			openInlineMentionPopover(selected)
 			return true
 		}
-		if code == 'b' || code == 'i' || code == 'u' || (code == 's' && shift) {
-			e := currentDraft()
-			a, b := e.span()
-			e.toggleStyle(string(rune(code)))
-			if a != b && !e.rtfMode {
-				e.rtfMode = true
-				e.lines = nil
-			}
+		if currentDraft().formatShortcut(code, shift, alt) {
 			return true
 		}
 	}
@@ -2083,6 +2079,7 @@ func loop(done <-chan error, stay bool) {
 	lastEmptyGroups := false
 	statusInitialized := false
 	lastTooltipVisible := false
+	var loopWait mainLoopWait
 	var mouseX, mouseY int
 	defer func() {
 		if online != nil {
@@ -2308,16 +2305,8 @@ func loop(done <-chan error, stay bool) {
 		}
 		now = time.Now()
 		dl := loopNextDeadline(now)
-		wait := waitTimeoutMS(now, dl, idleSafetyCapMS)
+		wait := loopWait.timeout(now, dl)
 		var ev [64]byte
-		if wait == 0 {
-			if api.PollEvent != nil && api.PollEvent(&ev) != 0 {
-				if !processEventBatch(&ev, &mouseX, &mouseY, &dirty) {
-					return
-				}
-			}
-			continue
-		}
 		if api.WaitEventTimeout(&ev, wait) == 0 {
 			continue
 		}
@@ -3045,6 +3034,10 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			sheet.entry.selecting = false
 		}
 		editor.selecting = false
+		if quickEmojiSettingOpen() && ev[16] == 3 && crop == nil && modalTitle == "" && sheet == nil && !screenLock.open() {
+			// The picker is a modal. Do not open a context menu on the chat behind it.
+			break
+		}
 		if crop != nil && ev[16] == 3 {
 			closeCrop()
 			*dirty = true

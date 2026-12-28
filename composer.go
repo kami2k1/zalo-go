@@ -794,35 +794,35 @@ type quickEmojiOption struct {
 	label   string
 }
 
+// The six chat-bar presets have different meanings than some input
+// shortcuts. The PC stores their exact protocol strings per conversation.
 var quickEmojiPresets = []quickEmojiOption{
-	{code: "/-strong", display: "👍", label: "Thích (Mặc định)"},
-	{code: "/-heart", display: "❤️", label: "Trái tim"},
-	{code: ":-h", display: "👋", label: "Vẫy tay"},
-	{code: ":))", display: "😂", label: "Cười lớn"},
-	{code: "/-ok", display: "👌", label: "OK"},
-	{code: "/-thanks", display: "🙏", label: "Cảm ơn"},
-	{code: "/-rose", display: "🌹", label: "Hoa hồng"},
-	{code: "/-beer", display: "🍻", label: "Cụng ly"},
-	{code: "/-flag", display: "🔥", label: "Cháy"},
-	{code: "/-punch", display: "💪", label: "Cố lên"},
+	{code: "/-strong", display: "👍", label: "Thích"},
+	{code: ":>", display: "😂", label: "Haha"},
+	{code: ":o", display: "😮", label: "Wow"},
+	{code: ":-((", display: "😢", label: "Buồn"},
+	{code: "/-heart", display: "❤️", label: "Yêu thích"},
+	{code: ":-h", display: "😡", label: "Phẫn nộ"},
 }
 
-var composerQuickEmojis = map[model.ID]string{}
-
 type quickEmojiSettingState struct {
-	open     bool
-	anchor   shellRect
-	bounds   shellRect
-	hoverIdx int
-	hits     []shellRect
-	resetR   shellRect
+	open                             bool
+	threadID                         model.ID
+	current                          string
+	bounds, closeR, cancelR, updateR shellRect
+	hoverIdx                         int
+	hits                             []shellRect
 }
 
 var quickEmojiPop = quickEmojiSettingState{hoverIdx: -1}
 
+func validQuickEmoji(code string) bool {
+	return slices.ContainsFunc(quickEmojiPresets, func(opt quickEmojiOption) bool { return opt.code == code })
+}
+
 func quickEmojiForThread(id model.ID) string {
-	if id != "" {
-		if v, ok := composerQuickEmojis[id]; ok && v != "" {
+	if id != "" && groups != nil {
+		if v := personal().QuickEmoji[id]; validQuickEmoji(v) {
 			return v
 		}
 	}
@@ -835,14 +835,19 @@ func quickEmojiForSelected() string {
 
 func setQuickEmojiForSelected(code string) {
 	tid := activeComposerThreadID()
-	if tid == "" {
+	if tid == "" || !validQuickEmoji(code) || code == quickEmojiForThread(tid) {
 		return
 	}
-	if code == "" || code == "/-strong" {
-		delete(composerQuickEmojis, tid)
-		return
+	o := personal()
+	if code == "/-strong" {
+		delete(o.QuickEmoji, tid)
+	} else {
+		if o.QuickEmoji == nil {
+			o.QuickEmoji = make(map[model.ID]string)
+		}
+		o.QuickEmoji[tid] = code
 	}
-	composerQuickEmojis[tid] = code
+	o.save()
 }
 
 func quickEmojiDisplay(code string) string {
@@ -854,112 +859,120 @@ func quickEmojiDisplay(code string) string {
 	return "👍"
 }
 
-func openQuickEmojiSettingPopover(anchor shellRect) {
+func openQuickEmojiSettingPopover(_ shellRect) {
 	closeAllComposerPopovers()
-	quickEmojiPop.open = true
-	quickEmojiPop.anchor = anchor
-	quickEmojiPop.hoverIdx = -1
+	tid := activeComposerThreadID()
+	if tid == "" {
+		return
+	}
+	quickEmojiPop = quickEmojiSettingState{open: true, threadID: tid, current: quickEmojiForThread(tid), hoverIdx: -1}
 }
 
-func closeQuickEmojiSettingPopover() {
-	quickEmojiPop.open = false
-	quickEmojiPop.hoverIdx = -1
-	quickEmojiPop.hits = nil
-}
-
-func quickEmojiSettingOpen() bool { return quickEmojiPop.open }
+func closeQuickEmojiSettingPopover() { quickEmojiPop = quickEmojiSettingState{hoverIdx: -1} }
+func quickEmojiSettingOpen() bool    { return quickEmojiPop.open }
 
 func drawQuickEmojiSettingPopover() {
-	if !quickEmojiPop.open {
+	q := &quickEmojiPop
+	if !q.open {
+		return
+	}
+	if q.threadID != activeComposerThreadID() {
+		closeQuickEmojiSettingPopover()
 		return
 	}
 	p := theme
-	const popW = 244
-	const popH = 166
-	px := max(12, min(W-popW-12, quickEmojiPop.anchor.right()-popW))
-	py := max(titleH+8, quickEmojiPop.anchor.Y-popH-8)
-	quickEmojiPop.bounds = shellRect{px, py, popW, popH}
-
-	shadowBox(px, py, popW, popH, pcMenuR, shadowOverlay)
-	box(px, py, popW, popH, pcMenuR, p.bg)
-	strokeBoxAlpha(px, py, popW, popH, pcMenuR, p.borderAlpha.rgb, p.borderAlpha.a)
-
-	str(px+12, py+20, pcFontBody, "Cài đặt biểu tượng cảm xúc", p.fg, 1)
-	fill(px, py+36, popW, 1, p.lightLine)
-
-	cur := quickEmojiForSelected()
-	quickEmojiPop.hits = quickEmojiPop.hits[:0]
-	const cols = 5
-	const cellSz = 40
-	const gap = 5
-	gridX := px + 12
-	gridY := py + 44
+	const contentH = 16 + 20 + 16 + 82 + 16
+	const h = socialModalHdrH + contentH + 68
+	w := min(540, W-24)
+	x, y := (W-w)/2, max(0, (H-h)/2)
+	q.bounds = shellRect{x, y, w, h}
+	q.closeR = shellRect{x + w - 40, y + 8, 32, 32}
+	socialCurtain()
+	socialModalBox(x, y, w, h)
+	socialModalHeader(x, y, w, "Cập nhật biểu tượng cảm xúc", false)
+	str(x+16, y+socialModalHdrH+26, 14, trim("Chọn emoji mặc định cho hội thoại này", w-32, 14, 0), p.fg, 0)
+	q.hits = q.hits[:0]
+	space := w - 32 - 8*(len(quickEmojiPresets)-1)
 	for i, opt := range quickEmojiPresets {
-		row, col := i/cols, i%cols
-		cr := shellRect{gridX + col*(cellSz+gap), gridY + row*(cellSz+gap), cellSz, cellSz}
-		quickEmojiPop.hits = append(quickEmojiPop.hits, cr)
-		if opt.code == cur {
-			box(cr.X, cr.Y, cr.W, cr.H, 6, p.btnTonal)
-			strokeBoxAlpha(cr.X, cr.Y, cr.W, cr.H, 6, p.accent, 180)
-		} else if quickEmojiPop.hoverIdx == i {
-			box(cr.X, cr.Y, cr.W, cr.H, 6, p.hover)
+		left, right := space*i/len(quickEmojiPresets), space*(i+1)/len(quickEmojiPresets)
+		r := shellRect{x + 16 + left + 8*i, y + socialModalHdrH + 52, right - left, 82}
+		q.hits = append(q.hits, r)
+		active := opt.code == q.current
+		if active {
+			box(r.X, r.Y, r.W, r.H, 4, p.btnTonal)
+		} else if q.hoverIdx == i {
+			box(r.X, r.Y, r.W, r.H, 4, p.hover)
 		}
-		if opt.code == "/-strong" {
-			photo("like.png", cr.cx()-11, cr.cy()-11, 22, 22, 0)
-		} else {
-			center(cr.cx(), cr.cy(), 18, opt.display, p.fg, 0)
-		}
+		drawReactionEmojiIcon(opt.display, r.cx()-12, r.Y+12, 24)
+		drawZaloRadio(r.cx()-9, r.Y+61, active, false)
 	}
-
-	quickEmojiPop.resetR = shellRect{px + 12, py + popH - 30, popW - 24, 24}
-	if quickEmojiPop.hoverIdx == 99 {
-		box(quickEmojiPop.resetR.X, quickEmojiPop.resetR.Y, quickEmojiPop.resetR.W, quickEmojiPop.resetR.H, 4, p.hover)
+	fill(x, y+h-68, w, 1, p.line)
+	q.updateR = shellRect{x + w - 16 - 102, y + h - 52, 102, 36}
+	q.cancelR = shellRect{q.updateR.X - 8 - 76, y + h - 52, 76, 36}
+	cancelBg, updateBg := socialTonalBtnBg(), socialPrimaryBtnBg(true)
+	if q.hoverIdx == quickEmojiCancel {
+		cancelBg = p.hover
 	}
-	center(quickEmojiPop.resetR.cx(), quickEmojiPop.resetR.cy(), pcFontSmall, "Khôi phục mặc định", p.accent, 1)
+	if q.hoverIdx == quickEmojiUpdate {
+		updateBg = shade(0x005ae0, 0x0068ff)
+	}
+	box(q.cancelR.X, q.cancelR.Y, q.cancelR.W, 36, 4, cancelBg)
+	center(q.cancelR.cx(), q.cancelR.cy(), 14, "Đóng", socialTonalBtnFG(), 1)
+	box(q.updateR.X, q.updateR.Y, q.updateR.W, 36, 4, updateBg)
+	center(q.updateR.cx(), q.updateR.cy(), 14, "Cập nhật", socialPrimaryBtnFG(), 1)
 }
 
+const (
+	quickEmojiClose  = -2
+	quickEmojiCancel = -3
+	quickEmojiUpdate = -4
+)
+
+func quickEmojiHit(x, y int) int {
+	switch {
+	case quickEmojiPop.closeR.contains(x, y):
+		return quickEmojiClose
+	case quickEmojiPop.cancelR.contains(x, y):
+		return quickEmojiCancel
+	case quickEmojiPop.updateR.contains(x, y):
+		return quickEmojiUpdate
+	}
+	for i, r := range quickEmojiPop.hits {
+		if r.contains(x, y) {
+			return i
+		}
+	}
+	return -1
+}
 func quickEmojiSettingHover(x, y int) bool {
 	if !quickEmojiPop.open {
 		return false
 	}
-	next := -1
-	if quickEmojiPop.resetR.contains(x, y) {
-		next = 99
-	} else {
-		for i, r := range quickEmojiPop.hits {
-			if r.contains(x, y) {
-				next = i
-				break
-			}
-		}
-	}
-	if next != quickEmojiPop.hoverIdx {
-		quickEmojiPop.hoverIdx = next
-		return true
-	}
-	return false
-}
-
-func quickEmojiSettingClick(x, y int) bool {
-	if !quickEmojiPop.open {
+	next := quickEmojiHit(x, y)
+	if next == quickEmojiPop.hoverIdx {
 		return false
 	}
-	if !quickEmojiPop.bounds.contains(x, y) {
+	quickEmojiPop.hoverIdx = next
+	return true
+}
+func quickEmojiSettingClick(x, y int) bool {
+	q := &quickEmojiPop
+	if !q.open {
+		return false
+	}
+	if q.threadID != activeComposerThreadID() || !q.bounds.contains(x, y) {
 		closeQuickEmojiSettingPopover()
 		return true
 	}
-	if quickEmojiPop.resetR.contains(x, y) {
-		setQuickEmojiForSelected("/-strong")
+	switch hit := quickEmojiHit(x, y); hit {
+	case quickEmojiCancel, quickEmojiClose:
 		closeQuickEmojiSettingPopover()
-		notice("Đã đặt lại biểu tượng cảm xúc mặc định")
-		return true
-	}
-	for i, r := range quickEmojiPop.hits {
-		if r.contains(x, y) && i < len(quickEmojiPresets) {
-			setQuickEmojiForSelected(quickEmojiPresets[i].code)
-			closeQuickEmojiSettingPopover()
-			notice("Đã đổi biểu tượng cảm xúc nhanh: " + quickEmojiPresets[i].display)
-			return true
+	case quickEmojiUpdate:
+		setQuickEmojiForSelected(q.current)
+		closeQuickEmojiSettingPopover()
+	default:
+		if hit >= 0 && hit < len(quickEmojiPresets) {
+			q.current = quickEmojiPresets[hit].code
 		}
 	}
 	return true
@@ -1091,6 +1104,9 @@ func (e *draftEditor) setComposition(text string, start, length int) bool {
 	n := uniseg.GraphemeClusterCount(text)
 	start = min(n, max(0, start))
 	length = min(n-start, max(0, length))
+	if !e.standalone && e == &editor {
+		closeInlineMentionPopover()
+	}
 	e.preedit = text
 	e.preeditStart = start
 	e.preeditLen = length

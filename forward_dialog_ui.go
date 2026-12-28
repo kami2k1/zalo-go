@@ -109,7 +109,7 @@ func (p *forwardDialog) layout() forwardLayout {
 		}
 	}
 	l.list = rr(x+13, topY, listW, max(1, bottom-topY))
-	if l.list.H < 40 {
+	if l.list.H < int32(l.rowH) {
 		l.rowH = max(1, int(l.list.H))
 	}
 	return l
@@ -158,10 +158,8 @@ func (p *forwardDialog) draw(d *deskSheet) {
 		}
 		r := l.labels
 		label, color := "Phân loại", pal.sub
-		if len(p.labels) > 0 {
-			label, color = fmt.Sprintf("%d thẻ", len(p.labels)), pal.accent
-		} else if l, ok := groups.accountLabelByID(p.label); ok {
-			label, color = resolveLabelText(l), pal.accent
+		if caption := p.labelCaption(); caption != "" {
+			label, color = caption, pal.accent
 		}
 		if len(groups.accountLabels()) == 0 {
 			color = pal.soft
@@ -353,10 +351,87 @@ func drawForwardThumbnail(m inbox.Message, x, y, size int, icon string) {
 	}
 }
 
+func (p *forwardDialog) labelCaption() string {
+	id := p.label
+	if len(p.labels) > 1 {
+		return fmt.Sprintf("%d thẻ", len(p.labels))
+	}
+	if len(p.labels) == 1 {
+		id = p.labels[0]
+	}
+	if id != 0 {
+		if label, ok := groups.accountLabelByID(id); ok {
+			return resolveLabelText(label)
+		}
+	}
+	return ""
+}
+
+// Group and friend tabs interleave 29px letter headers and 48px people.
+// 199774-797 and 199864-887. Header rows never become keyboard selections.
+const forwardLetterHeight = 29
+
+func (p *forwardDialog) letter(l forwardLayout, j int) byte {
+	if p.tab == 0 || p.broadcast != nil || l.tabs[0].W == 0 || int(l.list.H) < l.rowH+forwardLetterHeight {
+		return 0
+	}
+	letter := p.recipients[p.matches[j]].section()
+	if j != 0 && p.recipients[p.matches[j-1]].section() == letter {
+		return 0
+	}
+	return letter
+}
+
+func (p *forwardDialog) rowHeight(l forwardLayout, j int) int {
+	if p.letter(l, j) != 0 {
+		return l.rowH + forwardLetterHeight
+	}
+	return l.rowH
+}
+
+func (p *forwardDialog) pageEnd(l forwardLayout, first int) int {
+	h, j := int(l.list.H), first
+	for j < len(p.matches) {
+		h -= p.rowHeight(l, j)
+		if h < 0 {
+			break
+		}
+		j++
+	}
+	return j
+}
+
+func (p *forwardDialog) pageStart(l forwardLayout, end int) int {
+	h, j := int(l.list.H), end
+	for j > 0 {
+		h -= p.rowHeight(l, j-1)
+		if h < 0 {
+			break
+		}
+		j--
+	}
+	return j
+}
+
+func (p *forwardDialog) recipientAt(l forwardLayout, y int) int {
+	y -= int(l.list.Y)
+	for j, end := p.first, p.pageEnd(l, p.first); j < end; j++ {
+		y -= p.rowHeight(l, j)
+		if y < 0 {
+			if y >= -l.rowH {
+				return j
+			}
+			break
+		}
+	}
+	return -1
+}
+
 func (p *forwardDialog) drawRecipients(l forwardLayout) {
 	r := l.list
 	x, y, w, h := int(r.X), int(r.Y), int(r.W), int(r.H)
-	p.first = min(p.first, max(0, len(p.matches)-l.rows()))
+	p.first = min(p.first, p.pageStart(l, len(p.matches)))
+	end := p.pageEnd(l, p.first)
 	clipPush(x, y, w, h)
 	if len(p.matches) == 0 {
 		if p.query != "" && h >= 54 {
@@ -366,23 +441,33 @@ func (p *forwardDialog) drawRecipients(l forwardLayout) {
 			center(x+w/2, y+h/2, 14, truncateText("Không tìm thấy kết quả", w-12, 14, 0), theme.sub, 0)
 		}
 	}
-	for j := p.first; j < min(len(p.matches), p.first+l.rows()); j++ {
+	ty := y
+	for j := p.first; j < end; j++ {
 		id := p.matches[j]
 		t := p.recipients[id]
-		ty := y + (j-p.first)*l.rowH
+		if letter := p.letter(l, j); letter != 0 {
+			str(x+12, ty+forwardLetterHeight/2, 13, string(letter), theme.fg, 1)
+			ty += forwardLetterHeight
+		}
 		cy := ty + l.rowH/2
 		if p.hovered(rr(x, ty, w-6, l.rowH)) || j == p.at && !p.noteFocus && !p.hovered(r) {
 			box(x, cy-min(40, l.rowH)/2, w-6, min(40, l.rowH), 4, theme.hover)
 		}
-		drawZaloCheckbox(x+4, cy, slices.Contains(p.picked, id), false, p.busy())
+		ty += l.rowH
 		if t.slot < 0 || t.slot >= len(groups.rows) || groups.rows[t.slot].ID != id || hiddenChat(id) {
 			continue
 		}
+		disabled := forwardBlockedReason(groups.rows[t.slot]) != ""
+		drawZaloCheckbox(x+4, cy, slices.Contains(p.picked, id), false, p.busy() || disabled)
 		drawContactAvatar(t.slot, id.String(), t.name, groups.rows[t.slot].Avatar, x+32, cy-16, 32)
-		str(x+76, cy, 14, truncateText(t.name, max(1, w-89), 14, 0), theme.fg, 0)
+		color := theme.fg
+		if disabled {
+			color = theme.soft
+		}
+		str(x+76, cy, 14, truncateText(t.name, max(1, w-89), 14, 0), color, 0)
 	}
-	if len(p.matches) > l.rows() {
-		drawScrollbar(x+w-5, y+2, max(1, h-4), len(p.matches), l.rows(), p.first)
+	if len(p.matches) > end-p.first {
+		drawScrollbar(x+w-5, y+2, max(1, h-4), len(p.matches), end-p.first, p.first)
 	}
 	clipPop()
 }
@@ -418,6 +503,18 @@ func (p *forwardDialog) drawPicked(l forwardLayout) {
 		drawScrollbar(x+w-5, y+header, h-header-4, len(p.picked), l.pickedRows(), p.pickedFirst)
 	}
 	clipPop()
+}
+
+// PC resets focus and selects the full search query when the picked set
+// changes, so typing the next recipient replaces the previous query.
+func (p *forwardDialog) refocusSearch() {
+	if p.broadcast != nil || p.owner == nil {
+		return
+	}
+	p.focusInput(false)
+	e := p.owner.entryEditor()
+	e.move(0, false)
+	e.move(e.end(), true)
 }
 
 func (p *forwardDialog) focusInput(note bool) {
@@ -543,6 +640,7 @@ func (p *forwardDialog) click(d *deskSheet, x, y int, right bool) {
 	case hit(l.clear):
 		p.picked = nil
 		p.pickedFirst = 0
+		p.refocusSearch()
 		d.status = ""
 	case hit(l.picked):
 		y -= int(l.picked.Y) + l.pickedHeader()
@@ -553,8 +651,7 @@ func (p *forwardDialog) click(d *deskSheet, x, y int, right bool) {
 			}
 		}
 	case hit(l.list):
-		j := p.first + (y-int(l.list.Y))/l.rowH
-		if j < len(p.matches) && j < p.first+l.rows() {
+		if j := p.recipientAt(l, y); j >= 0 {
 			p.at = j
 			p.toggle(p.matches[j])
 		}
@@ -585,8 +682,8 @@ func (p *forwardDialog) scroll(_ *deskSheet, delta int) {
 		p.pickedFirst = max(0, min(p.pickedFirst+delta, len(p.picked)-l.pickedRows()))
 		return
 	}
-	p.first = max(0, min(p.first+delta, len(p.matches)-l.rows()))
-	p.at = max(p.first, min(p.at, p.first+l.rows()-1))
+	p.first = max(0, min(p.first+delta, p.pageStart(l, len(p.matches))))
+	p.at = max(p.first, min(p.at, p.pageEnd(l, p.first)-1))
 }
 
 func (p *forwardDialog) key(d *deskSheet, code int, ctrl bool) bool {
@@ -615,7 +712,8 @@ func (p *forwardDialog) keyMods(d *deskSheet, code int, ctrl, shift bool) bool {
 		if shift || ctrl || len(p.matches) == 0 {
 			return false
 		}
-		rows := p.layout().rows()
+		l := p.layout()
+		rows := max(1, p.pageEnd(l, p.first)-p.first)
 		switch code {
 		case keyHome:
 			p.at = 0
@@ -631,7 +729,7 @@ func (p *forwardDialog) keyMods(d *deskSheet, code int, ctrl, shift bool) bool {
 			p.at += rows
 		}
 		p.at = min(len(p.matches)-1, max(0, p.at))
-		p.first = max(0, min(p.at, max(p.first, p.at-rows+1)))
+		p.first = min(p.at, max(p.first, p.pageStart(l, p.at+1)))
 	default:
 		return false
 	}

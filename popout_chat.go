@@ -705,6 +705,9 @@ func closePopoutChat(pc *popoutChatWindow) {
 	flushPopoutChatDraft(pc)
 	returnSelectedComposer(pc)
 
+	if timer := pc.comp.mentionPop.next.timer; timer != nil {
+		timer.Stop()
+	}
 	if pc.comp.hoverTooltip.wakeTim != nil {
 		pc.comp.hoverTooltip.wakeTim.Stop()
 		pc.comp.hoverTooltip.wakeTim = nil
@@ -760,6 +763,10 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	}
 
 	prevChildContext := childChatContext
+	if prevChildContext == nil {
+		captureMainThread = activeComposerThreadID()
+		defer func() { captureMainThread = "" }()
+	}
 	childChatContext = pc
 	defer func() { childChatContext = prevChildContext }()
 	// Save Main Window shell/selection/overlay state.
@@ -1233,7 +1240,9 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 			modalOffset = prevModalOffset
 		}
 		if crop != nil {
-			openedMainOverlay = true
+			// A virtual-desktop selector already has its own focused window.
+			// Raising the main chat here steals keyboard focus from that picker.
+			openedMainOverlay = openedMainOverlay || crop.overlay == nil
 		} else {
 			crop = prevCrop
 		}
@@ -1385,7 +1394,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		menuKindTag = prevMenuKindTag
 		chooser = prevChooser
 
-		if openedMainOverlay {
+		if openedMainOverlay && (crop == nil || crop.overlay == nil) {
 			popoutMainDirty = true
 			if mw := mainWindowPtr(); mw != 0 {
 				desktopOS.showFromTray()
@@ -2410,14 +2419,7 @@ func handlePopoutChatKey(pc *popoutChatWindow, code int, ctrl, shift, alt bool) 
 			openInlineMentionPopover(selected)
 			return true
 		}
-		if code == 'b' || code == 'i' || code == 'u' || (code == 's' && shift) {
-			e := currentDraft()
-			a, b := e.span()
-			e.toggleStyle(string(rune(code)))
-			if a != b && !e.rtfMode {
-				e.rtfMode = true
-				e.lines = nil
-			}
+		if currentDraft().formatShortcut(code, shift, alt) {
 			return true
 		}
 	}
@@ -2580,6 +2582,9 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 		}
 		if !pc.sub.hidden && !pc.sub.minimized && pc.sub.focused {
 			withChildChatContext(pc, func() {
+				if pollComposerPopovers() {
+					pc.sub.dirty = true
+				}
 				if tickTimelineMedia(now) {
 					pc.sub.dirty = true
 				}

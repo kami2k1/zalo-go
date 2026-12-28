@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 
+	zalo "github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
@@ -317,6 +317,34 @@ func (e *draftEditor) snapRichToGraphemes() {
 			}
 		}
 	}
+}
+
+// In plain-text mode keyboard formatting only converts a selection.
+// Ctrl+I on a collapsed caret focuses the editor. Once RTF is active these
+// shortcuts can change the pending style without editing existing text.
+func (e *draftEditor) formatShortcut(code int, shift, alt bool) bool {
+	if alt || e.composing() || shift {
+		return false
+	}
+	switch code {
+	case 'b', 'i', 'u':
+	default:
+		return false
+	}
+	a, b := e.span()
+	if !e.rtfMode && a == b {
+		if code == 'i' {
+			focus = "draft"
+		}
+		return true
+	}
+	e.toggleStyle(string(rune(code)))
+	if !e.rtfMode {
+		closeAllComposerPopovers()
+		e.rtfMode = true
+		e.lines = nil
+	}
+	return true
 }
 
 func (e *draftEditor) selectedUnits() (int, int) {
@@ -1296,44 +1324,35 @@ func (e *draftEditor) findMentionTokenAt(head int) (start int, query string, ok 
 	if head == 0 {
 		return 0, "", false
 	}
-	// Do not re-trigger inside an already committed mention span.
-	headU := units(e.part(0, head))
-	for _, m := range e.mentions {
-		if headU > m.Offset && headU <= m.Offset+m.Length {
-			return 0, "", false
-		}
+	left := e.part(0, head)
+	at := strings.LastIndexByte(left, '@')
+	if at < 0 || at > 0 && left[at-1] != ' ' && left[at-1] != '\n' {
+		return 0, "", false
 	}
-	u := headU
-	for i := head - 1; i >= 0 && head-i <= 33; i-- {
-		ch := e.part(i, i+1)
-		u -= units(ch)
-		// Never scan into or across an already committed mention span.
+	start, ok = slices.BinarySearch(e.cuts, at)
+	if !ok {
+		return 0, "", false
+	}
+	query = left[at+1:]
+	if query != "" && (query[0] == ' ' || query[0] == '\t' || query[0] == '\n') {
+		return 0, "", false
+	}
+	if len(e.mentions) > 0 {
+		a, b := units(left[:at]), units(left)
 		for _, m := range e.mentions {
-			if u >= m.Offset && u < m.Offset+m.Length {
+			if a < m.Offset+m.Length && b > m.Offset {
 				return 0, "", false
 			}
 		}
-		if ch == "@" {
-			if i > 0 {
-				prev, _ := utf8.DecodeLastRuneInString(e.part(i-1, i))
-				if !unicode.IsSpace(prev) {
-					return 0, "", false
-				}
-			}
-			return i, e.part(i+1, head), true
-		}
-		if strings.ContainsAny(ch, "\r\n\t") {
-			return 0, "", false
-		}
-		// Allow spaces in multi-word display name search up to 24 chars, unless preceded by space before non-word.
-		if ch == " " && head-i > 24 {
-			return 0, "", false
-		}
 	}
-	return 0, "", false
+	return start, strings.Join(strings.Fields(query), " "), true
 }
 
 func (e *draftEditor) mention(p personChoice) bool {
+	return e.insertMention(p, -1)
+}
+
+func (e *draftEditor) insertMention(p personChoice, implicitStart int) bool {
 	if len(e.cuts) == 0 {
 		e.index()
 	}
@@ -1346,7 +1365,9 @@ func (e *draftEditor) mention(p personChoice) bool {
 		return false
 	}
 	a, b := e.span()
-	if a == b {
+	if implicitStart >= 0 && implicitStart <= b {
+		a = implicitStart
+	} else if a == b {
 		if tokStart, _, ok := e.findMentionTokenAt(a); ok {
 			a = tokStart
 		}
@@ -1389,6 +1410,8 @@ type mentionPopItem struct {
 }
 
 type mentionRosterFetchRes struct {
+	account  *zalo.Client
+	info     *model.GroupInfo
 	threadID model.ID
 	items    []personChoice
 	selfID   model.ID
@@ -1407,34 +1430,16 @@ type mentionPopoverState struct {
 	hoverIdx      int
 	bounds        shellRect
 	privacyNotice string
-	rosterCache   map[model.ID][]personChoice
+	loadedRoster  []personChoice
+	loadedThread  model.ID
+	implicit      bool
+	next          implicitMentionCheck
 	selfID        model.ID
 	loadingThread model.ID
 	fetchCh       chan mentionRosterFetchRes
 }
 
-var mentionPop = mentionPopoverState{
-	hoverIdx:    -1,
-	rosterCache: map[model.ID][]personChoice{},
-}
-
-func mentionMatchesQuery(name, query string) bool {
-	q := strings.TrimSpace(query)
-	if q == "" {
-		return true
-	}
-	fq := searchFold(q)
-	fn := searchFold(name)
-	if strings.Contains(fn, fq) {
-		return true
-	}
-	for _, w := range strings.Fields(fn) {
-		if strings.HasPrefix(w, fq) {
-			return true
-		}
-	}
-	return false
-}
+var mentionPop = mentionPopoverState{hoverIdx: -1}
 
 func enrichMentionAvatar(p *personChoice) {
 	if p == nil || p.id == "" {
@@ -1478,19 +1483,18 @@ func gatherGroupRosterForMention(slot int) ([]personChoice, model.ID, bool) {
 		selfID = online.c.SelfID()
 	}
 	if rightPanel.threadID == row.ID && len(rightPanel.members.all) > 0 {
-		list := slices.Clone(rightPanel.members.all)
-		for i := range list {
-			enrichMentionAvatar(&list[i])
-		}
-		mentionPop.rosterCache[row.ID] = list
-		return list, selfID, true
+		return rightPanel.members.all, selfID, true
 	}
-	if cached, ok := mentionPop.rosterCache[row.ID]; ok {
-		list := slices.Clone(cached)
-		for i := range list {
-			enrichMentionAvatar(&list[i])
+	if mentionPop.loadedThread == row.ID && selfID != "" && mentionPop.selfID == selfID {
+		return mentionPop.loadedRoster, selfID, true
+	}
+	if online != nil {
+		if v := online.mentionDirectory.lookup(row.ID); len(v.people) > 0 {
+			return v.people, selfID, true
 		}
-		return list, selfID, true
+	}
+	if mentionPop.implicit {
+		return nil, selfID, false
 	}
 	// Kick off non-blocking roster + avatar hydration in live mode.
 	if online != nil && online.c != nil && mentionPop.loadingThread != row.ID {
@@ -1499,7 +1503,7 @@ func gatherGroupRosterForMention(slot int) ([]personChoice, model.ID, bool) {
 		mentionPop.fetchCh = ch
 		var peers []personChoice
 		for j, r := range groups.rows {
-			if r.Direct {
+			if r.Direct && j < len(people) {
 				peers = append(peers, personChoice{
 					slot:   j,
 					id:     model.ID(strings.TrimPrefix(r.ID.String(), "u")),
@@ -1519,13 +1523,13 @@ func gatherGroupRosterForMention(slot int) ([]personChoice, model.ID, bool) {
 			defer cancel()
 			g, err := c.Group.GetInfo(reqCtx, tid)
 			if err != nil || g == nil || g.GroupID.StripGroupPrefix() != tid.StripGroupPrefix() {
-				ch <- mentionRosterFetchRes{threadID: tid}
+				ch <- mentionRosterFetchRes{threadID: tid, account: c}
 				wakeUI()
 				return
 			}
-			items := groupRoster(g, peers)
+			items, _ := visibleGroupRoster(g, c.SelfID(), peers)
 			_, _ = hydrateMissingMembers(reqCtx, c, items, 0, min(len(items), 40))
-			ch <- mentionRosterFetchRes{threadID: tid, items: items, selfID: c.SelfID()}
+			ch <- mentionRosterFetchRes{threadID: tid, items: items, selfID: c.SelfID(), info: g, account: c}
 			wakeUI()
 		}()
 	}
@@ -1540,17 +1544,28 @@ func pollMentionRosterFetch() bool {
 	case res := <-mentionPop.fetchCh:
 		mentionPop.fetchCh = nil
 		mentionPop.loadingThread = ""
-		if len(res.items) > 0 {
-			mentionPop.rosterCache[res.threadID] = res.items
-			if res.selfID != "" {
-				mentionPop.selfID = res.selfID
-			}
-			if mentionPop.open && mentionPop.threadID == res.threadID {
-				rebuildMentionPopoverItems()
-			}
-			return true
+		if online == nil || online.c != res.account || online.closed.Load() {
+			return false
 		}
-		return false
+		active := mentionPop.open && mentionPop.threadID == res.threadID && mentionPop.slot == selected
+		if res.info == nil {
+			if active && len(mentionPop.items) == 0 {
+				closeInlineMentionPopover()
+				return true
+			}
+			return false
+		}
+		mentionPop.loadedRoster = res.items
+		mentionPop.loadedThread = res.threadID
+		mentionPop.selfID = res.selfID
+		publishVisibleGroupPolicy(res.info, res.selfID)
+		if active {
+			rebuildMentionPopoverItems()
+			if len(mentionPop.items) == 0 {
+				closeInlineMentionPopover()
+			}
+		}
+		return active
 	default:
 		return false
 	}
@@ -1574,18 +1589,28 @@ func rebuildMentionPopoverItems() {
 	if !row.Direct {
 		policy := policyForThread(row.ID)
 		isAdmin := isAdminRole(policy.Role)
-		// @All eligibility (compact-app-pc.pretty.js:407769-407787)
-		allowAll := !mentioned[mentionAllID] && (isAdmin || (!hiddenChat(row.ID) && !row.IsCommunity && (row.Members <= maxMemberMentionAll || row.Members == 0)))
-		if allowAll && (q == "" || mentionMatchesQuery("All", q) || mentionMatchesQuery("Báo cho cả nhóm", q)) {
-			items = append(items, mentionPopItem{
-				kind:   mentionItemAll,
-				person: personChoice{id: mentionAllID, name: "All"},
-				sub:    "Báo cho cả nhóm",
-			})
+		roster, selfID, known := gatherGroupRosterForMention(mentionPop.slot)
+		var c *zalo.Client
+		if online != nil {
+			c = online.c
+		}
+		cfg := c.ChatDisplayConfig()
+		lockMembers := policy.KnownGroup && policy.Setting.LockViewMember != 0 && !isAdmin
+		if rightPanel.threadID == row.ID && rightPanel.groupInfo != nil && local == nil {
+			isAdmin = resolveGroupRole(rightPanel.groupInfo, selfID).isAdmin()
+			lockMembers = rightPanel.groupInfo.Setting.LockViewMember != 0 && !isAdmin
+		} else if online != nil && !policy.KnownGroup {
+			entry := online.mentionDirectory.lookup(row.ID)
+			isAdmin, lockMembers = entry.admin, entry.locked
+		}
+		// @All follows the account setting and the community policy, not
+		// the local hidden-conversation PIN (which is unrelated to membership).
+		allowAll := known && len(roster) > 0 && !mentioned[mentionAllID] &&
+			canMentionEveryone(cfg, isAdmin, policy.Visibility != 0, row.IsCommunity || policy.IsCommunity, max(row.Members, len(roster)))
+		if allowAll && matchMentionWords("All", q, mentionPop.implicit) {
+			items = append(items, mentionPopItem{kind: mentionItemAll, person: personChoice{id: mentionAllID, name: "All"}, sub: "Báo cho cả nhóm"})
 		}
 
-		// lockViewMember (LockViewMember != 0) privacy enforcement for non-admins.
-		lockMembers := policy.KnownGroup && policy.Setting.LockViewMember != 0 && !isAdmin
 		if lockMembers {
 			if row.IsCommunity {
 				mentionPop.privacyNotice = "Cộng đồng chỉ cho phép nhắc đến trưởng/phó cộng đồng"
@@ -1594,10 +1619,6 @@ func rebuildMentionPopoverItems() {
 			}
 		}
 
-		roster, selfID, _ := gatherGroupRosterForMention(mentionPop.slot)
-		if selfID == "" {
-			selfID = mentionPop.selfID
-		}
 		for _, p := range roster {
 			if p.id == "" || p.id == selfID || p.id == mentionAllID || mentioned[p.id] {
 				continue
@@ -1606,29 +1627,29 @@ func rebuildMentionPopoverItems() {
 				continue
 			}
 			if lockMembers {
-				isLeaderOrDeputy := p.role != "" || slices.Contains(policy.AdminIDs, p.id)
+				isLeaderOrDeputy := p.role == "Trưởng nhóm" || p.role == "Phó nhóm" || p.id == policy.CreatorID || slices.Contains(policy.AdminIDs, p.id)
 				if !isLeaderOrDeputy {
 					continue
 				}
 			}
-			if !mentionMatchesQuery(p.name, q) {
+			if !matchMentionWords(p.name, q, mentionPop.implicit) {
 				continue
 			}
 			items = append(items, mentionPopItem{
 				kind:   mentionItemMember,
 				person: p,
-				sub:    p.role,
 			})
 		}
 	}
 
+	sortMentionNames(items)
 	// Command suggestions (@GIF, @STICKER) at col 0 when 0 mentions exist.
-	if mentionPop.tokenStart == 0 && len(e.mentions) == 0 {
+	if !e.rtfMode && !mentionPop.implicit && mentionPop.tokenStart == 0 && len(e.mentions) == 0 && units(e.text) <= 9 && (e.text == "" || strings.HasPrefix(e.text, "@")) {
 		for _, cmd := range []struct{ tag, sub string }{
-			{"@GIF", "Tìm và gửi ảnh GIF"},
-			{"@STICKER", "Tìm và gửi Sticker"},
+			{"@GIF", "Tìm kiếm GIF"},
+			{"@STICKER", "Tìm sticker"},
 		} {
-			if q == "" || strings.HasPrefix(strings.ToLower(cmd.tag[1:]), strings.ToLower(q)) {
+			if strings.HasPrefix(strings.ToLower(cmd.tag), strings.TrimSpace(strings.ToLower(e.text))) {
 				items = append(items, mentionPopItem{
 					kind: mentionItemCmd,
 					cmd:  cmd.tag,
@@ -1662,6 +1683,8 @@ func openInlineMentionPopover(slot int) {
 		tokStart = e.head
 		query = ""
 	}
+	cancelImplicitMention()
+	mentionPop.implicit = false
 	mentionPop.open = true
 	mentionPop.slot = slot
 	mentionPop.threadID = groups.rows[slot].ID
@@ -1675,6 +1698,8 @@ func openInlineMentionPopover(slot int) {
 }
 
 func closeInlineMentionPopover() {
+	cancelImplicitMention()
+	mentionPop.implicit = false
 	mentionPop.open = false
 	mentionPop.items = nil
 	mentionPop.hoverIdx = -1
@@ -1687,17 +1712,27 @@ func commitMentionPopoverItem(idx int) bool {
 	}
 	it := mentionPop.items[idx]
 	slot := mentionPop.slot
-	e := currentDraft()
-	switch it.kind {
-	case mentionItemAll:
-		if !e.mentionAll() {
-			return false
-		}
+	if groups == nil || slot != selected || slot < 0 || slot >= len(groups.rows) || groups.rows[slot].ID != mentionPop.threadID || composerReadOnly() || selectedBlocked() || focus != "draft" {
 		closeInlineMentionPopover()
-		focus = "draft"
-		return true
-	case mentionItemMember:
-		if !e.mention(it.person) {
+		return false
+	}
+	e := currentDraft()
+	if e.composing() || e.head != mentionPop.tokenEnd {
+		closeInlineMentionPopover()
+		return false
+	}
+	switch it.kind {
+	case mentionItemAll, mentionItemMember:
+		start := -1
+		if mentionPop.implicit {
+			a, q, ok := e.nameAtCaret()
+			if !ok || a != mentionPop.tokenStart || q != mentionPop.query || !settingsUI.prefs.MentionSuggest {
+				closeInlineMentionPopover()
+				return false
+			}
+			start = a
+		}
+		if !e.insertMention(it.person, start) {
 			return false
 		}
 		closeInlineMentionPopover()
@@ -1786,7 +1821,7 @@ func drawInlineMentionPopover() {
 	for i := mentionPop.scroll; i < min(len(mentionPop.items), mentionPop.scroll+vis); i++ {
 		it := mentionPop.items[i]
 		ry := curY + (i-mentionPop.scroll)*rowH
-		if i == mentionPop.selected || i == mentionPop.hoverIdx {
+		if i == mentionPop.selected {
 			box(px+6, ry+2, popW-12, rowH-4, 6, activeBg)
 		}
 		ax, ay := px+16, ry+(rowH-avaS)/2
@@ -1807,8 +1842,9 @@ func drawInlineMentionPopover() {
 				ic = "Photo_24_Line"
 			}
 			ico(ic, ax+avaS/2, ay+avaS/2, 18, p.accent)
-			str(ax+avaS+12, ry+16, pcFontBody, it.cmd, p.accent, 1)
-			str(ax+avaS+12, ry+34, pcFontFootnote, trim(it.sub, popW-76, pcFontFootnote, 0), p.sub, 0)
+			tx := ax + avaS + 12
+			str(tx, ry+rowH/2, pcFontBody, it.sub, p.fg, 0)
+			str(tx+width(it.sub, pcFontBody, 0)+4, ry+rowH/2, pcFontBody, "· "+it.cmd, p.sub, 0)
 		default:
 			drawn := false
 			if it.person.avatar != "" && photos != nil && photos.showOwner("m:"+it.person.id.String(), it.person.avatar, ax, ay, avaS) {
@@ -2136,9 +2172,15 @@ func drawQuickMsgRows(px, bodyY, popW, bodyH, rowH int) {
 
 var screenshotWithZalo = true
 
-func startCropWithMode(withZalo bool) {
-	screenshotWithZalo = withZalo
-	startCrop()
+// Only choosing a mode in the main composer changes the account default.
+// The two keyboard shortcuts and the sidebar each request a single capture.
+func chooseScreenshotMode(withZalo bool) {
+	if childChatContext == nil {
+		screenshotWithZalo = withZalo
+		settingsUI.prefs.ScreenshotWithoutZalo = !withZalo
+		saveSettingsModalPrefs()
+	}
+	startCropWithMode(withZalo)
 }
 
 type composerBarPopItem struct {
@@ -2238,7 +2280,7 @@ func openScreenshotModePopover(anchor shellRect) {
 			checked: screenshotWithZalo,
 			onClick: func() {
 				closeComposerBarPopover()
-				startCropWithMode(true)
+				chooseScreenshotMode(true)
 			},
 		},
 		{
@@ -2247,7 +2289,7 @@ func openScreenshotModePopover(anchor shellRect) {
 			checked: !screenshotWithZalo,
 			onClick: func() {
 				closeComposerBarPopover()
-				startCropWithMode(false)
+				chooseScreenshotMode(false)
 			},
 		},
 	}
@@ -2298,7 +2340,7 @@ func openComposerMorePopover(slot int, anchor shellRect) {
 			label: "Tạo bình chọn",
 			onClick: func() {
 				closeComposerBarPopover()
-				pollList(slot)
+				startCreatePollFrom(slot, pollSourceChatBar)
 			},
 		})
 	}
@@ -2517,30 +2559,24 @@ func syncComposerInlinePopovers() {
 	if len(e.cuts) == 0 {
 		e.index()
 	}
-	// 1. Check live @mention trigger at caret (respects Settings MentionSuggest toggle & disables on OA/My Documents).
-	if settingsUI.prefs.MentionSuggest {
-		if tokStart, q, ok := e.findMentionTokenAt(e.head); ok {
-			row := groups.rows[selected]
-			if !isThreadOARow(row) && !isCloudThreadSlot(selected) && !isCloudThread(row.ID) && (!row.Direct || (tokStart == 0 && len(e.mentions) == 0)) {
-				if quickPop.kind == "slash" {
-					closeQuickMsgPopovers()
-				}
-				mentionPop.open = true
-				mentionPop.slot = selected
-				mentionPop.threadID = row.ID
-				mentionPop.tokenStart = tokStart
-				mentionPop.tokenEnd = e.head
-				mentionPop.query = q
-				rebuildMentionPopoverItems()
-				if len(mentionPop.items) == 0 && mentionPop.loadingThread != row.ID {
-					closeInlineMentionPopover()
-				}
-				return
+	cancelImplicitMention()
+	row := groups.rows[selected]
+	eligible := e.head == e.anchor && !e.composing() && !isThreadOARow(row) && !isCloudThreadSlot(selected) && !isCloudThread(row.ID)
+	// A literal @ is independent of the automatic-name preference.
+	if eligible {
+		if start, q, ok := e.findMentionTokenAt(e.head); ok && (!row.Direct || start == 0 && len(e.mentions) == 0) {
+			if quickPop.kind == "slash" {
+				closeQuickMsgPopovers()
 			}
+			showMentionMatches(selected, start, e.head, q, false)
+			return
 		}
 	}
 	if mentionPop.open {
 		closeInlineMentionPopover()
+	}
+	if eligible && !row.Direct && settingsUI.prefs.MentionSuggest {
+		scheduleImplicitMention(e, row.ID)
 	}
 
 	// 2. Check live `/` quick-message autocomplete trigger via account_tools.go helper.
@@ -2555,7 +2591,8 @@ func syncComposerInlinePopovers() {
 }
 
 func pollComposerPopovers() bool {
-	return pollMentionRosterFetch()
+	changed := pollMentionRosterFetch()
+	return pollImplicitMention(time.Now()) || changed
 }
 
 func drawComposerInlinePopovers() {
@@ -2605,16 +2642,8 @@ func composerInlinePopoverClick(x, y int) bool {
 			closeInlineMentionPopover()
 			return false
 		}
-		headerH := 0
-		if mentionPop.privacyNotice != "" {
-			headerH = 50
-		}
-		curY := mentionPop.bounds.Y + 6 + headerH
-		if y >= curY {
-			idx := mentionPop.scroll + (y-curY)/pcMentionItemH
-			if idx >= 0 && idx < len(mentionPop.items) {
-				commitMentionPopoverItem(idx)
-			}
+		if idx := mentionHitAt(x, y); idx >= 0 {
+			commitMentionPopoverItem(idx)
 		}
 		return true
 	}
@@ -2696,22 +2725,12 @@ func composerInlinePopoverHover(x, y int) (changed bool, tipKey, tipText string,
 		return false, tipKey, tipText, tipRect
 	}
 	if mentionPop.open {
-		next := -1
-		if mentionPop.bounds.contains(x, y) {
-			headerH := 0
-			if mentionPop.privacyNotice != "" {
-				headerH = 50
-			}
-			curY := mentionPop.bounds.Y + 6 + headerH
-			if y >= curY {
-				idx := mentionPop.scroll + (y-curY)/pcMentionItemH
-				if idx >= 0 && idx < len(mentionPop.items) {
-					next = idx
-				}
-			}
-		}
+		next := mentionHitAt(x, y)
 		if next != mentionPop.hoverIdx {
 			mentionPop.hoverIdx = next
+			if next >= 0 {
+				mentionPop.selected = next
+			}
 			return true, "", "", shellRect{}
 		}
 		return false, "", "", shellRect{}
@@ -2749,8 +2768,11 @@ func composerInlinePopoverHover(x, y int) (changed bool, tipKey, tipText string,
 }
 
 func composerInlinePopoverWheel(x, y, dy int) bool {
+	if quickEmojiPop.open {
+		return true
+	}
 	if mentionPop.open && mentionPop.bounds.contains(x, y) {
-		mentionPop.scroll = max(0, mentionPop.scroll-dy)
+		mentionPop.scroll = max(0, min(len(mentionPop.items)-mentionVisibleRows(), mentionPop.scroll-dy))
 		return true
 	}
 	if quickPop.open && quickPop.bounds.contains(x, y) {
@@ -2764,9 +2786,8 @@ func composerInlinePopoverKey(code int, ctrl, shift bool) bool {
 	if quickEmojiPop.open {
 		if code == 27 {
 			closeQuickEmojiSettingPopover()
-			return true
 		}
-		return false
+		return true
 	}
 	if rtfBar.subPop != "" && code == 27 {
 		rtfBar.subPop = ""
@@ -2802,26 +2823,19 @@ func composerInlinePopoverKey(code int, ctrl, shift bool) bool {
 		return false
 	}
 	if mentionPop.open && !ctrl {
+		if code == 13 && shift {
+			closeInlineMentionPopover()
+			return false
+		}
 		switch code {
 		case 27:
 			closeInlineMentionPopover()
 			return true
 		case keyUpArrow:
-			if len(mentionPop.items) > 0 {
-				mentionPop.selected = (mentionPop.selected - 1 + len(mentionPop.items)) % len(mentionPop.items)
-				if mentionPop.selected < mentionPop.scroll {
-					mentionPop.scroll = mentionPop.selected
-				}
-			}
+			stepMentionSelection(-1)
 			return true
 		case keyDownArrow:
-			if len(mentionPop.items) > 0 {
-				mentionPop.selected = (mentionPop.selected + 1) % len(mentionPop.items)
-				vis := max(1, (mentionPop.bounds.H-12)/pcMentionItemH)
-				if mentionPop.selected >= mentionPop.scroll+vis {
-					mentionPop.scroll = mentionPop.selected - vis + 1
-				}
-			}
+			stepMentionSelection(1)
 			return true
 		case 9, 13:
 			if len(mentionPop.items) > 0 {

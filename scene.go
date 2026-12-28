@@ -1813,7 +1813,7 @@ func openNavOverflowMenu(anchor shellRect) {
 		})
 	}
 	b.add("Screenshot_28_Line", "Chụp màn hình", func() {
-		startCropWithMode(false)
+		startSidebarCapture()
 	})
 	popupStyled(anchor.right()+6, anchor.Y, b.items)
 	menuKindTag = "nav_overflow"
@@ -2979,7 +2979,7 @@ func chat() {
 		if qe == "/-strong" {
 			photo("like.png", sendR.cx()-11, sendR.cy()-11, 22, 22, 0)
 		} else {
-			center(sendR.cx(), sendR.cy(), 20, quickEmojiDisplay(qe), p.fg, 0)
+			drawReactionEmojiIcon(quickEmojiDisplay(qe), sendR.cx()-11, sendR.cy()-11, 22)
 		}
 	} else {
 		sendInk := p.iconDisabled
@@ -3106,7 +3106,7 @@ func composerToolbarButtons(cl, barY, r int) []composerToolBtn {
 	}
 	add("screenshot", shotIcon, 24, 32, shotTip, 0) // flush with chevron (ml-minus-12)
 	add("screenshot_opt", chevIcon, 16, 16, "Chọn chế độ chụp màn hình", 12)
-	add("rtf", "TextFormat_24_Line", 24, 32, "Định dạng tin nhắn (Ctrl+Shift+X)", 12)
+	add("rtf", "TextFormat_24_Line", 24, 32, "Định dạng tin nhắn (Ctrl + Shift + X)", 12)
 	if !isOA {
 		add("quickmsg", "Quick-msg", 24, 32, "Chèn tin nhắn nhanh", 12)
 	}

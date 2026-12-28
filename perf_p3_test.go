@@ -889,3 +889,22 @@ func TestPerfP3NoSpinGuardsAndShutdownReset(t *testing.T) {
 		t.Fatalf("senders.want with nil client/wg must not spin: wait=%dms, want %dms", got, idleSafetyCapMS)
 	}
 }
+
+func TestMainLoopWaitBacksOffStaleDeadlines(t *testing.T) {
+	var w mainLoopWait
+	now := time.Now()
+	for _, want := range []int32{1, 2, 4, 8, 16, activeAnimWaitMS, activeAnimWaitMS} {
+		if got := w.timeout(now, now.Add(-time.Second)); got != want {
+			t.Fatalf("overdue timer wait=%d want=%d", got, want)
+		}
+	}
+	if got := w.timeout(now, now.Add(1500*time.Microsecond)); got != 2 {
+		t.Fatalf("missed earlier wakeup %d", got)
+	}
+	if got := w.timeout(now, now); got != 1 {
+		t.Fatalf("stale backoff carried into a new wakeup %d", got)
+	}
+	if got := w.timeout(now, time.Time{}); got != idleSafetyCapMS {
+		t.Fatalf("idle timer woke early %d", got)
+	}
+}

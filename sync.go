@@ -185,6 +185,9 @@ func extractOfflineFrameMsgIDs(payload json.RawMessage) []model.ID {
 }
 
 type network struct {
+	membership        groupMembershipClock
+	groupPolicy       groupPolicyFeed
+	mentionDirectory  mentionDirectoryCache
 	tabs              chatTabSync
 	suggest           stickerSuggestionCache
 	broadcastUsage    *broadcastUsage
@@ -1494,6 +1497,7 @@ func (n *network) schedule(id model.ID) {
 	n.newer = false
 	n.refreshAgain = false
 	if n.current != id {
+		n.requestUnknownGroupPolicy(id)
 		n.cancelSearch()
 		n.version = 0
 	}
@@ -2267,7 +2271,7 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 			if op.direct && isCloudOfMeThread(n.c, op.id) {
 				notice("Đã lưu vào Cloud của tôi")
 			} else {
-				notice("Đã chuyển tiếp tin nhắn")
+				notice("Đã chia sẻ tin nhắn")
 			}
 		}
 		if op.action == "upload" {
@@ -2346,6 +2350,9 @@ func (n *network) tick() bool {
 		changed = true
 	}
 	if n.pollSenderProfiles(now) {
+		changed = true
+	}
+	if n.drainGroupPolicies() {
 		changed = true
 	}
 	if n.activityTick(now) {
@@ -2591,6 +2598,15 @@ func (n *network) submit(op operation) bool {
 	}
 	switch op.action {
 	case "send", "forward", "upload", "contact", "sticker", "voice", "gif":
+		// Forwarding checks each destination separately. Its source group
+		// may itself be read-only.
+		if !op.direct && op.action != "forward" {
+			p := policyForThread(op.id)
+			if p.KnownGroup && p.Setting.LockSendMsg != 0 && !isAdminRole(p.Role) {
+				notice("Chỉ trưởng/phó nhóm được gửi tin nhắn")
+				return false
+			}
+		}
 		if n.isE2EE(op.id) {
 			notice("Hội thoại mã hóa đầu cuối chưa hỗ trợ gửi bản rõ")
 			return false

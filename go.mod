@@ -6,7 +6,7 @@ require (
 	github.com/ebitengine/purego v0.9.1
 	github.com/go-ole/go-ole v1.2.6
 	github.com/hajimehoshi/go-mp3 v0.3.4
-	github.com/kami2k1/zalo-api v0.0.0-20261228000954-53e324d450ac
+	github.com/kami2k1/zalo-api v0.0.0-20261228001932-5e42865deaeb
 	github.com/klauspost/compress v1.20.1
 	github.com/moutend/go-wca v0.3.0
 	github.com/rivo/uniseg v0.4.7
@@ -14,6 +14,7 @@ require (
 	github.com/tc-hib/winres v0.3.1
 	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/image v0.26.0
+	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.12
@@ -41,7 +42,6 @@ require (
 	github.com/tam7t/hpkp v0.0.0-20160821193359-2b70b4024ed5 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20250620022241-b7579e27df2b // indirect
-	golang.org/x/net v0.63.0 // indirect
 	modernc.org/libc v1.66.10 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect

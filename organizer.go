@@ -22,6 +22,7 @@ type personalItem struct {
 type organizer struct {
 	Sharing                    shareActivity
 	RecentEmoji, FavoriteEmoji []string
+	QuickEmoji                 map[model.ID]string `json:",omitempty"`
 	Folders                    chatFolders
 	TabSeen                    tabMarks
 	Alerts                     alertOptions

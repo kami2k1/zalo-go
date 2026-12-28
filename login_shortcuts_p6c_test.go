@@ -440,17 +440,24 @@ func TestShortcutsP6CAltDecodingAndAllGlobalShortcuts(t *testing.T) {
 	}
 	social = nil
 
-	// 6. Ctrl+Alt+S (with Zalo) and Ctrl+Alt+A (without Zalo) set screenshot mode.
-	// Note: startCrop() requires renderer != 0 to allocate crop surface, but screenshotWithZalo is always updated first.
+	// Each shortcut selects one capture mode without rewriting the menu default.
+	oldShot, oldCapture := screenshotWithZalo, captureDesktopScreenFn
+	defer func() { screenshotWithZalo, captureDesktopScreenFn = oldShot, oldCapture }()
+	var captured []bool
+	captureDesktopScreenFn = func(withZalo bool) (*image.NRGBA, error) {
+		captured = append(captured, withZalo)
+		return image.NewNRGBA(image.Rect(0, 0, W, H)), nil
+	}
 	screenshotWithZalo = false
 	sendKey('s', true, false, true)
-	if !screenshotWithZalo {
-		t.Fatal("Ctrl+Alt+S did not select with-Zalo screenshot mode")
+	if len(captured) != 1 || !captured[0] || screenshotWithZalo {
+		t.Fatal("Ctrl+Alt+S must include Zalo only for this capture")
 	}
 	closeCrop()
+	screenshotWithZalo = true
 	sendKey('a', true, false, true)
-	if screenshotWithZalo {
-		t.Fatal("Ctrl+Alt+A did not select without-Zalo screenshot mode")
+	if len(captured) != 2 || captured[1] || !screenshotWithZalo {
+		t.Fatal("Ctrl+Alt+A must hide Zalo only for this capture")
 	}
 	closeCrop()
 

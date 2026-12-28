@@ -97,7 +97,7 @@ func displayUnion(displays []image.Rectangle) (bounds image.Rectangle) {
 // F58p.js hides child windows as well as the main window before capture.
 // SDL events are processed after capture, so preserve the existing registry
 // and only show windows that this operation actually hid.
-func hideWindowsForCapture() (func(), error) {
+func hideWindowsForCapture(includeZalo bool) (func(), error) {
 	var handles []uintptr
 	add := func(w uintptr) {
 		if w == 0 || api.GetWindowFlags != nil && api.GetWindowFlags(w)&(sdlWindowFlagHidden|sdlWindowFlagMinimized) != 0 {
@@ -107,11 +107,22 @@ func hideWindowsForCapture() (func(), error) {
 	}
 	for _, sub := range subWindowOrder {
 		if sub != nil && !sub.closing && !sub.hidden && !sub.minimized && !sub.hiddenByLock && sub.kind != subWinCrop {
-			add(sub.win)
+			// The PC renderer protects individual windows by conversation.
+			// Never include a protected chat or its viewer in our own bitmap.
+			if !includeZalo || sub.threadID != "" && blockSharingActive(sub.threadID) ||
+				sub.kind == subWinPhoto && viewer.isBlockSharing() {
+				add(sub.win)
+			}
 		}
 	}
 	if !windowHidden && !windowMinimized {
-		add(mainWindowPtr())
+		id := activeComposerThreadID()
+		if childChatContext != nil {
+			id = captureMainThread
+		}
+		if !includeZalo || id != "" && blockSharingActive(id) || photoOpenInMain() && viewer.isBlockSharing() {
+			add(mainWindowPtr())
+		}
 	}
 	if len(handles) == 0 {
 		return nil, nil
@@ -167,8 +178,27 @@ func (c *chatCrop) focusMonitor() image.Rectangle {
 	if i := c.monitorAt(p); i >= 0 {
 		return c.monitors[i]
 	}
+	// Uneven displays can leave a hole in the virtual desktop. A release
+	// in that gap belongs to the closest visible part of the selection,
+	// not necessarily the primary (first) monitor.
 	if len(c.monitors) > 0 {
-		return c.monitors[0]
+		best, distance := c.monitors[0], int64(1<<63-1)
+		sel := c.selection()
+		for _, r := range c.monitors {
+			candidate := r
+			if !sel.Empty() {
+				candidate = r.Intersect(sel)
+				if candidate.Empty() {
+					continue
+				}
+			}
+			dx := int64(p.X - max(candidate.Min.X, min(candidate.Max.X-1, p.X)))
+			dy := int64(p.Y - max(candidate.Min.Y, min(candidate.Max.Y-1, p.Y)))
+			if d := dx*dx + dy*dy; d < distance {
+				best, distance = r, d
+			}
+		}
+		return best
 	}
 	return c.area
 }

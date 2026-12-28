@@ -945,6 +945,7 @@ func rightPanelPoll() bool {
 				rp.filePrev = res.files
 				rp.linkPrev = res.links
 				if res.groupInfo != nil {
+					publishPanelGroupPolicy(res.threadID, res.groupInfo)
 					rp.groupInfo = res.groupInfo
 					rp.admin.group = res.groupInfo
 					rp.admin.setting = res.groupInfo.Setting
@@ -971,6 +972,7 @@ func rightPanelPoll() bool {
 				rp.members.loaded = true
 				rp.members.err = res.err
 				if res.group != nil {
+					publishPanelGroupPolicy(res.threadID, res.group)
 					rp.groupInfo = res.group
 					rp.members.versions = extractGroupMemVerMap(res.group)
 					if groups != nil && groups.store != nil {
@@ -1084,6 +1086,7 @@ func rightPanelPoll() bool {
 				rp.admin.loaded = true
 				rp.admin.err = res.err
 				if res.group != nil {
+					publishPanelGroupPolicy(res.threadID, res.group)
 					rp.groupInfo = res.group
 					rp.admin.group = res.group
 					rp.admin.setting = res.group.Setting
@@ -1103,6 +1106,9 @@ func rightPanelPoll() bool {
 				rp.pendingCnt = res.pendingCnt
 				rp.admin.blockShare = res.blockShare
 				rp.admin.blockShareKnown = res.blockShareKnown
+				if res.blockShareKnown {
+					setBlockSharingPolicy(res.threadID, res.blockShare)
+				}
 				changed = true
 			}
 		default:
@@ -4167,7 +4173,7 @@ func (rp *rightPanelState) drawBoard(x, y, w, h, slot int, row inbox.Row, remind
 				}
 				popupAt(mx, my,
 					menuEntry{"icon-outline-noted", "Tạo ghi chú", func() { rp.openCreateNote(slot) }},
-					menuEntry{"outline-poll", "Tạo bình chọn", func() { pollList(slot) }},
+					menuEntry{"outline-poll", "Tạo bình chọn", func() { startCreatePollFrom(slot, pollSourceBoardPlus) }},
 					menuEntry{"icon-outline-reminder", "Tạo nhắc hẹn", func() { rp.openCreateReminder(slot) }},
 				)
 			},
@@ -4211,7 +4217,7 @@ func (rp *rightPanelState) drawBoardEmptyState(x, y, w, clipY, clipH, slot int, 
 		iconName = "outline-poll"
 		copyTextStr = "Tạo bình chọn để lấy ý kiến nhanh từ thành viên nhóm"
 		ctaLabel = "Tạo bình chọn"
-		onCTA = func(int, int) { pollList(slot) }
+		onCTA = func(int, int) { startCreatePollFrom(slot, pollSourceBoard) }
 	default:
 		onCTA = func(int, int) { rp.openCreateNote(slot) }
 	}
@@ -4560,6 +4566,7 @@ func (rp *rightPanelState) commitSettingInstant(slot int, row inbox.Row, key str
 		return "", func() {
 			if updated != nil {
 				rp.admin.group = updated
+				publishPanelGroupPolicy(gid, updated)
 				rp.groupInfo = updated
 				rp.admin.setting = updated.Setting
 			}
@@ -4610,6 +4617,9 @@ func (rp *rightPanelState) drawGroupSetting(x, y, w, h, slot int, row inbox.Row)
 			{"lockSendMsg", "Gửi tin nhắn", rp.admin.setting.LockSendMsg == 0, func(s *model.GroupSetting) { s.LockSendMsg = boolInt(s.LockSendMsg == 0) }},
 		}
 		for _, chk := range permChecks {
+			if chk.key == "lockSendMsg" && !adminChatRestrictionEnabled() {
+				continue
+			}
 			c := chk
 			lines := wrapLines(c.label, w-2*rpPadX-30, pcFontBody, 0, 2)
 			rh := max(38, len(lines)*20+14)

@@ -1843,7 +1843,7 @@ func boardHomeTab(i, tab int) {
 			d.add("outline-text-file", "Tạo ghi chú", "Chỉ trưởng/phó nhóm được tạo ghi chú", nil)
 		}
 		if perms.CanCreatePoll {
-			d.add("outline-poll", "Tạo bình chọn", "", func() { pollList(i) })
+			d.add("outline-poll", "Tạo bình chọn", "", func() { startCreatePollFrom(i, pollSourceBoardPlus) })
 		}
 	}
 	d.add("icon-outline-sync", "Tải lại bảng tin", "", func() { boardHomeTab(i, tab) })

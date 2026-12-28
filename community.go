@@ -1052,6 +1052,9 @@ func groupSettings(i int) {
 		}
 		for _, item := range entries {
 			v := item
+			if v.key == "lockSendMsg" && !adminChatRestrictionEnabled() {
+				continue
+			}
 			state := v.stateLabel()
 			rowEditable := editable
 			if v.key == "lockViewMember" && !isCommunity && online != nil {
@@ -1206,6 +1209,10 @@ func groupSettings(i int) {
 			}
 		}
 		return func() {
+			publishPanelGroupPolicy(id, g)
+			if shareKnown {
+				setBlockSharingPolicy(id, shareOn)
+			}
 			show(g.Setting, editable, isComm, isE2EE, linkDetail, shareKnown, shareOn, pendingCount)
 		}, nil
 	})

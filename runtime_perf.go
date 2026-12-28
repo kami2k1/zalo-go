@@ -174,6 +174,21 @@ func waitTimeoutMS(now, deadline time.Time, maxMS int32) int32 {
 	return int32(ms)
 }
 
+// mainLoopWait defends against a deadline that remains overdue after its
+// owner ran (e.g. a deferred image scan). SDL wakes immediately for input,
+// worker completion and window events, including during the bounded backoff.
+type mainLoopWait struct{ overdue int32 }
+
+func (w *mainLoopWait) timeout(now, deadline time.Time) int32 {
+	wait := waitTimeoutMS(now, deadline, idleSafetyCapMS)
+	if wait > 0 {
+		w.overdue = 0
+		return wait
+	}
+	w.overdue = min(max(1, w.overdue*2), activeAnimWaitMS)
+	return w.overdue
+}
+
 func earlierDeadline(cur, cand time.Time) time.Time {
 	if cand.IsZero() {
 		return cur

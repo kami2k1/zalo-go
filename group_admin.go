@@ -1443,6 +1443,7 @@ func addGroupMembers(i int) {
 								info, infoErr := c.Group.GetInfo(ctx, gid)
 								return func() {
 									if infoErr == nil && info != nil && groups != nil && groups.store != nil {
+										publishPanelGroupPolicy(gid, info)
 										groups.store.DescribeWithAvatar(gid, info.Name, info.TotalMember, info.Avatar)
 									}
 									showBatchReport(report, back)
@@ -2270,6 +2271,7 @@ func markLeft(gid model.ID) {
 	closePopoutChat(findPopoutChatByThreadID(gid))
 	groups.store.SetLeft(gid, true)
 	if online != nil {
+		online.forgetGroupPolicy(gid)
 		delete(online.pins, gid)
 	}
 	groups.refresh()

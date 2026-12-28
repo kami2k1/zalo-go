@@ -180,7 +180,7 @@ func desktopClickOpts(x, y, clicks int, shift bool) bool {
 			return true
 		case hit(shell.NavScreenshot):
 			navPopover = ""
-			startCrop()
+			startSidebarCapture()
 			return true
 		case hit(shell.NavCloud):
 			openCloudShortcut()

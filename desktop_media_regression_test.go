@@ -42,7 +42,7 @@ func TestCaptureWithoutZaloHidesVisibleWindowsOnly(t *testing.T) {
 		}
 		return 0
 	}
-	restore, err := hideWindowsForCapture()
+	restore, err := hideWindowsForCapture(false)
 	if err != nil || restore == nil || !slices.Equal(hidden, []uintptr{2, 3, 1}) || len(shown) != 0 {
 		t.Fatalf("hidden=%v shown=%v err=%v", hidden, shown, err)
 	}
@@ -52,7 +52,7 @@ func TestCaptureWithoutZaloHidesVisibleWindowsOnly(t *testing.T) {
 	}
 	windowHidden = true
 	subWindowOrder = subWindowOrder[2:]
-	if restore, err = hideWindowsForCapture(); err != nil || restore != nil {
+	if restore, err = hideWindowsForCapture(false); err != nil || restore != nil {
 		t.Fatal("hidden-to-tray session would be restored")
 	}
 }

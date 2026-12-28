@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kami2k1/zalo-api"
@@ -78,6 +79,10 @@ func beginGroupDeparture(gid model.ID) {
 // A kick, a disband or an unsuccessful request must not use this path.
 func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, community, last bool) {
 	owner, view, parent, sample := online, groups, sheet, local
+	var joined uint64
+	if owner != nil {
+		joined = owner.membership.generation(gid)
+	}
 	label, title := "Rời nhóm", "Rời nhóm và xóa trò chuyện"
 	body := "Bạn sẽ không thể xem lại tin nhắn trong nhóm này sau khi rời nhóm."
 	silent := community || shouldAutoSilentLeave(info)
@@ -109,10 +114,13 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 			}
 			return
 		}
-		if owner == nil || view.store == nil || view.store.Left(gid) || info == nil {
+		if owner == nil || view.store == nil || view.store.Left(gid) || info == nil || owner.membership.generation(gid) != joined {
 			return
 		}
 		store, cache := view.store, owner.archive
+		// Freeze the boundary before a slow RPC. A later join may already
+		// have delivered a new conversation when the old reply returns.
+		cut := inbox.DeletionBoundary{At: time.Now().UnixMilli()}
 		d := newSheet(label, nil)
 		d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
 			changed := false
@@ -136,8 +144,13 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 			// deleteGroup on PC disables a second synced deletion request.
 			// Bound the local deletion to this departure, so a later rejoin
 			// can deliver new messages to the same stable store slot.
-			cut := inbox.DeletionBoundary{At: time.Now().UnixMilli()}
-			store.SetLeft(gid, true)
+			if !owner.membership.commitDeparture(store, gid, joined) {
+				return func() {
+					if sheet == d {
+						dismissSheet()
+					}
+				}, nil
+			}
 			if cache != nil {
 				err = cache.ClearHistoryThrough(gid, cut)
 			}
@@ -182,4 +195,55 @@ func departureError(d *deskSheet, err error, changed bool) (func(), error) {
 		return func() { d.status = msg }, nil
 	}
 	return nil, err
+}
+
+// The PC delete worker rejects a delayed leave/delete whose initial time
+// predates the user's next join. Use server times between WS events, and
+// a local generation for responses already in flight when a join arrived.
+type groupMembershipClock struct {
+	mu     sync.Mutex
+	groups map[model.ID]membershipStamp
+}
+
+type membershipStamp struct {
+	join   uint64
+	at     int64
+	joined bool
+}
+
+func (m *groupMembershipClock) generation(id model.ID) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.groups[id].join
+}
+
+func (m *groupMembershipClock) accept(id model.ID, joined bool, at int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	last := m.groups[id]
+	if at > 0 && (last.at > at || last.at == at && (!joined || last.joined)) {
+		return false
+	}
+	if joined {
+		last.join++
+	}
+	last.joined = joined
+	if at > 0 {
+		last.at = at
+	}
+	if m.groups == nil {
+		m.groups = make(map[model.ID]membershipStamp)
+	}
+	m.groups[id] = last
+	return true
+}
+
+func (m *groupMembershipClock) commitDeparture(store *inbox.Store, id model.ID, generation uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if generation != m.groups[id].join {
+		return false
+	}
+	store.SetLeft(id, true)
+	return true
 }

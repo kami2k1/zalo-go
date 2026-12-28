@@ -334,18 +334,19 @@ const (
 )
 
 type stagedComposerItem struct {
-	kind       stagedComposerKind
-	att        *attachment
-	pngBytes   []byte
-	pngW, pngH int
-	quickMedia *quickMsgMediaItem
-	caption    string
-	thumbTex   *tex
-	thumbTried bool
-	name       string
-	isPhoto    bool
-	isVideo    bool
-	ext        string
+	kind         stagedComposerKind
+	captureOwner *network
+	att          *attachment
+	pngBytes     []byte
+	pngW, pngH   int
+	quickMedia   *quickMsgMediaItem
+	caption      string
+	thumbTex     *tex
+	thumbTried   bool
+	name         string
+	isPhoto      bool
+	isVideo      bool
+	ext          string
 }
 
 func (it *stagedComposerItem) release() {
@@ -534,6 +535,10 @@ func stageAttachmentsInComposer(list []*attachment) bool {
 }
 
 func stagePastedImageInComposer(im *image.NRGBA, pngBytes []byte) bool {
+	return stageComposerPNG(im, pngBytes, nil)
+}
+
+func stageComposerPNG(im *image.NRGBA, pngBytes []byte, captureOwner *network) bool {
 	if im == nil || len(pngBytes) == 0 || composerReadOnly() {
 		return false
 	}
@@ -554,9 +559,15 @@ func stagePastedImageInComposer(im *image.NRGBA, pngBytes []byte) bool {
 		name:     "image.png",
 		isPhoto:  true,
 		ext:      "png",
-		thumbTex: makeStagedThumbTex(im),
 	}
-	item.thumbTried = true
+	if captureOwner == nil {
+		item.thumbTex = makeStagedThumbTex(im)
+		item.thumbTried = true
+	} else {
+		// The desktop picker has a separate SDL renderer. Build this
+		// thumbnail lazily after returning to the originating composer.
+		item.name, item.captureOwner = "screenshot.png", captureOwner
+	}
 	composerTray.items = append(composerTray.items, item)
 	return true
 }
@@ -677,6 +688,26 @@ func sendComposerStagedMedia() bool {
 			it.att = nil
 			it.release()
 		case stagedKindPastedPNG:
+			if it.captureOwner != nil {
+				if it.captureOwner != online || target.ID != composerTray.threadID || target.Removed {
+					it.release()
+					continue
+				}
+				if target.IsE2EE {
+					notice("Hội thoại mã hóa đầu cuối chưa hỗ trợ gửi bản rõ")
+					composerTray.items = append(composerTray.items, it)
+					continue
+				}
+				if !online.submit(screenshotUpload(target.ID, target.Direct, it.pngBytes, it.pngW, it.pngH, it.caption)) {
+					// A busy queue must leave the preview available for retry.
+					composerTray.items = append(composerTray.items, it)
+					continue
+				}
+				it.pngBytes = nil // The outbound worker now owns and clears these bytes.
+				it.release()
+				sentAny = true
+				continue
+			}
 			payload := bytes.Clone(it.pngBytes)
 			w, h, capStr := it.pngW, it.pngH, it.caption
 			it.release()

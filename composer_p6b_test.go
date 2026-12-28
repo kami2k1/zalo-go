@@ -31,11 +31,6 @@ func resetComposerP6BState(t *testing.T) {
 	}
 	oldInfo := infoOpen
 	oldShotMode := screenshotWithZalo
-	oldQuickEmojis := map[model.ID]string{}
-	for k, v := range composerQuickEmojis {
-		oldQuickEmojis[k] = v
-	}
-
 	t.Cleanup(func() {
 		closeAllComposerPopovers()
 		clearComposerTray()
@@ -63,7 +58,6 @@ func resetComposerP6BState(t *testing.T) {
 		sent = oldSent
 		infoOpen = oldInfo
 		screenshotWithZalo = oldShotMode
-		composerQuickEmojis = oldQuickEmojis
 		clearTooltipHover()
 		clearQuickMsgSlashSuppression()
 		policyMu.Lock()
@@ -92,7 +86,6 @@ func resetComposerP6BState(t *testing.T) {
 	clearQuickMsgSlashSuppression()
 	quickPop.useCount = 0
 	quickPop.tutDismissed = false
-	composerQuickEmojis = map[model.ID]string{}
 	screenshotWithZalo = true
 }
 

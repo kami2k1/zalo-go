@@ -87,11 +87,12 @@ type forwardCapture struct {
 }
 
 type forwardDispatch struct {
-	items     []inbox.Message
-	completed int
-	waiting   <-chan error
-	stopping  bool
-	resumeAt  time.Time
+	items        []inbox.Message
+	photoCaption string
+	completed    int
+	waiting      <-chan error
+	stopping     bool
+	resumeAt     time.Time
 }
 
 func openForwardDialog(src model.ID, items []inbox.Message, selection *messageSelection, complete func()) {
@@ -125,11 +126,10 @@ func (p *forwardDialog) open() {
 		p.close()
 		return
 	}
-	for _, m := range p.items {
-		if forwardCaptionMedia(m) && messageCaption(m) != "" {
-			p.caption = true
-		}
-	}
+	// Only the single-photo/video preview mounts the opt-in toggle. The PC
+	// multi-message summary keeps existing titles (200966-983, 201172).
+	p.withCaption = len(p.items) > 1
+	p.caption = len(p.items) == 1 && forwardCaptionMedia(p.items[0]) && messageCaption(p.items[0]) != ""
 	for _, slot := range groups.order {
 		p.addRecipient(slot, true)
 	}
@@ -173,7 +173,7 @@ func (p *forwardDialog) addRecipient(slot int, recent bool) {
 		return
 	}
 	r := groups.rows[slot]
-	if _, exists := p.recipients[r.ID]; exists || !p.recipientAllowed(r) {
+	if _, exists := p.recipients[r.ID]; exists || !p.recipientVisible(r) {
 		return
 	}
 	name := strings.TrimSpace(r.Name)
@@ -188,7 +188,7 @@ func (p *forwardDialog) addRecipient(slot int, recent bool) {
 	p.order = append(p.order, r.ID)
 }
 
-func (p *forwardDialog) recipientAllowed(r inbox.Row) bool {
+func (p *forwardDialog) recipientVisible(r inbox.Row) bool {
 	// Contact cards and group invitations exclude their own destination.
 	// SHARE_MSG_COMPOSE lists ordinary visible message previews, including
 	// the current conversation, and never exposes a hidden one.
@@ -198,7 +198,10 @@ func (p *forwardDialog) recipientAllowed(r inbox.Row) bool {
 	if p.broadcast != nil && (!r.Direct || !isFriendRow(r, online != nil) || isThreadOARow(r) || isSelfOrCloudUID(r.ID) || r.ID == "u0") {
 		return false
 	}
-	return forwardRecipientAllowed(r) && (p.broadcast != nil || sharingPeerAllowed(r, sharingConfig()))
+	if p.broadcast != nil {
+		return forwardRecipientAllowed(r)
+	}
+	return forwardRecipientVisible(r) && sharingPeerAllowed(r, sharingConfig())
 }
 
 func (p *forwardDialog) recipientLimit() int {
@@ -208,21 +211,38 @@ func (p *forwardDialog) recipientLimit() int {
 	return sharingConfig().MaxRecipients
 }
 
-func forwardRecipientAllowed(r inbox.Row) bool {
-	if r.ID == "" || r.Left || r.Blocked || r.IsE2EE || r.LastE2EE || hiddenChat(r.ID) ||
-		(online != nil && (online.isE2EE(r.ID) || !r.Direct && online.left(r.ID))) {
-		return false
-	}
+// PC shows blocked contacts and read-only groups as disabled rows. Never
+// conflate list visibility with permission to enqueue a message.
+func forwardRecipientVisible(r inbox.Row) bool {
+	return r.ID != "" && !r.Left && !r.IsE2EE && !r.LastE2EE && !hiddenChat(r.ID) &&
+		(online == nil || !online.isE2EE(r.ID) && (r.Direct || !online.left(r.ID)))
+}
+
+func forwardBlockedReason(r inbox.Row) string {
 	if r.Direct {
-		return !contactRelations.isBlocked(normalizeUserID(r.ID))
+		if r.Blocked || contactRelations.isBlocked(normalizeUserID(r.ID)) {
+			return "Bỏ chặn để gửi tin nhắn tới người này."
+		}
+		return ""
 	}
-	if local != nil {
-		// The sample database stores group policy on disk. Avoid doing a
-		// database query for every group on every frame.
-		return true
+	const locked = "Nhóm không cho phép thành viên gửi tin nhắn"
+	if r.Blocked {
+		return locked
 	}
-	policy := policyForThread(r.ID)
-	return !policy.KnownGroup || policy.Setting.LockSendMsg == 0 || isAdminRole(policy.Role)
+	// Sample group policy lives on disk: check at selection/submit only.
+	if local == nil {
+		policyMu.RLock()
+		policy := threadPolicies[r.ID]
+		policyMu.RUnlock()
+		if policy.KnownGroup && policy.Setting.LockSendMsg != 0 && !isAdminRole(policy.Role) {
+			return locked
+		}
+	}
+	return ""
+}
+
+func forwardRecipientAllowed(r inbox.Row) bool {
+	return forwardRecipientVisible(r) && forwardBlockedReason(r) == ""
 }
 
 func (p *forwardDialog) target(id model.ID) (int, inbox.Row, bool) {
@@ -240,8 +260,11 @@ func (p *forwardDialog) target(id model.ID) (int, inbox.Row, bool) {
 		p.recipients[id] = t
 	}
 	r := groups.rows[i]
-	if r.Direct != t.direct || !p.recipientAllowed(r) {
+	if r.Direct != t.direct || !p.recipientVisible(r) {
 		return -1, inbox.Row{}, false
+	}
+	if forwardBlockedReason(r) != "" {
+		return -1, r, false
 	}
 	if local != nil && !r.Direct {
 		policy := policyForThread(id)
@@ -316,7 +339,9 @@ func (p *forwardDialog) filter() {
 			continue
 		}
 		if q != "" {
-			if !strings.Contains(t.folded, q) {
+			// Search covers the deduplicated union of Recent, Friends and
+			// Groups, not every stale direct row in the inbox (199901-927).
+			if t.direct && !t.recent && !t.friend || !strings.Contains(t.folded, q) {
 				continue
 			}
 		} else {
@@ -328,10 +353,27 @@ func (p *forwardDialog) filter() {
 	}
 	if p.tab != 0 && q == "" {
 		slices.SortStableFunc(p.matches, func(a, b model.ID) int {
-			return strings.Compare(p.recipients[a].folded, p.recipients[b].folded)
+			left, right := p.recipients[a], p.recipients[b]
+			if left.section() == '#' || right.section() == '#' {
+				if left.section() == right.section() {
+					return 0
+				}
+				if left.section() == '#' {
+					return 1
+				}
+				return -1
+			}
+			return strings.Compare(left.folded, right.folded)
 		})
 	}
 	p.first, p.at = 0, 0
+}
+
+func (t forwardRecipient) section() byte {
+	if len(t.folded) > 0 && t.folded[0] >= 'a' && t.folded[0] <= 'z' {
+		return t.folded[0] - 'a' + 'A'
+	}
+	return '#'
 }
 
 func (p *forwardDialog) toggle(id model.ID) {
@@ -342,15 +384,21 @@ func (p *forwardDialog) toggle(id model.ID) {
 	d.status = ""
 	if i := slices.Index(p.picked, id); i >= 0 {
 		p.picked = slices.Delete(p.picked, i, i+1)
+	} else if _, r, ok := p.target(id); !ok {
+		d.status = "Hội thoại không còn khả dụng"
+		if r.ID != "" {
+			d.status = forwardBlockedReason(r)
+		}
+		return
 	} else if len(p.picked) >= p.recipientLimit() {
 		d.status = fmt.Sprintf("Bạn chỉ có thể chia sẻ cho %d hội thoại khác", p.recipientLimit())
-	} else if _, _, ok := p.target(id); !ok {
-		d.status = "Hội thoại không còn khả dụng"
+		return
 	} else {
 		p.picked = append(p.picked, id)
 		p.pickedFirst = max(0, len(p.picked)-p.layout().pickedRows())
 	}
 	p.pickedFirst = min(p.pickedFirst, max(0, len(p.picked)-p.layout().pickedRows()))
+	p.refocusSearch()
 }
 
 func forwardCaptionMedia(m inbox.Message) bool {
@@ -377,7 +425,7 @@ func composeForwardItems(items []inbox.Message, keep bool, note string) ([]inbox
 			continue
 		}
 		title := ""
-		if len(list) == 1 {
+		if len(list) == 1 && len(parts) == 0 {
 			title, note = note, ""
 		}
 		x := m.Details()
@@ -511,7 +559,16 @@ func (p *forwardDialog) start() {
 		return
 	}
 	if p.capture != nil {
-		p.send = &forwardDispatch{items: p.items}
+		// PC 211322-329 uses a single caption, or sends the original
+		// screenshot without a caption followed by every text part.
+		parts := messageTextParts(p.note, sharingConfig().MaxMessageBytes)
+		s := &forwardDispatch{items: slices.Clone(p.items)}
+		if len(parts) == 1 {
+			s.photoCaption = parts[0].Text
+		} else {
+			s.items = append(s.items, parts...)
+		}
+		p.send = s
 		p.dispatch()
 		return
 	}
@@ -618,9 +675,9 @@ func (p *forwardDialog) dispatch() {
 	}
 	item := s.items[s.completed/len(p.picked)]
 	var op operation
-	if c := p.capture; c != nil {
+	if c := p.capture; c != nil && s.completed < len(p.picked) {
 		op = operation{action: "upload", id: r.ID, direct: r.Direct, text: "[Hình ảnh]", file: &attachment{
-			photo: true, capturePNG: bytes.Clone(c.png), width: c.w, height: c.h, caption: strings.TrimSpace(p.note),
+			photo: true, capturePNG: bytes.Clone(c.png), width: c.w, height: c.h, caption: s.photoCaption,
 		}}
 	} else {
 		var err error
@@ -684,7 +741,7 @@ func (p *forwardDialog) success() {
 	} else if p.kind != shareExisting {
 		notice(fmt.Sprintf("Đã chia sẻ tới %d hội thoại", len(p.picked)))
 	} else {
-		notice(fmt.Sprintf("Đã chuyển tiếp tới %d hội thoại", len(p.picked)))
+		notice("Đã chia sẻ tin nhắn")
 	}
 }
 
@@ -794,32 +851,38 @@ func (p *forwardDialog) poll(d *deskSheet) bool {
 		return false
 	}
 	cfg := sharingConfig()
-	removed := make(map[model.ID]bool)
-	picked := make(map[model.ID]bool, len(p.picked))
-	for _, id := range p.picked {
-		picked[id] = true
-	}
-	for _, id := range p.order {
+	// Remove departed/hidden rows, but leave a disabled contact/group in the
+	// list if its permission changes while selected (200123-163).
+	beforeOrder := len(p.order)
+	p.order = slices.DeleteFunc(p.order, func(id model.ID) bool {
 		t := p.recipients[id]
-		if t.slot >= len(groups.rows) || groups.rows[t.slot].ID != id || hiddenChat(id) ||
-			!sharingPeerAllowed(groups.rows[t.slot], cfg) || groups.rows[t.slot].Left || groups.rows[t.slot].Blocked || groups.rows[t.slot].IsE2EE || groups.rows[t.slot].LastE2EE ||
-			p.broadcast != nil && online != nil && (!groups.rows[t.slot].Friend || groups.rows[t.slot].IsOA) || picked[id] {
-			if _, _, ok := p.target(id); !ok {
-				removed[id] = true
+		slot := t.slot
+		if slot < 0 || slot >= len(groups.rows) || groups.rows[slot].ID != id {
+			slot = callSlot(id)
+			if slot < 0 {
+				return true
 			}
+			t.slot = slot
+			p.recipients[id] = t
 		}
-	}
-	if len(removed) == 0 {
+		r := &groups.rows[slot]
+		if r.Direct != t.direct || r.Left || r.IsE2EE || r.LastE2EE || hiddenChat(id) ||
+			!sharingPeerAllowed(*r, cfg) {
+			return true
+		}
+		return p.broadcast != nil && !p.recipientVisible(*r)
+	})
+	before := len(p.picked)
+	p.picked = slices.DeleteFunc(p.picked, func(id model.ID) bool {
+		_, _, ok := p.target(id)
+		return !ok
+	})
+	if before == len(p.picked) && beforeOrder == len(p.order) {
 		return false
 	}
-	invalid := func(id model.ID) bool { return removed[id] }
-	p.order = slices.DeleteFunc(p.order, invalid)
-	before := len(p.picked)
-	p.picked = slices.DeleteFunc(p.picked, invalid)
 	p.pickedFirst = min(p.pickedFirst, max(0, len(p.picked)-p.layout().pickedRows()))
-	if before != len(p.picked) {
-		d.status = "Đã bỏ người nhận không còn khả dụng"
+	if beforeOrder != len(p.order) {
+		p.filter()
 	}
-	p.filter()
 	return true
 }

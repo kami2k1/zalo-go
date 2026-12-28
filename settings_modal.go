@@ -83,6 +83,7 @@ type settingsModalPrefs struct {
 	CallsDisabled           bool   `json:"callsDisabled,omitempty"`
 	SkipCallsWithoutMic     bool   `json:"skipCallsWithoutMic,omitempty"`
 	SkipCallsWithoutSpeaker bool   `json:"skipCallsWithoutSpeaker,omitempty"`
+	ScreenshotWithoutZalo   bool   `json:"screenshotWithoutZalo,omitempty"`
 	HotkeyScreenshotWithWin string `json:"hotkeyScreenshotWithWin"`
 	HotkeyScreenshotNoWin   string `json:"hotkeyScreenshotNoWin"`
 	MentionSuggest          bool   `json:"mentionSuggest"`
@@ -334,6 +335,7 @@ func loadSettingsModalPrefs() {
 		}
 	}
 	settingsUI.prefs = def
+	screenshotWithZalo = !def.ScreenshotWithoutZalo
 	setReceiveIncomingCalls(!def.CallsDisabled)
 	settingsUI.prefsLoaded = true
 	if loaded && def.ThemeMode != "" {

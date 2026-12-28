@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/kami2k1/zalo-api/model"
 	xdraw "golang.org/x/image/draw"
 	"zalo-go/internal/inbox"
 )
@@ -74,6 +72,7 @@ var (
 // chatCrop holds an interactive screen/window capture overlay with draggable
 // corner & edge resize handles, interior move drag, annotations, and clipboard copy.
 type chatCrop struct {
+	origin       screenshotOrigin
 	area         image.Rectangle
 	start, end   image.Point
 	pixels       *image.NRGBA
@@ -124,17 +123,19 @@ func captureDesktopScreen(includeZalo bool) (*image.NRGBA, error) {
 	if captureDesktopScreenFn != nil {
 		return captureDesktopScreenFn(includeZalo)
 	}
-	if !includeZalo {
-		restore, err := hideWindowsForCapture()
-		if err != nil {
-			return nil, err
-		}
-		if restore != nil {
-			defer restore()
-			time.Sleep(110 * time.Millisecond)
-		}
+	return captureVisibleDesktop(includeZalo, captureOSDesktopImage)
+}
+
+func captureVisibleDesktop(includeZalo bool, read func() (*image.NRGBA, error)) (*image.NRGBA, error) {
+	restore, err := hideWindowsForCapture(includeZalo)
+	if err != nil {
+		return nil, err
 	}
-	return captureOSDesktopImage()
+	if restore != nil {
+		defer restore()
+		time.Sleep(110 * time.Millisecond)
+	}
+	return read()
 }
 
 func scaleImageToRect(src *image.NRGBA, w, h int) *image.NRGBA {
@@ -153,13 +154,20 @@ func scaleImageToRect(src *image.NRGBA, w, h int) *image.NRGBA {
 	return dst
 }
 
-func startCrop() {
-	if renderer == 0 && captureDesktopScreenFn == nil {
+func startCrop() { startCropWithMode(screenshotWithZalo) }
+
+func startCropWithMode(withZalo bool) { startScreenshot(withZalo, true) }
+
+func startSidebarCapture() { startScreenshot(false, false) }
+
+func startScreenshot(withZalo, accept bool) {
+	// F58p ignores repeat capture requests while the selector is busy.
+	if crop != nil || screenLock.open() || renderer == 0 && captureDesktopScreenFn == nil {
 		return
 	}
 	closeMenu()
 	dismissSheet()
-	closeCrop()
+	origin := newScreenshotOrigin(accept)
 
 	if captureDesktopScreenFn == nil && multiWindowEnabled() && os.Getenv("SDL_VIDEODRIVER") != "dummy" {
 		bounds := desktopCaptureBounds()
@@ -167,11 +175,13 @@ func startCrop() {
 			notice("Không xác định được kích thước màn hình để chụp")
 			return
 		}
-		pic, err := captureDesktopScreen(screenshotWithZalo)
+		pic, err := captureDesktopScreen(withZalo)
 		if err != nil {
 			notice(desktopCaptureError(err))
 		} else if !openDesktopPicker(bounds, pic) {
 			notice("Không mở được vùng chụp. Kiểm tra lại bố cục màn hình.")
+		} else {
+			crop.origin = origin
 		}
 		return
 	}
@@ -186,7 +196,7 @@ func startCrop() {
 
 	// Attempt native OS full-desktop capture on live visible windows (or when test hook is installed).
 	if captureDesktopScreenFn != nil || (!windowHidden && os.Getenv("SDL_VIDEODRIVER") != "dummy") {
-		if captured, err := captureDesktopScreen(screenshotWithZalo); err == nil && captured != nil {
+		if captured, err := captureDesktopScreen(withZalo); err == nil && captured != nil {
 			pic = scaleImageToRect(captured, fullW, fullH)
 			osCaptured = true
 		}
@@ -199,7 +209,7 @@ func startCrop() {
 			notice("Không chụp được màn hình máy tính")
 			return
 		}
-		if !screenshotWithZalo {
+		if !withZalo {
 			notice("Không chụp được màn hình ngoài Zalo")
 			return
 		}
@@ -237,6 +247,7 @@ func startCrop() {
 		initEnd = image.Pt(split(), H-composerHeight())
 	}
 	crop = &chatCrop{
+		origin:     origin,
 		area:       area,
 		start:      initStart,
 		end:        initEnd,
@@ -325,9 +336,13 @@ func (c *chatCrop) toolbarButtons() (barRect image.Rectangle, btns []cropBtnSpec
 	}
 	if online != nil {
 		btns = append(btns, cropBtnSpec{id: "share", icon: "Share_24_Line", label: "Chia sẻ", tooltip: "Chuyển tiếp ảnh tới người hoặc nhóm"})
-		if groups != nil && selected >= 0 && selected < len(groups.rows) {
+		if c.origin.canSendToMe() {
+			label := "Gửi vào " + cloudOfMeDisplayName(online.c)
+			btns = append(btns, cropBtnSpec{id: "send2me", icon: cloudOfMeIcon(online.c, false), label: label, tooltip: label})
+		}
+		if c.origin.canAccept() {
 			btns = append(btns, cropBtnSpec{
-				id: "send", icon: "Check_24_Line", label: "Gửi ảnh", tooltip: "Gửi ảnh vào cuộc trò chuyện", primary: true,
+				id: "accept", icon: "Check_24_Line", label: "Xong", tooltip: "Thêm vào tin nhắn", primary: true,
 			})
 		}
 	}
@@ -613,15 +628,15 @@ func (c *chatCrop) click(x, y int) {
 			case "copy":
 				_ = c.copyToClipboard()
 			case "save":
-				c.save(false)
+				c.save()
 			case "cancel":
 				closeCrop()
 			case "share":
 				c.forwardScreenshot()
-			case "send":
-				if online != nil {
-					c.save(true)
-				}
+			case "send2me":
+				c.sendScreenshotToMe()
+			case "accept":
+				c.acceptScreenshot()
 			}
 			return
 		}
@@ -677,24 +692,19 @@ func (c *chatCrop) forwardScreenshot() {
 	if c == nil || crop != c || groups == nil || online == nil {
 		return
 	}
-	var src model.ID
-	if selected >= 0 && selected < len(groups.rows) {
-		src = groups.rows[selected].ID
+	if c.origin.owner != nil && !c.origin.validWindow() {
+		return
+	}
+	src := c.origin.thread
+	if c.origin.owner == nil {
+		src = activeComposerThreadID()
 	}
 	if src != "" && (blockSharingActive(src) || !chatAccess(src)) {
 		notice("Không thể chia sẻ từ hội thoại này")
 		return
 	}
-	im, err := c.compositeSelection()
-	if err != nil {
-		notice("Chọn vùng ảnh lớn hơn")
-		return
-	}
-	var data bytes.Buffer
-	if png.Encode(&data, im) != nil || data.Len() > maxUpload {
-		clear(im.Pix)
-		clear(data.Bytes())
-		notice("Ảnh vượt giới hạn 8 MiB. Hãy chọn vùng nhỏ hơn.")
+	im, data := c.selectedPNG()
+	if im == nil {
 		return
 	}
 	w, h := im.Bounds().Dx(), im.Bounds().Dy()
@@ -704,11 +714,14 @@ func (c *chatCrop) forwardScreenshot() {
 	}
 	closeCrop()
 	p := &forwardDialog{src: src, items: []inbox.Message{{Text: "Ảnh chụp màn hình"}}, capture: &forwardCapture{
-		png: data.Bytes(), thumb: thumb, w: w, h: h,
+		png: data, thumb: thumb, w: w, h: h,
 	}}
-	p.open()
-	if p.owner != nil && !shouldHideSubWindowOSInTests() {
-		raiseWindowByID(mainWindowID())
+	c.origin.inComposer(p.open)
+	if p.owner == nil {
+		clear(data)
+		clear(thumb.Pix)
+	} else {
+		c.origin.refocus()
 	}
 }
 
@@ -826,6 +839,11 @@ func (c *chatCrop) mouseUp(x, y int) bool {
 	if c == nil || !c.dragging {
 		return false
 	}
+	// SDL can coalesce the final motion packet under load. Use the
+	// release coordinates even if the previous packet was on another display.
+	if c.dragMode != cropDragNew && (c.activeAnnot == nil || c.activeAnnot.end != image.Pt(x, y)) {
+		c.motion(x, y, true)
+	}
 	if c.dragMode == cropDragAnnot && c.activeAnnot != nil {
 		an := *c.activeAnnot
 		c.activeAnnot = nil
@@ -858,8 +876,10 @@ func (c *chatCrop) keyWithMods(code int, ctrl, shift bool) bool {
 		return false
 	}
 	if ctrl {
-		if c.overlay != nil && !c.dragging && code >= '1' && code <= '9' && len(c.annotations) == 0 {
-			c.selectMonitor(code - '1')
+		if c.overlay != nil && code >= '1' && code <= '9' {
+			if !c.dragging && len(c.annotations) == 0 {
+				c.selectMonitor(code - '1')
+			}
 			return true
 		}
 		switch code {
@@ -876,7 +896,7 @@ func (c *chatCrop) keyWithMods(code int, ctrl, shift bool) bool {
 		closeCrop()
 		return true
 	case 13:
-		c.save(false)
+		c.save()
 		return true
 	case '1':
 		c.tool = cropToolSelect
@@ -1019,14 +1039,14 @@ func (c *chatCrop) copyToClipboard() error {
 	return nil
 }
 
-func (c *chatCrop) save(send bool) {
+func (c *chatCrop) save() {
 	home, e := os.UserHomeDir()
 	if e != nil {
 		notice("Không tìm thấy thư mục ảnh")
 		return
 	}
 	folder := filepath.Join(home, "Pictures", "ZaloGo")
-	path, err := c.saveTo(folder, send)
+	path, err := c.saveTo(folder)
 	if err != nil {
 		if errors.Is(err, errCropTooSmall) {
 			notice("Chọn vùng ảnh lớn hơn")
@@ -1035,14 +1055,12 @@ func (c *chatCrop) save(send bool) {
 		}
 		return
 	}
-	if !send {
-		notice("Đã lưu trong Pictures/ZaloGo · " + filepath.Base(path))
-	}
+	notice("Đã lưu trong Pictures/ZaloGo · " + filepath.Base(path))
 }
 
 var errCropTooSmall = errors.New("crop selection too small")
 
-func (c *chatCrop) saveTo(folder string, send bool) (string, error) {
+func (c *chatCrop) saveTo(folder string) (string, error) {
 	im, err := c.compositeSelection()
 	if err != nil {
 		return "", err
@@ -1052,9 +1070,6 @@ func (c *chatCrop) saveTo(folder string, send bool) (string, error) {
 		return "", err
 	}
 	closeCrop()
-	if send {
-		offerFile(path, true)
-	}
 	return path, nil
 }
 
