@@ -32,6 +32,9 @@ func groupedCount(n int) string {
 // actually emitted. Unknown totals never become a manufactured percentage.
 func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, tone string) {
 	tone = "syncing"
+	if s.historyView == transferViewPending {
+		return s.StatusLabel, "Đang mở tin nhắn đã lưu trên máy", tone
+	}
 	if s.State == TransferReceiving && s.ChunkBytes > 0 {
 		if s.ChunkSize > 0 && s.ChunkBytes <= s.ChunkSize {
 			return fmt.Sprintf("Đang tải gói dữ liệu · %d%%", transferBarPercent(s)), fmt.Sprintf("%s / %s trong gói hiện tại", dataSize(s.ChunkBytes), dataSize(s.ChunkSize)), tone
@@ -160,7 +163,7 @@ func refreshPhoneTransferUI(n *network) bool {
 		return false
 	}
 	if visible {
-		if mgr.Snapshot().State == TransferIdle {
+		if mgr.presentationSnapshot().State == TransferIdle {
 			phoneTransferMenu()
 		} else {
 			openPhoneTransferStatusSheet(mgr)

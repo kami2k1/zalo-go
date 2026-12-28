@@ -559,7 +559,7 @@ func TestPhoneTransferV2HappyPath(t *testing.T) {
 
 	// Pre-populate a recall tombstone in local archive so we prove transfer
 	// import NEVER resurrects previously recalled messages.
-	if err := a.flushPage([]record{{id: "g500", msg: inbox.Message{ID: "9007199254740999001", At: 1700000001000}, recall: true}}, nil); err != nil {
+	if err := a.flushPage([]record{{id: "500", msg: inbox.Message{ID: "9007199254740999001", At: 1700000001000}, recall: true}}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -769,7 +769,7 @@ func TestPhoneTransferV2HappyPath(t *testing.T) {
 	}
 	defer reopened.close()
 
-	gMsgs, err := reopened.page(t.Context(), "g500", inbox.Message{})
+	gMsgs, err := reopened.page(t.Context(), "500", inbox.Message{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1279,7 +1279,7 @@ func TestPhoneTransferDuplicateChunkIdempotencyAndConflict(t *testing.T) {
 		if snap.State != TransferCompleted || snap.DuplicateChunks != 1 || snap.ImportedMessages != 3 || snap.DeduplicatedMsgs != 1 {
 			t.Fatalf("unexpected idempotency metrics: %+v", snap)
 		}
-		msgs, err := a.page(t.Context(), "g10", inbox.Message{})
+		msgs, err := a.page(t.Context(), "10", inbox.Message{})
 		if err != nil || len(msgs) != 3 {
 			t.Fatalf("expected exactly 3 unique messages in archive, got %d (err=%v)", len(msgs), err)
 		}
@@ -1348,7 +1348,7 @@ func TestPhoneTransferImportRollbackAndErrorRecovery(t *testing.T) {
 		if !errors.Is(err, ErrTransferImportRollback) || snap.ErrorCode != TransferErrImportRollback || snap.ImportedCommitted || snap.AckSent {
 			t.Fatalf("expected rollback failure, got err=%v snap=%+v", err, snap)
 		}
-		msgs, err := a.page(t.Context(), "g77", inbox.Message{})
+		msgs, err := a.page(t.Context(), "77", inbox.Message{})
 		if err != nil || len(msgs) != 0 {
 			t.Fatalf("rolled-back transaction must leave 0 messages, got %d (err=%v)", len(msgs), err)
 		}

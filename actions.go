@@ -493,11 +493,7 @@ func blockSharingActive(id model.ID) bool {
 }
 
 func isCloudThread(id model.ID) bool {
-	if online == nil || online.c == nil || id == "" {
-		return false
-	}
-	s2m := online.c.SendToMeID()
-	return s2m != "" && (id == s2m || id == "u"+s2m)
+	return online != nil && isCloudOfMeThread(online.c, id)
 }
 
 func isAdminRole(role threadRole) bool {
@@ -3498,36 +3494,66 @@ func canReplyMessage(m inbox.Message, row inbox.Row, policy threadPolicy, now in
 	return canQuote(m)
 }
 
-func canPinMessage(m inbox.Message, row inbox.Row, policy threadPolicy, now int64) (pinned bool, allowed bool) {
-	pinned = m.Pinned || m.TopicID != ""
-	if groups != nil {
-		for _, p := range groups.board {
-			if p.ID != "" && p.ID == m.ID {
-				pinned = true
-				break
-			}
+// Match the server message ID first. A pin imported without one must also
+// match its sender, since two clients can generate the same client_msg_id.
+func pinReferencesMessage(pin, m inbox.Message) bool {
+	if pinnedTopicType(pin) != topicKindMessage {
+		return false
+	}
+	if pin.ID != "" && pin.ID != "0" {
+		return pin.ID == m.ID
+	}
+	if pin.ClientID == "" || pin.ClientID == "0" || m.ClientID != pin.ClientID || pin.UID == "" {
+		return false
+	}
+	sender := m.UID
+	if m.Self && (sender == "0" || sender == "") && online != nil && online.c != nil {
+		sender = online.c.SelfID().String()
+	}
+	return sender != "" && sender != "0" && sender == pin.UID
+}
+
+func messageWithPin(m inbox.Message, row inbox.Row) inbox.Message {
+	if groups == nil || selected < 0 || selected >= len(groups.rows) || groups.rows[selected].ID != row.ID {
+		return m
+	}
+	for _, p := range groups.board {
+		if pinReferencesMessage(p, m) {
+			m.TopicID, m.Pinned = p.TopicID, true
+			break
 		}
 	}
-	if row.Left || m.Recalled || isMessageExpired(m, now) || m.Transient || isCallMessage(m) || isSystemOrSpecialCard(m) {
+	return m
+}
+
+func canPinMessage(m inbox.Message, row inbox.Row, policy threadPolicy, now int64) (pinned bool, allowed bool) {
+	if m.TopicID == "" {
+		m = messageWithPin(m, row)
+	}
+	pinned = m.Pinned || m.TopicID != ""
+	if row.Left || row.Blocked || row.Direct && !canManagePinnedTopics(row) || m.Recalled || isMessageExpired(m, now) ||
+		m.Transient || isCallMessage(m) || isSystemOrSpecialCard(m) || m.Kind() == inbox.MsgTypePhotoGroup {
 		return pinned, false
 	}
 	if !row.Direct && policy.KnownGroup && policy.Setting.SetTopicOnly != 0 && !isAdminRole(policy.Role) {
 		return pinned, false
 	}
-	kind := messageKind(m)
-	if kind == model.MsgTypeSticker || kind == model.MsgTypeVoice || kind == model.MsgTypeGIF {
-		return pinned, pinned && m.TopicID != ""
-	}
 	if local != nil {
 		return pinned, m.ID != ""
 	}
-	if online != nil {
-		if pinned && m.TopicID != "" {
-			return true, true
-		}
-		return false, !pinned && (m.Plain || m.Extra == "") && m.ClientID != "" && m.UID != ""
+	if online == nil {
+		return pinned, false
 	}
-	return pinned, false
+	if pinned {
+		return true, m.TopicID != "" && m.TopicID != "0"
+	}
+	switch messageKind(m) {
+	case model.MsgTypeText, model.MsgTypePhoto, model.MsgTypeVideo, model.MsgTypeFile, model.MsgTypeContact,
+		model.MsgTypeVoice, model.MsgTypeSticker, model.MsgTypeGIF, model.MsgTypeLocation, model.MsgTypeLink, model.MsgTypeDoodle:
+		return false, m.ID != "" && m.ID != "0" && m.ClientID != "" && (m.UID != "" && m.UID != "0" || m.Self)
+	default:
+		return false, false
+	}
 }
 
 func canRecallMessage(m inbox.Message, row inbox.Row, now int64) bool {
@@ -3578,6 +3604,36 @@ func canDeleteForMe(m inbox.Message) bool {
 		return true
 	}
 	return online != nil && m.ClientID != ""
+}
+
+// The PC menu labels deleteOnlyMe as Delete in SendToMe. It never sends
+// a recall there, even when the item was created by the owner.
+func messageDeleteLabel(id model.ID) string {
+	if isCloudThread(id) {
+		return "Xóa"
+	}
+	return "Xóa chỉ ở phía tôi"
+}
+
+func confirmMessageDelete(row inbox.Row, name string, m inbox.Message, after func()) {
+	n := online
+	if n == nil || !canDeleteForMe(m) || row.ID == "" {
+		return
+	}
+	body := "Xóa tin này ở phía bạn trong " + name + "?"
+	if isCloudThread(row.ID) {
+		body = "Bạn có muốn xóa tin nhắn này?"
+	}
+	op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m, encrypted: row.IsE2EE || row.LastE2EE}
+	confirm(messageDeleteLabel(row.ID), body, func() {
+		if online != n || n.closed.Load() {
+			return
+		}
+		n.submit(op)
+		if after != nil {
+			after()
+		}
+	})
 }
 
 func canReactMessage(m inbox.Message, row inbox.Row, now int64) bool {
@@ -3866,19 +3922,14 @@ func messageMenu(m inbox.Message, x, y int) {
 			return
 		}
 		var b menuBuilder
-		b.addDanger("Trash_24_Line", "Xóa chỉ ở phía tôi", func() {
+		b.addDanger("Trash_24_Line", messageDeleteLabel(row.ID), func() {
 			if local != nil {
 				confirm("Xóa tin nhắn", "Xóa tin nhắn này khỏi cuộc trò chuyện trên máy?", func() {
 					local.exec("DELETE FROM messages WHERE id=?", m.ID)
 					local.reload()
 				})
 			} else if online != nil {
-				op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m, encrypted: row.IsE2EE || row.LastE2EE}
-				confirm("Xóa chỉ ở phía tôi", "Xóa tin này ở phía bạn trong "+rowName+"?", func() {
-					if online != nil {
-						online.submit(op)
-					}
-				})
+				confirmMessageDelete(row, rowName, m, nil)
 			}
 		})
 		popupStyled(x, y, b.items)
@@ -3886,14 +3937,8 @@ func messageMenu(m inbox.Message, x, y int) {
 		return
 	}
 
-	if online != nil && groups != nil {
-		for _, p := range groups.board {
-			if p.ID != "" && p.ID == m.ID {
-				m.TopicID = p.TopicID
-				m.Pinned = true
-				break
-			}
-		}
+	if online != nil {
+		m = messageWithPin(m, row)
 	}
 
 	policy := policyForThread(row.ID)
@@ -3986,15 +4031,16 @@ func messageMenu(m inbox.Message, x, y int) {
 				local.loadPage()
 			})
 		} else if online != nil {
-			op := operation{action: action, id: row.ID, direct: row.Direct, m: m, version: online.version}
+			owner, view := online, groups
+			op := operation{action: action, id: row.ID, direct: row.Direct, m: m, version: owner.version}
 			caption := label + " trong cuộc trò chuyện với " + rowName + "?"
 			if !op.direct {
 				caption = label + " trong nhóm " + rowName + "? Tất cả thành viên sẽ thấy thay đổi này."
 			}
 			b.add("Pin_24_Line", label, func() {
 				confirm(label, caption, func() {
-					if online != nil {
-						online.submit(op)
+					if pinBoardStillActive(owner, view, row.ID) && canManagePinnedTopics(view.rows[selected]) {
+						owner.submit(op)
 					}
 				})
 			})
@@ -4030,8 +4076,13 @@ func messageMenu(m inbox.Message, x, y int) {
 	}
 	if m.Pinned && m.ID != "" && groups != nil && slot >= 0 && slot < len(groups.rows) {
 		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { jumpToMessage(slot, row.ID, m.ID, m.Text) })
-		if online != nil {
-			b.add("Pin_24_Line", "Quản lý ghim", func() { managePins(slot) })
+		if online != nil && (!row.Direct || canManagePinnedTopics(row)) {
+			owner, view := online, groups
+			b.add("Pin_24_Line", "Quản lý ghim", func() {
+				if pinBoardStillActive(owner, view, row.ID) && (!row.Direct || canManagePinnedTopics(view.rows[selected])) {
+					managePins(selected)
+				}
+			})
 		}
 	} else if qid := messageQuoteTargetID(m); qid != "" && qid != m.ID && groups != nil && slot >= 0 && slot < len(groups.rows) {
 		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { jumpToMessage(slot, row.ID, qid, m.Quote) })
@@ -4090,13 +4141,8 @@ func messageMenu(m inbox.Message, x, y int) {
 				})
 			})
 		} else if online != nil {
-			op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m, encrypted: row.IsE2EE || row.LastE2EE}
-			b.addDanger("Trash_24_Line", "Xóa chỉ ở phía tôi", func() {
-				confirm("Xóa chỉ ở phía tôi", "Xóa tin này ở phía bạn trong "+rowName+"?", func() {
-					if online != nil {
-						online.submit(op)
-					}
-				})
+			b.addDanger("Trash_24_Line", messageDeleteLabel(row.ID), func() {
+				confirmMessageDelete(row, rowName, m, nil)
 			})
 		}
 	}
@@ -4240,14 +4286,8 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int) {
 					})
 				})
 			} else if online != nil {
-				op := operation{action: "delete", id: row.ID, direct: row.Direct, m: m, encrypted: row.IsE2EE || row.LastE2EE}
-				b.addDanger("Trash_24_Line", "Xóa chỉ ở phía tôi", func() {
-					confirm("Xóa chỉ ở phía tôi", "Xóa tin này ở phía bạn trong "+rowName+"?", func() {
-						if online != nil {
-							online.submit(op)
-						}
-						closePhoto()
-					})
+				b.addDanger("Trash_24_Line", messageDeleteLabel(row.ID), func() {
+					confirmMessageDelete(row, rowName, m, closePhoto)
 				})
 			}
 		}
@@ -4495,11 +4535,15 @@ func toggleChatSearch() {
 }
 
 func canManagePinnedTopics(row inbox.Row) bool {
-	if row.Left {
+	if row.Left || row.Blocked {
 		return false
 	}
 	if row.Direct {
-		return true
+		var c *zalo.Client
+		if online != nil {
+			c = online.c
+		}
+		return canWriteMessageBoard(c, row) && !isThreadOARow(row)
 	}
 	policy := policyForThread(row.ID)
 	if policy.KnownGroup && policy.Setting.SetTopicOnly != 0 && !isAdminRole(policy.Role) {
@@ -4509,7 +4553,7 @@ func canManagePinnedTopics(row inbox.Row) bool {
 }
 
 func openPinnedTopicItem(slot, idx int) {
-	if groups == nil || slot < 0 || slot >= len(groups.rows) || idx < 0 || idx >= len(groups.board) {
+	if groups == nil || slot != selected || slot < 0 || slot >= len(groups.rows) || idx < 0 || idx >= len(groups.board) {
 		return
 	}
 	pinOpen = false
@@ -4544,6 +4588,14 @@ func openPinnedTopicItem(slot, idx int) {
 		openRightPanelScreen(rpBoard)
 		return
 	}
+	if m.ID == "" && m.ClientID != "" && selected == slot {
+		for _, page := range [][]inbox.Message{groups.page, groups.history} {
+			if j := slices.IndexFunc(page, func(v inbox.Message) bool { return !v.Recalled && pinReferencesMessage(m, v) }); j >= 0 {
+				m.ID = page[j].ID
+				break
+			}
+		}
+	}
 	if m.ID != "" && (local != nil || online != nil) {
 		jumpToMessage(slot, groups.rows[slot].ID, m.ID, m.Text)
 		return
@@ -4556,146 +4608,121 @@ func openPinnedTopicItem(slot, idx int) {
 }
 
 func matchesPinnedBoardTopic(item inbox.Message, t boardTopic) bool {
-	if item.TopicID != "" && t.ID.String() == item.TopicID {
-		return true
+	if pinnedTopicType(item) != t.pinTopicType() {
+		return false
 	}
-	if item.ID != "" {
-		if t.ID.String() == item.ID ||
-			field(t.Params, "globalMsgId", "msgId", "client_msg_id", "cliMsgId") == item.ID ||
-			field(t.Raw, "globalMsgId", "msgId") == item.ID {
-			return true
+	if item.TopicID != "" {
+		return item.TopicID == t.ID.String()
+	}
+	// A legacy entry may have the original message ID but no topic ID.
+	// Neither a title nor a position in the list uniquely identifies a pin.
+	return t.Kind == topicKindMessage && item.ID != "" && item.ID != "0" && item.ID == t.Message
+}
+
+func pinBoardStillActive(owner *network, view *groupView, id model.ID) bool {
+	return online == owner && (owner == nil || !owner.closed.Load()) && groups == view &&
+		view != nil && selected >= 0 && selected < len(view.rows) && view.rows[selected].ID == id
+}
+
+// A menu, confirmation or HTTP callback may outlive its chat or snapshot.
+// Re-resolve the captured topic instead of acting on the old row number.
+func currentPinIndex(owner *network, view *groupView, id model.ID, item inbox.Message) int {
+	if !pinBoardStillActive(owner, view, id) {
+		return -1
+	}
+	return slices.IndexFunc(view.board, func(p inbox.Message) bool {
+		if item.TopicID != "" {
+			return item.TopicID == p.TopicID && pinnedTopicType(item) == pinnedTopicType(p)
 		}
+		return item.ID != "" && item.ID != "0" && item.ID == p.ID
+	})
+}
+
+func applyPinChange(idx int, remove bool) {
+	item := groups.board[idx]
+	groups.board = slices.Delete(groups.board, idx, idx+1)
+	if !remove {
+		groups.board = slices.Insert(groups.board, 0, item)
+		boardIndex = 0
+	} else if len(groups.board) == 0 {
+		pinOpen, boardIndex = false, 0
+	} else {
+		boardIndex = min(boardIndex, len(groups.board)-1)
 	}
-	if item.Text != "" {
-		trimmed := strings.TrimSpace(item.Text)
-		if strings.EqualFold(strings.TrimSpace(t.Title), trimmed) ||
-			strings.EqualFold(strings.TrimSpace(t.Message), trimmed) {
-			return true
-		}
-	}
-	return false
 }
 
 func movePinnedTopicToTop(slot, idx int) {
-	if groups == nil || slot < 0 || slot >= len(groups.rows) || idx <= 0 || idx >= len(groups.board) {
-		return
+	if idx > 0 {
+		mutatePinnedTopic(slot, idx, false)
 	}
-	item := groups.board[idx]
-	groups.board = slices.Delete(groups.board, idx, idx+1)
-	groups.board = slices.Insert(groups.board, 0, item)
-	boardIndex = 0
-	if online == nil || online.c == nil || online.ctx == nil {
-		notice("Đã đưa lên đầu danh sách ghim")
-		return
-	}
-	row := groups.rows[slot]
-	ctx := online.ctx
-	client := online.c
-	go func() {
-		reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		topics, ver, err := fetchPinTopics(reqCtx, client, row)
-		if err == nil && len(topics) > 1 {
-			from := -1
-			for i, t := range topics {
-				if matchesPinnedBoardTopic(item, t) {
-					from = i
-					break
-				}
-			}
-			if from > 0 {
-				err = executePinMutation(reqCtx, client, row, topics, ver, from, 0, nil)
-			}
-		}
-		cancel()
-		runOnSDLThread(func() {
-			if err != nil {
-				notice("Không thể sắp xếp lại ghim")
-			} else {
-				notice("Đã đưa lên đầu danh sách ghim")
-				if online != nil {
-					online.schedule(row.ID)
-				}
-			}
-		})
-	}()
 }
 
 func unpinPinnedTopic(slot, idx int) {
-	if groups == nil || slot < 0 || slot >= len(groups.rows) || idx < 0 || idx >= len(groups.board) {
+	mutatePinnedTopic(slot, idx, true)
+}
+
+func mutatePinnedTopic(slot, idx int, remove bool) {
+	if groups == nil || selected != slot || slot < 0 || slot >= len(groups.rows) || idx < 0 || idx >= len(groups.board) {
 		return
 	}
-	row := groups.rows[slot]
-	item := groups.board[idx]
-	if local != nil {
-		if item.ID != "" {
+	owner, view := online, groups
+	row, item := view.rows[slot], view.board[idx]
+	if !canManagePinnedTopics(row) {
+		return
+	}
+	success, failure := "Đã đưa lên đầu danh sách ghim", "Không thể sắp xếp lại ghim"
+	if remove {
+		success, failure = "Đã bỏ ghim", "Không thể bỏ ghim"
+	}
+	if local != nil || (owner == nil && !live) {
+		if local != nil && remove && item.ID != "" {
 			local.exec("UPDATE messages SET pinned=0 WHERE id=?", item.ID)
 		}
-		groups.board = slices.Delete(groups.board, idx, idx+1)
-		if len(groups.board) == 0 {
-			pinOpen = false
-			boardIndex = 0
-		} else if boardIndex >= len(groups.board) {
-			boardIndex = len(groups.board) - 1
+		applyPinChange(idx, remove)
+		if local != nil && remove {
+			local.loadPage()
 		}
-		local.loadPage()
-		notice("Đã bỏ ghim")
+		notice(success)
 		return
 	}
-	if online == nil || online.c == nil || online.ctx == nil {
-		groups.board = slices.Delete(groups.board, idx, idx+1)
-		if len(groups.board) == 0 {
-			pinOpen = false
-			boardIndex = 0
-		} else if boardIndex >= len(groups.board) {
-			boardIndex = len(groups.board) - 1
-		}
-		notice("Đã bỏ ghim")
+	if owner == nil || owner.c == nil || owner.ctx == nil || owner.closed.Load() {
+		notice(failure)
 		return
 	}
-	ctx := online.ctx
-	client := online.c
-	go func() {
-		reqCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-		topics, ver, err := fetchPinTopics(reqCtx, client, row)
+	client, parent := owner.c, owner.ctx
+	work := func() {
+		ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+		defer cancel()
+		topics, version, err := fetchPinTopics(ctx, client, row)
 		if err == nil {
-			targetIdx := -1
-			var targetTopic boardTopic
-			for i, t := range topics {
-				if matchesPinnedBoardTopic(item, t) {
-					targetIdx = i
-					targetTopic = t
-					break
-				}
-			}
-			if targetIdx >= 0 {
-				if !row.Direct {
-					err = unpinGroupTopicWithRetry(reqCtx, client, row.ID, targetTopic)
-				} else {
-					err = executePinMutation(reqCtx, client, row, topics, ver, -1, -1, map[int]bool{targetIdx: true})
-				}
+			target := slices.IndexFunc(topics, func(t boardTopic) bool { return matchesPinnedBoardTopic(item, t) })
+			switch {
+			case target < 0 || version < 0:
+				err = errors.New("missing pin or board version")
+			case remove:
+				err = executePinMutation(ctx, client, row, topics, version, -1, -1, map[int]bool{target: true})
+			case target > 0:
+				err = executePinMutation(ctx, client, row, topics, version, target, 0, nil)
 			}
 		}
-		cancel()
 		runOnSDLThread(func() {
-			if err != nil {
-				notice("Không thể bỏ ghim")
+			if !pinBoardStillActive(owner, view, row.ID) {
 				return
 			}
-			if groups != nil && idx >= 0 && idx < len(groups.board) {
-				groups.board = slices.Delete(groups.board, idx, idx+1)
-				if len(groups.board) == 0 {
-					pinOpen = false
-					boardIndex = 0
-				} else if boardIndex >= len(groups.board) {
-					boardIndex = len(groups.board) - 1
-				}
+			if err != nil {
+				notice(failure)
+			} else if current := currentPinIndex(owner, view, row.ID, item); current >= 0 {
+				applyPinChange(current, remove)
+				notice(success)
 			}
-			notice("Đã bỏ ghim")
-			if online != nil {
-				online.schedule(row.ID)
-			}
+			owner.schedule(row.ID)
 		})
-	}()
+	}
+	if owner.wg != nil {
+		owner.wg.Go(work)
+	} else {
+		go work()
+	}
 }
 
 // openPinnedTopicMenu opens the dedicated upstream topic quick-action menu for
@@ -4707,13 +4734,15 @@ func openPinnedTopicMenu(idx, x, y int) {
 	slot := selected
 	row := groups.rows[slot]
 	pin := groups.board[idx]
+	owner, view := online, groups
+	locate := func() int { return currentPinIndex(owner, view, row.ID, pin) }
 	canManage := canManagePinnedTopics(row)
 	kind := pin.Details().Kind(pin)
 
 	var b menuBuilder
 	if idx > 0 && canManage {
 		b.add("Pin_24_Line", "Đưa lên đầu", func() {
-			movePinnedTopicToTop(slot, idx)
+			movePinnedTopicToTop(selected, locate())
 		})
 		b.sep()
 	}
@@ -4723,26 +4752,27 @@ func openPinnedTopicMenu(idx, x, y int) {
 			copyText(copyPayload)
 		})
 	}
-	if canManage && kind == inbox.MsgTypeNotePin {
-		b.add("edit-name", "Sửa ghi chú", func() {
-			pinOpen = false
-			editBoardTopic(slot, boardTopic{
-				ID:    model.ID(pin.TopicID),
-				Kind:  topicKindNote,
-				Title: strings.TrimSpace(displayText(pin.Text)),
-				Start: -1,
-			}, func() { openRightPanelScreen(rpBoard) })
-		})
-	} else if canManage && (kind == inbox.MsgTypeReminder || kind == inbox.MsgTypeReminderDone) {
-		b.add("edit-name", "Sửa nhắc hẹn", func() {
-			pinOpen = false
-			editBoardTopic(slot, boardTopic{
-				ID:    model.ID(pin.TopicID),
-				Kind:  topicKindReminder,
-				Title: strings.TrimSpace(displayText(pin.Text)),
-				Start: reminderQuickTime("in30Minutes", time.Now(), time.Local).UnixMilli(),
-			}, func() { openRightPanelScreen(rpReminders) })
-		})
+	if canManage && (kind == inbox.MsgTypeNotePin || kind == inbox.MsgTypeReminder || kind == inbox.MsgTypeReminderDone) {
+		original := parseTopic(boardObject(pin.Details().Payload))
+		if validID(original.ID) && original.ID.String() == pin.TopicID && original.pinTopicType() == pinnedTopicType(pin) {
+			label := "Sửa ghi chú"
+			if original.isReminder() {
+				label = "Sửa nhắc hẹn"
+			}
+			b.add("edit-name", label, func() {
+				if locate() < 0 {
+					return
+				}
+				pinOpen = false
+				editBoardTopic(selected, original, func() {
+					if original.isReminder() {
+						openRightPanelScreen(rpReminders)
+					} else {
+						openRightPanelScreen(rpBoard)
+					}
+				})
+			})
+		}
 	}
 	if row.Direct || kind == inbox.MsgTypeReminder || kind == inbox.MsgTypeReminderDone {
 		b.add("Reminder_24_Line", "Mở danh sách nhắc hẹn", func() {
@@ -4764,7 +4794,7 @@ func openPinnedTopicMenu(idx, x, y int) {
 				body = copyPayload
 			}
 			confirm(title, body, func() {
-				unpinPinnedTopic(slot, idx)
+				unpinPinnedTopic(selected, locate())
 			})
 		})
 	}

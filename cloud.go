@@ -537,13 +537,16 @@ func (b cloudBatch) records(id model.ID) []record {
 	}
 	return batch
 }
+
+var errCloudSyncBusy = errors.New("cloud sync already running")
+
 func syncCloud(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fetch cloudFetch, progress func(int, int)) (cloudCursor, int, error) {
-	bare, isDirect := cloudTargetID(id)
+	bare, direct := cloudTargetID(id)
 	if a == nil || !validID(bare) {
 		return cur, 0, errors.New("invalid archive or group")
 	}
 	if !a.cloudMu.TryLock() {
-		return cur, 0, errors.New("cloud sync already running")
+		return cur, 0, errCloudSyncBusy
 	}
 	defer a.cloudMu.Unlock()
 	seen := map[cloudCursor]bool{}
@@ -568,19 +571,14 @@ func syncCloud(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fe
 		if ctx.Err() != nil {
 			return cur, total, ctx.Err()
 		}
-		var checkpoint *cloudCheckpoint
-		if !isDirect {
-			cp := cloudCheckpoint{id: id}
-			if b.more {
-				if b.next.mid == "" || seen[b.next] {
-					return cur, total, errors.New("repeated or empty cursor")
-				}
-				cp.next = b.next
+		cp := cloudCheckpoint{id: bare, direct: direct}
+		if b.more {
+			if b.next.mid == "" || seen[b.next] {
+				return cur, total, errors.New("repeated or empty cursor")
 			}
-			checkpoint = &cp
-		} else if b.more && (b.next.mid == "" || seen[b.next]) {
-			return cur, total, errors.New("repeated or empty cursor")
+			cp.next = b.next
 		}
+		checkpoint := &cp
 		if err = a.flushPage(batch, checkpoint); err != nil {
 			return cur, total, err
 		}
@@ -653,6 +651,15 @@ func syncMenu() {
 		if isCloudOfMeThread(online.c, r.ID) {
 			myDocsName := cloudOfMeDisplayName(online.c)
 			d.add(cloudOfMeIcon(online.c, false), "Tải lịch sử "+myDocsName, "Tải lịch sử "+myDocsName+" về máy", func() { cloudRun(r.ID, cloudCursor{mid: zalo.MaxCloudMsgID}) })
+			a := online.archive
+			d.async(false, func(ctx context.Context, _ *zalo.Client) (func(), error) {
+				from, err := a.resumeDirectCloud(ctx, r.ID)
+				return func() {
+					if from.mid != "0" {
+						d.add("icon-outline-sync", "Tiếp tục tải lịch sử "+myDocsName, "Bắt đầu từ trang đã lưu", func() { cloudRun(r.ID, from) })
+					}
+				}, err
+			})
 			return
 		}
 		if isThreadOARow(r) {
@@ -683,7 +690,7 @@ func cloudRun(id model.ID, from cloudCursor) {
 	}
 	d := newSheet("Đồng bộ tin nhắn", syncMenu)
 	a := online.archive
-	d.add("icon-outline-sync", "Đang tải lịch sử nhóm", "Đóng để dừng. Các trang đã lưu sẽ được giữ lại.", nil)
+	d.add("icon-outline-sync", "Đang tải lịch sử trò chuyện", "Đóng để dừng. Các trang đã lưu sẽ được giữ lại.", nil)
 	progress := make(chan string, 1)
 	d.progress = progress
 	d.asyncFor(false, 2*time.Minute, func(ctx context.Context, c *zalo.Client) (func(), error) {

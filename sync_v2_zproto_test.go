@@ -456,9 +456,9 @@ func TestSyncV2RealTwoPhaseConversationToMessageAndGIDResolution(t *testing.T) {
 	if dmMsgs[1].Self || dmMsgs[1].UID != "8557711111111111111" || dmMsgs[1].Text != "Chào PC từ Phase 2" {
 		t.Fatalf("expected resolved friend message at index 1, got %+v", dmMsgs[1])
 	}
-	grpMsgs, err := a.page(t.Context(), "g777888999", inbox.Message{})
+	grpMsgs, err := a.page(t.Context(), "777888999", inbox.Message{})
 	if err != nil || len(grpMsgs) != 1 || grpMsgs[0].Text != "Tin nhóm Phase 2" {
-		t.Fatalf("expected 1 group message under g777888999, got %+v err=%v", grpMsgs, err)
+		t.Fatalf("expected 1 group message under desktop group 777888999, got %+v err=%v", grpMsgs, err)
 	}
 }
 

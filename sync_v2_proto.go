@@ -98,7 +98,7 @@ func (c Sync2Conversation) PartitionKey() string {
 		return id
 	}
 	if c.ConvType == Sync2ConvTypeGroup {
-		return "group/" + strings.TrimPrefix(id, "g")
+		return "group/" + cleanTransferPartitionID(id, "g")
 	}
 	return "oneone/" + id
 }
@@ -1301,9 +1301,9 @@ func ParseSync2PartitionID(part string) (rawID string, isGroup bool) {
 	s := strings.TrimSpace(part)
 	switch {
 	case strings.HasPrefix(s, "group/"):
-		return strings.TrimPrefix(strings.TrimPrefix(s, "group/"), "g"), true
+		return cleanTransferPartitionID(strings.TrimPrefix(s, "group/"), "g"), true
 	case strings.HasPrefix(s, "oneone/"):
-		return strings.TrimPrefix(strings.TrimPrefix(s, "oneone/"), "u"), false
+		return cleanTransferPartitionID(strings.TrimPrefix(s, "oneone/"), "u"), false
 	case strings.HasPrefix(s, "g"):
 		return strings.TrimPrefix(s, "g"), true
 	case strings.HasPrefix(s, "u"):
@@ -1323,13 +1323,12 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 			return model.ID(s)
 		}
 		if globalToPC != nil {
-			if pcID, ok := globalToPC[s]; ok && !pcID.IsEmpty() {
-				return pcID
-			}
 			if isGroup {
-				if pcID, ok := globalToPC["g"+strings.TrimPrefix(s, "g")]; ok && !pcID.IsEmpty() {
+				if pcID, ok := globalToPC["group/"+s]; ok && validID(pcID) {
 					return pcID
 				}
+			} else if pcID, ok := globalToPC[s]; ok && validID(pcID) {
+				return pcID
 			}
 		}
 		return model.ID(s)
@@ -1342,11 +1341,24 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 			continue
 		}
 		pcConv := resolveID(rawConv, isGroup)
+		if !isGroup {
+			if peer := globalToPC["oneone/"+rawConv]; validID(peer) {
+				pcConv = peer
+			}
+		}
 		var threadID model.ID
 		if isGroup {
-			threadID = model.ID("g" + strings.TrimPrefix(pcConv.String(), "g"))
+			// Inactive groups have no trusted local destination. Their
+			// opaque IDs cannot be used as desktop thread keys.
+			if !validID(pcConv) {
+				continue
+			}
+			threadID = pcConv
 		} else {
-			threadID = model.ID("u" + strings.TrimPrefix(pcConv.String(), "u"))
+			if !validID(pcConv) {
+				continue
+			}
+			threadID = "u" + pcConv
 		}
 
 		for _, m := range part.Messages {

@@ -1,0 +1,279 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kami2k1/zalo-api/model"
+	"zalo-go/internal/inbox"
+)
+
+// Transfer partitions carry opaque global identifiers. The local inbox uses
+// decimal group IDs and "u" + a PC peer ID. Never interchange the namespaces.
+type transferIdentityCache struct {
+	mu          sync.Mutex
+	users       map[string]model.ID
+	groups      map[string]model.ID
+	groupLoaded time.Time
+}
+
+func (c *transferIdentityCache) rememberUser(global string, pc model.ID) {
+	if global == "" || !validID(pc) {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.users == nil {
+		c.users = make(map[string]model.ID)
+	}
+	c.users[global] = pc
+}
+
+// The directory loader already reads every joined group on sign-in. Publish
+// only a complete, immutable snapshot belonging to this transport.
+func (c *transferIdentityCache) rememberGroups(groups map[string]model.ID) {
+	c.mu.Lock()
+	c.groups, c.groupLoaded = groups, time.Now()
+	c.mu.Unlock()
+}
+
+func (z *zaloTransferAPI) globalUsers(ctx context.Context, ids []model.ID) (map[string]model.ID, error) {
+	if z == nil || z.c == nil || z.c.Profile == nil {
+		return nil, errors.New("profile unavailable")
+	}
+	raw, err := z.c.Profile.EncryptGID(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	var values map[string]model.ID
+	if json.Unmarshal(decodeObject(raw), &values) != nil || values == nil {
+		return nil, errors.New("invalid user partition response")
+	}
+	out := make(map[string]model.ID, len(ids))
+	for _, pc := range ids {
+		v := values[pc.String()]
+		if validID(pc) && validTransferGlobal(v.String()) {
+			out[pc.String()] = v
+			z.identityCache.rememberUser(v.String(), pc)
+		}
+	}
+	return out, nil
+}
+
+func validTransferGlobal(s string) bool {
+	return s != "" && s != "0" && s != "-1" && len(s) <= 126 && !strings.ContainsAny(s, "\x00\r\n\t ")
+}
+
+func (z *zaloTransferAPI) SendToMePartition(ctx context.Context, pc model.ID) (string, error) {
+	if !validID(pc) {
+		return "", nil
+	}
+	values, err := z.globalUsers(ctx, []model.ID{pc})
+	if err != nil {
+		return "", err
+	}
+	if v := values[pc.String()]; !v.IsEmpty() {
+		return "oneone/" + v.String(), nil
+	}
+	return "", errors.New("My Documents partition unavailable")
+}
+
+func (z *zaloTransferAPI) lookupGlobalUsers(ctx context.Context, ids []string) (map[string]model.ID, error) {
+	out := make(map[string]model.ID, len(ids))
+	seen := make(map[string]bool, len(ids))
+	var pending []string
+	z.identityCache.mu.Lock()
+	for _, id := range ids {
+		if !validTransferGlobal(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if pc := z.identityCache.users[id]; validID(pc) {
+			out[id] = pc
+		} else {
+			pending = append(pending, id)
+		}
+	}
+	z.identityCache.mu.Unlock()
+	for batch := range slices.Chunk(pending, 100) {
+		var raw json.RawMessage
+		var err error
+		for attempt := 0; attempt < 2; attempt++ {
+			if err = ctx.Err(); err != nil {
+				return out, err
+			}
+			raw, err = z.c.Profile.DecryptGID(ctx, batch)
+			if err == nil {
+				break
+			}
+		}
+		if err != nil {
+			return out, err
+		}
+		var values map[string]model.ID
+		if json.Unmarshal(decodeObject(raw), &values) != nil || values == nil {
+			return out, errors.New("invalid user mapping response")
+		}
+		for _, id := range batch {
+			if pc := values[id]; validID(pc) {
+				out[id] = pc
+				z.identityCache.rememberUser(id, pc)
+			}
+		}
+	}
+	return out, nil
+}
+
+func groupTransferID(g model.GroupInfo) string {
+	var info struct {
+		GlobalID model.ID `json:"globalId"`
+	}
+	if json.Unmarshal(g.Raw, &info) != nil || !validTransferGlobal(info.GlobalID.String()) {
+		return ""
+	}
+	return info.GlobalID.String()
+}
+
+// PC resolves group partitions from group info, never from the user endpoint.
+// A complete directory also tells us which historical groups we no longer
+// belong to. Do not make such conversations reappear in the active list.
+func (z *zaloTransferAPI) globalGroupDirectory(ctx context.Context) (map[string]model.ID, error) {
+	if z == nil || z.c == nil || z.c.Group == nil {
+		return nil, errors.New("group directory unavailable")
+	}
+	z.identityCache.mu.Lock()
+	cached, loaded := z.identityCache.groups, z.identityCache.groupLoaded
+	z.identityCache.mu.Unlock()
+	if cached != nil && time.Since(loaded) < 10*time.Minute {
+		return cached, nil
+	}
+	raw, err := z.c.Group.ListV4(ctx)
+	if err != nil {
+		return nil, err
+	}
+	idx, ok := directory(raw)
+	if !ok {
+		return nil, errors.New("invalid group directory")
+	}
+	out := make(map[string]model.ID, len(idx))
+	add := func(id string, g model.GroupInfo) bool {
+		if !validID(model.ID(id)) {
+			return false
+		}
+		global := groupTransferID(g)
+		if global == "" {
+			return false
+		}
+		if prior, ok := out[global]; ok && prior != model.ID(id) {
+			out[global] = "" // ambiguous identities must never merge two groups
+		} else {
+			out[global] = model.ID(id)
+		}
+		return true
+	}
+	var missing []string
+	for id, g := range idx {
+		if !add(id, g) {
+			missing = append(missing, id)
+		}
+	}
+	slices.Sort(missing)
+	for batch := range slices.Chunk(missing, 40) {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		req := make(map[string]string, len(batch))
+		for _, id := range batch {
+			req[id] = "0"
+		}
+		info, err := z.c.Group.GetMultiInfoV2(ctx, req)
+		if err != nil {
+			return out, err
+		}
+		for key, g := range info {
+			id := model.ID(key).StripGroupPrefix()
+			if g.GroupID != "" {
+				id = g.GroupID.StripGroupPrefix()
+			}
+			if _, requested := req[id]; requested {
+				add(id, g)
+			}
+		}
+	}
+	if len(out) != len(idx) {
+		return out, errors.New("incomplete active group directory")
+	}
+	for _, id := range out {
+		if !validID(id) {
+			return out, errors.New("ambiguous active group directory")
+		}
+	}
+	z.identityCache.rememberGroups(out)
+	return out, nil
+}
+
+func (z *zaloTransferAPI) ResolveGlobalGroupIDs(ctx context.Context, ids []string) (map[string]model.ID, error) {
+	m, err := z.globalGroupDirectory(ctx)
+	out := make(map[string]model.ID, len(ids))
+	for _, id := range ids {
+		if v := m[id]; validID(v) {
+			out[id] = v
+		}
+	}
+	return out, err
+}
+
+// Numeric IDs in older fixtures have an optional local prefix. A leading
+// 'u' or 'g' on an opaque global ID is data, not a removable prefix.
+func cleanTransferPartitionID(s, prefix string) string {
+	if bare, ok := strings.CutPrefix(s, prefix); ok && validID(model.ID(bare)) {
+		return bare
+	}
+	return s
+}
+
+// A group can include senders who were never direct contacts. Resolve
+// their old phone IDs only for the page being read, outside the writer
+// transaction and off the SDL thread. The already displayed cached slice
+// remains immutable and offline history is always usable.
+func (n *network) resolveHistorySenders(ctx context.Context, id model.ID, page []inbox.Message) []inbox.Message {
+	if len(page) == 0 || !validID(id) || n == nil || n.c == nil {
+		return page
+	}
+	m := existingPhoneTransferForNetwork(n)
+	if m == nil {
+		return page
+	}
+	z, ok := m.api.(*zaloTransferAPI)
+	if !ok || z.c != n.c {
+		return page
+	}
+	var pending []string
+	for _, msg := range page {
+		if !msg.Self && !validID(model.ID(msg.UID)) && validTransferGlobal(msg.UID) {
+			pending = append(pending, msg.UID)
+		}
+	}
+	if len(pending) == 0 {
+		return page
+	}
+	req, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	mapped, _ := z.ResolveGlobalUserIDs(req, pending)
+	if len(mapped) == 0 {
+		return page
+	}
+	out := slices.Clone(page)
+	for i, msg := range out {
+		if pc, ok := mapped[msg.UID]; ok && validID(pc) {
+			out[i].UID = pc.String()
+			out[i].Self = pc == n.c.SelfID()
+		}
+	}
+	return out
+}

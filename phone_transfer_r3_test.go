@@ -122,6 +122,12 @@ func TestPhoneTransferSyncMsgInfoRawUIDAuthenticatedByPublicKey(t *testing.T) {
 		cs := hex.EncodeToString(sum[:])
 
 		a, _, api, mgr, _ := openTestTransferSetup(t, pcSelfID)
+		// The selected profile can have space while the system drive is full.
+		// A missing system temp directory must not affect SQLite staging.
+		missing := filepath.Join(a.dir, "unavailable")
+		t.Setenv("TMP", missing)
+		t.Setenv("TEMP", missing)
+		t.Setenv("TMPDIR", missing)
 		api.onPullV1 = func(payload map[string]any) (json.RawMessage, error) {
 			pubKey, _ := payload["public_key"].(string)
 			u := "https://files-wpa.chat.zalo.me/sync/chatcontent.db"
@@ -237,18 +243,7 @@ func TestPhoneTransferBackgroundSurvivesModalClose(t *testing.T) {
 	a, _, api, mgr, _ := openTestTransferSetup(t, "10001")
 	mobile := newRealMobileSyncV2Peer(t)
 
-	bgCtx, bgCancel := context.WithCancel(t.Context())
-	defer bgCancel()
-	n := &network{
-		ctx:           bgCtx,
-		bgSyncCtx:     bgCtx,
-		bgSyncCancel:  bgCancel,
-		bgSyncActions: make(chan func(), 16),
-		archive:       a,
-	}
-	online = n
-	phoneTransferBindings.Store(n, &networkTransferBinding{mgr: mgr, unbind: func() {}})
-	t.Cleanup(func() { releasePhoneTransferForNetwork(n) })
+	n := transferViewFixture(t, a, mgr, "u88")
 
 	reqStarted := make(chan string, 1)
 	releaseChunk := make(chan struct{})
@@ -326,7 +321,19 @@ func TestPhoneTransferBackgroundSurvivesModalClose(t *testing.T) {
 	if st := mgr.Snapshot().State; st != TransferCompleted {
 		t.Fatalf("background sync did not complete after modal close: state=%s", st)
 	}
-	// ConvList banner should show green completion state until dismissed.
+	// The ACK is durable, but the SDL thread has not consumed either the
+	// final result or the local page yet. Neither may report success early.
+	if b := currentSyncV2Banner(); b.tone == "success" {
+		t.Fatal("completion shown before the archive callback")
+	}
+	nextTransferViewAction(t, n)()
+	if b := currentSyncV2Banner(); b.tone == "success" {
+		t.Fatal("completion shown before the active chat page was applied")
+	}
+	nextTransferViewAction(t, n)()
+	if sheet != nil || len(groups.page) != 1 || groups.page[0].Text != "Đồng bộ chạy ngầm" {
+		t.Fatal("active chat did not receive imported message with the sheet closed")
+	}
 	doneBanner := currentSyncV2Banner()
 	if !doneBanner.active || doneBanner.tone != "success" || doneBanner.label != "Đồng bộ tin nhắn thành công" {
 		t.Fatalf("unexpected completion ConvList banner: %+v", doneBanner)

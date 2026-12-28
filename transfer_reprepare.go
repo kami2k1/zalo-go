@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kami2k1/zalo-api/event"
+	"github.com/kami2k1/zalo-api/model"
 )
 
 // Only verified, committed message batches can move a time cursor. Keep
@@ -21,14 +22,56 @@ type syncV2Coverage struct {
 	cursor    map[string]int64
 	remaining map[string]int
 	moved     bool
+	answered  map[string]bool
+	scoped    bool
 }
 
 func newSyncV2Coverage(parts []string) *syncV2Coverage {
-	c := &syncV2Coverage{cursor: make(map[string]int64, len(parts)), remaining: make(map[string]int, len(parts))}
+	c := &syncV2Coverage{cursor: make(map[string]int64, len(parts)), remaining: make(map[string]int, len(parts)), answered: make(map[string]bool, len(parts))}
 	for _, p := range parts {
 		c.cursor[p] = syncV2MaxSafeTS
 	}
 	return c
+}
+
+// A final index completes transport only. When the phone reports per-chat
+// scopes, each requested chat must have either a returned partition or a
+// verified scope (which may explicitly describe an empty conversation).
+// A metadata handshake alone cannot stand in for another chat's response.
+func (c *syncV2Coverage) observe(scopes []event.SyncV2Scope, counts map[string]int, metadata bool) {
+	if c == nil {
+		return
+	}
+	for p := range counts {
+		if _, requested := c.cursor[p]; requested {
+			c.answered[p] = true
+		}
+	}
+	accepted := make([]event.SyncV2Scope, 0, len(scopes))
+	for _, s := range scopes {
+		if _, ok := c.cursor[s.Partition]; !ok || s.Partition == "" || s.From < 0 || s.To < 0 || s.To != 0 && s.To < s.From {
+			continue
+		}
+		if _, hasData := counts[s.Partition]; metadata && !hasData {
+			continue
+		}
+		c.scoped = true
+		c.answered[s.Partition] = true
+		accepted = append(accepted, s)
+	}
+	c.commit(accepted, counts)
+}
+
+func (c *syncV2Coverage) missingResponses() int {
+	if c == nil || len(c.cursor) == 0 {
+		return 0
+	}
+	// Some older responses carry no scopes at all. Their final batch
+	// cannot tell us which of the other requested chats were empty.
+	if !c.scoped && len(c.answered) > 0 {
+		return 0
+	}
+	return len(c.cursor) - len(c.answered)
 }
 
 func (c *syncV2Coverage) record(scopes []event.SyncV2Scope) {
@@ -139,28 +182,24 @@ func syncV2MessageWork(parts []string) []syncV2Work {
 // in the message phase even when the mobile conversation metadata omits it.
 // The PC client treats SendToMe as a normal one-to-one partition for transfer,
 // while the UI gives it a dedicated Cloud of Me presentation.
-func (m *PhoneTransferManager) ensureSyncV2SendToMePartition(parts []string) []string {
-	if m == nil {
-		return parts
-	}
+func (m *PhoneTransferManager) ensureSyncV2SendToMePartition(ctx context.Context, parts []string) ([]string, error) {
 	m.mu.Lock()
-	sendToMe := strings.TrimSpace(m.sendToMeID.String())
+	sendToMe := model.ID(strings.TrimPrefix(strings.TrimSpace(m.sendToMeID.String()), "u"))
 	m.mu.Unlock()
-	if sendToMe == "" || sendToMe == "0" {
-		return parts
+	resolver, ok := m.api.(interface {
+		SendToMePartition(context.Context, model.ID) (string, error)
+	})
+	if !ok || !validID(sendToMe) {
+		return parts, nil
 	}
-	want := "oneone/" + strings.TrimPrefix(sendToMe, "u")
-	wantID := strings.TrimPrefix(sendToMe, "u")
-	for _, part := range parts {
-		got := strings.TrimSpace(part)
-		if got == want {
-			return parts
-		}
-		if strings.HasPrefix(got, "oneone/") && strings.TrimPrefix(strings.TrimPrefix(got, "oneone/"), "u") == wantID {
-			return parts
-		}
+	want, err := resolver.SendToMePartition(ctx, sendToMe)
+	if err != nil {
+		return nil, &TransferError{Code: TransferErrNetwork, Message: "resolve My Documents partition failed", Err: err}
 	}
-	return append(parts, want)
+	if want == "" || slices.Contains(parts, want) {
+		return parts, nil
+	}
+	return append(parts, want), nil
 }
 
 func (m *PhoneTransferManager) nextSyncV2Session(ctx context.Context, index int) (string, error) {
@@ -254,7 +293,7 @@ func (m *PhoneTransferManager) runSyncV2Requests(ctx context.Context, opts Phone
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return sid, &TransferError{Code: TransferErrImportRollback, Message: "create staging dir failed", Err: err}
 		}
-		parts, err := m.receiveVerifyDecryptImportV2(ctx, sid, dir, chunks, work.kind, work.kind == "message" && len(todo) == 0, coverage)
+		parts, err := m.receiveVerifyDecryptImportV2(ctx, sid, dir, chunks, work.kind, coverage)
 		m.cleanupSessionStaging(sid)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -278,7 +317,10 @@ func (m *PhoneTransferManager) runSyncV2Requests(ctx context.Context, opts Phone
 			continue
 		}
 		if work.kind == "conversation" {
-			parts = m.ensureSyncV2SendToMePartition(parts)
+			parts, err = m.ensureSyncV2SendToMePartition(ctx, parts)
+			if err != nil {
+				return sid, err
+			}
 			todo = syncV2MessageWork(parts)
 		}
 		if len(todo) > 0 {
@@ -287,8 +329,30 @@ func (m *PhoneTransferManager) runSyncV2Requests(ctx context.Context, opts Phone
 			}
 		}
 	}
+	return sid, m.commitCompletedV2(ctx)
+}
+
+// Only a fully checked session can be recovered as awaiting an ACK. The
+// last batch is already durable. Until this write succeeds a restart must
+// treat it as interrupted, even if every chunk index was present.
+func (m *PhoneTransferManager) commitCompletedV2(ctx context.Context) error {
 	m.mu.Lock()
-	m.importedCommitted = true
+	if err := m.workerCancellationLocked(ctx); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	cp := m.buildCheckpointLocked()
+	cp.ImportedCommitted = true
+	cp.State = TransferAcking
 	m.mu.Unlock()
-	return sid, nil
+	if err := m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+		return &TransferError{Code: TransferErrImportRollback, Message: "write verified V2 checkpoint failed", Err: err}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.workerCancellationLocked(ctx); err != nil {
+		return err
+	}
+	m.importedCommitted = true
+	return nil
 }

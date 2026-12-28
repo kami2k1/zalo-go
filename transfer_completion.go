@@ -1,6 +1,12 @@
 package main
 
-import "errors"
+import (
+	"errors"
+	"slices"
+
+	"github.com/kami2k1/zalo-api/model"
+	"zalo-go/internal/inbox"
+)
 
 // postTransferCompletion is used by transfer workers for the final result.
 // Progress updates may be coalesced by postBgSyncUI, but a completed import
@@ -35,6 +41,42 @@ func (n *network) refreshTransferredHistory() {
 	n.refreshTransferredHistoryWithDone(nil)
 }
 
+var errDocumentHistory = errors.New("chưa tải xong lịch sử My Documents")
+
+// The protocol ACK applies to the phone's package. Before advertising UI
+// success, also reconcile My Documents with its separate PC history route.
+// A retry resumes a pending cloud cursor and re-reads local storage.
+func (n *network) refreshPhoneHistory(mgr *PhoneTransferManager, retry bool, done func(error)) {
+	if n == nil || online != n || n.closed.Load() || mgr == nil || n.wg == nil {
+		done(errors.New("phiên đồng bộ đã đóng"))
+		return
+	}
+	s := mgr.Snapshot()
+	api, ok := mgr.api.(*zaloTransferAPI)
+	a := n.currentArchive()
+	if !ok || api.c == nil || api.c != n.c || a == nil || s.State != TransferCompleted ||
+		(s.Mode != ModePhoneTransferV1 && s.Mode != ModePhoneTransferV2) || cloudOfMeThreadID(api.c) == "" {
+		n.refreshTransferredHistoryWithDone(done)
+		return
+	}
+	ctx := n.backgroundSyncContext()
+	n.wg.Go(func() {
+		cause := a.syncDocumentHistory(ctx, api.c, !retry)
+		n.postTransferCompletion(func() {
+			if n.currentArchive() != a || n.c != api.c {
+				done(errors.New("phiên dữ liệu đã thay đổi"))
+				return
+			}
+			n.refreshTransferredHistoryWithDone(func(err error) {
+				if cause != nil {
+					err = errors.Join(err, errDocumentHistory)
+				}
+				done(err)
+			})
+		})
+	})
+}
+
 // refreshTransferredHistoryWithDone restores the archive and then notifies the
 // SDL queue. A caller can delay its success notice until the visible sidebar
 // and current chat have consumed the imported rows.
@@ -52,33 +94,103 @@ func (n *network) refreshTransferredHistoryWithDone(done func(error)) {
 		}
 		return
 	}
-	s := groups.store
+	g := groups
+	aStore := g.store
 	ctx := n.backgroundSyncContext()
-	n.wg.Go(func() {
-		err := a.restoreDirectory(ctx, s)
-		n.postTransferCompletion(func() {
-			if groups == nil || groups.store != s || n.currentArchive() != a {
-				if done != nil {
-					done(errors.New("phiên dữ liệu đã thay đổi"))
-				}
-				return
+	// The active row and scroll position belong to SDL. Never read them on
+	// the archive worker. A directory restore only installs sidebar previews.
+	var load func(bool)
+	load = func(directory bool) {
+		id := transferViewThread(g)
+		var anchor inbox.Message
+		if id != "" && !g.atLatest() && len(g.page) != 0 {
+			edge := g.page[min(max(0, g.pageOffset), len(g.page)-1)]
+			anchor = inbox.Message{ID: edge.ID, At: edge.At}
+		}
+		n.wg.Go(func() {
+			var directoryErr, pageErr error
+			var newest, older []inbox.Message
+			if directory {
+				directoryErr = a.restoreDirectory(ctx, aStore)
 			}
-			if err != nil {
+			if directoryErr == nil && id != "" {
+				newest, pageErr = a.page(ctx, id, inbox.Message{})
+				if pageErr == nil && anchor.ID != "" {
+					older, pageErr = a.page(ctx, id, anchor)
+				}
+			}
+			n.postTransferCompletion(func() {
+				if groups != g || g.store != aStore || n.currentArchive() != a {
+					if done != nil {
+						done(errors.New("phiên dữ liệu đã thay đổi"))
+					}
+					return
+				}
+				if directoryErr == nil {
+					g.refresh()
+					if directory && done != nil {
+						n.refreshPreviews()
+					}
+					// Selection may change while reading disk. Read the new
+					// target independently, without restoring every row again.
+					if transferViewThread(g) != id {
+						load(false)
+						return
+					}
+					if pageErr == nil && id != "" {
+						pageErr = g.showTransferredPage(a, id, newest, anchor, older)
+						if pageErr == nil && g.atLatest() && n.current == id && n.before.ID == "" && !n.newer {
+							n.schedule(id)
+						}
+					}
+				}
+				err := errors.Join(directoryErr, pageErr)
 				if done != nil {
 					done(err)
-				} else {
-					notice("Đã lưu tin nhắn nhưng chưa cập nhật được danh sách hội thoại. Hãy thử tải lại.")
+				} else if err != nil {
+					notice(transferHistoryWarning)
 				}
-				return
-			}
-			groups.refresh()
-			n.refreshPreviews()
-			if n.current != "" {
-				n.schedule(n.current)
-			}
-			if done != nil {
-				done(nil)
-			}
+			})
 		})
-	})
+	}
+	load(true)
+}
+
+// transferViewThread is called only on SDL, before dispatch and again before
+// display. A hidden chat may have been locked while SQLite was reading.
+func transferViewThread(g *groupView) model.ID {
+	id := g.activeThreadID()
+	if !live || id == "" || g.rows[selected].Removed || g.rows[selected].Left || !chatAccess(id) {
+		return ""
+	}
+	return id
+}
+
+const transferHistoryWarning = "Đã lưu tin nhắn nhưng chưa cập nhật được lịch sử trò chuyện. Hãy thử tải lại."
+
+func (g *groupView) showTransferredPage(a *archive, id model.ID, newest []inbox.Message, anchor inbox.Message, older []inbox.Message) error {
+	// A local delete or recall can race the read. Keep the same protections
+	// as the normal history path, including live messages received meanwhile.
+	newest = a.afterDeletion(id, newest)
+	g.store.ApplyChanges(selected, newest)
+	g.history = mergeHistory(newest, a.afterDeletion(id, g.history))
+	if len(g.history) > 256 {
+		g.history = g.history[:256]
+	}
+	g.noOlder = false
+	if g.atLatest() {
+		g.read(-1)
+		return g.pageError
+	}
+	// Never mix a disconnected latest window into a detached older page.
+	// Fill only from a boundary still present in the visible history, and
+	// leave pagination, the pixel offset and the live unread counter alone.
+	if anchor.ID != "" && slices.ContainsFunc(g.page, func(m inbox.Message) bool { return m.ID == anchor.ID && m.At == anchor.At }) {
+		g.captureScrollAnchor()
+		older = a.afterDeletion(id, older)
+		g.store.ApplyChanges(selected, older)
+		g.page = mergeHistory(g.page, older)
+		g.reconcileScrollAnchor()
+	}
+	return nil
 }

@@ -215,9 +215,9 @@ func TestMenuMessagePermissionMatrix(t *testing.T) {
 		{"photo_with_caption", photoWithCap, []string{"Chia sẻ", "Copy hình ảnh", "Copy chú thích", "Dịch", "Lưu về máy", "Chỉnh sửa ảnh", "Tùy chọn khác"}, []string{"Copy tin nhắn"}},
 		{"video", videoMsg, []string{"Chia sẻ", "Lưu về máy", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Copy hình ảnh"}},
 		{"file", fileMsg, []string{"Chia sẻ", "Lưu về máy", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Copy hình ảnh"}},
-		{"voice", voiceMsg, []string{"Chia sẻ", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Lưu về máy", "Ghim tin nhắn"}},
-		{"sticker", stickerMsg, []string{"Chia sẻ", "Xem bộ sticker", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Lưu về máy", "Ghim tin nhắn"}},
-		{"gif", gifMsg, []string{"Chia sẻ", "Lưu về máy", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Ghim tin nhắn"}},
+		{"voice", voiceMsg, []string{"Chia sẻ", "Tùy chọn khác", "Ghim tin nhắn"}, []string{"Copy tin nhắn", "Lưu về máy"}},
+		{"sticker", stickerMsg, []string{"Chia sẻ", "Xem bộ sticker", "Tùy chọn khác", "Ghim tin nhắn"}, []string{"Copy tin nhắn", "Lưu về máy"}},
+		{"gif", gifMsg, []string{"Chia sẻ", "Lưu về máy", "Tùy chọn khác", "Ghim tin nhắn"}, []string{"Copy tin nhắn"}},
 		{"link", linkMsg, []string{"Chia sẻ", "Copy link", "Tùy chọn khác"}, []string{"Copy tin nhắn"}},
 		{"contact", contactMsg, []string{"Chia sẻ", "Copy số 0901234567", "Tùy chọn khác"}, []string{"Copy tin nhắn"}},
 		{"location", locMsg, []string{"Chia sẻ", "Copy địa chỉ", "Tùy chọn khác"}, []string{"Copy tin nhắn", "Lưu về máy"}},
@@ -329,6 +329,9 @@ func TestMenuMessagePermissionMatrix(t *testing.T) {
 	messageMenu(ownFresh, 500, 400)
 	if menusHasLabel("Thu hồi") {
 		t.Errorf("Cloud of Me must NOT show Thu hồi; got %v", menusLabels())
+	}
+	if !menusHasLabel("Xóa") || menusHasLabel("Xóa chỉ ở phía tôi") {
+		t.Errorf("Cloud of Me must use the delete-only label, got %v", menusLabels())
 	}
 }
 

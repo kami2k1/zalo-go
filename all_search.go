@@ -809,8 +809,38 @@ func (a *archive) around(ctx context.Context, id model.ID, mid string) (historyM
 	tag := a.tag(id.String())[:12:12]
 	key := a.tag(mid)
 	var enc []byte
-	if err := a.db.QueryRowContext(ctx, "SELECT body FROM history WHERE thread=? AND mid=? AND hidden=0", tag, key).Scan(&enc); err != nil {
+	// Pins and quotes may carry the cloud ID. Prefer an exact server ID,
+	// including its tombstone. Only use a unique alias in this same chat.
+	var hidden int
+	err := a.reader().QueryRowContext(ctx, "SELECT body,hidden FROM history WHERE thread=? AND mid=?", tag, key).Scan(&enc, &hidden)
+	alias := errors.Is(err, sql.ErrNoRows)
+	if alias {
+		rows, e := a.reader().QueryContext(ctx, "SELECT mid,body,hidden FROM history WHERE thread=? AND global_mid=? LIMIT 2", tag, key)
+		if e != nil {
+			return historyMatch{}, e
+		}
+		n := 0
+		for rows.Next() {
+			if e = rows.Scan(&key, &enc, &hidden); e != nil {
+				break
+			}
+			n++
+		}
+		if e == nil {
+			e = rows.Err()
+		}
+		rows.Close()
+		if e != nil {
+			return historyMatch{}, e
+		}
+		if n != 1 {
+			return historyMatch{}, sql.ErrNoRows
+		}
+	} else if err != nil {
 		return historyMatch{}, err
+	}
+	if hidden != 0 {
+		return historyMatch{}, sql.ErrNoRows
 	}
 	raw, err := a.aead.Open(nil, nil, enc, append(tag, key...))
 	if err != nil {
@@ -820,7 +850,8 @@ func (a *archive) around(ctx context.Context, id model.ID, mid string) (historyM
 	err = json.Unmarshal(raw, &m)
 	clear(raw)
 	now := time.Now().UnixMilli()
-	if err != nil || m.ID != mid || m.Recalled || m.Transient || m.Expire(now) {
+	if err != nil || m.ID == "" || subtle.ConstantTimeCompare(a.tag(m.ID), key) != 1 || (!alias && m.ID != mid) || (alias && m.GlobalID != mid) ||
+		(m.ThreadID != "" && m.ThreadID != id.String()) || m.Recalled || m.DeletedForMe || m.Transient || m.Expire(now) {
 		return historyMatch{}, sql.ErrNoRows
 	}
 	newer, err := a.window(ctx, id, m, true)
@@ -973,7 +1004,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 	if hiddenChat(id) {
 		d.hidden = true
 	}
-	canFetch := !groups.rows[i].Direct && !groups.rows[i].Left && validID(model.ID(mid)) && validID(model.ID(id.StripGroupPrefix()))
+	canFetch := (!groups.rows[i].Direct && validID(model.ID(id.StripGroupPrefix())) || isCloudOfMeThread(online.c, id)) && !groups.rows[i].Left && validID(model.ID(mid))
 	store := groups.store
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
 		r, err := a.around(ctx, id, mid)
@@ -986,15 +1017,14 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 			if marker[0].Recalled {
 				return func() { d.status = "Tin nhắn đã bị xóa hoặc thu hồi" }, nil
 			}
-			raw, fetchErr := c.Cloud.RangeGetV2(ctx, map[string]any{"groupId": id.StripGroupPrefix(), "globalMsgId": mid, "count": 50, "msgJump": 1})
+			batch, fetchErr := fetchCloudRangeV2(ctx, c, nil, id, mid, true, nil)
 			if fetchErr == nil {
-				batch, e := parseCloudBatch(raw, id, c.SelfID(), true)
-				if e == nil && ctx.Err() == nil && !store.Left(id) {
+				if ctx.Err() == nil && !store.Left(id) {
 					store.ApplyChanges(i, batch.messages)
-					if e = a.redact(ctx, id, batch.messages); e != nil {
+					if e := a.redact(ctx, id, batch.messages); e != nil {
 						return nil, e
 					}
-					if e = a.flush(batch.records(id)); e != nil {
+					if e := a.flush(batch.records(id)); e != nil {
 						return nil, e
 					}
 					for _, removed := range batch.recalls {
@@ -1050,7 +1080,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 			focusConversation(i)
 			groups.page = r.page
 			groups.pageOffset = r.index
-			groups.highlight(mid)
+			groups.highlight(r.page[r.index].ID)
 			groups.noOlder = false
 			groups.detached = true
 			groups.cursors = nil

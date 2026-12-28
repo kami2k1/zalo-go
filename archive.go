@@ -1030,6 +1030,11 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 		}
 	}
 	if checkpoint != nil {
+		if checkpoint.direct {
+			if err := a.reconcileDocumentFallbacks(tx, batch); err != nil {
+				return err
+			}
+		}
 		if err := a.writeCheckpoint(tx, *checkpoint); err != nil {
 			return err
 		}

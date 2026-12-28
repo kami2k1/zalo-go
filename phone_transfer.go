@@ -462,6 +462,7 @@ type BackupUploadCheckpoint struct {
 
 // TransferSnapshot is an immutable UI/caller view of the state machine.
 type TransferSnapshot struct {
+	historyView                   transferViewPhase
 	RetryRound                    int `json:"retryRound,omitempty"`
 	RetryPartitions               int `json:"retryPartitions,omitempty"`
 	DownloadRetry, DownloadStatus int
@@ -550,7 +551,7 @@ type TransferPackageCodec interface {
 
 // DefaultTransferCodec implements authentic RSA-OAEP-SHA256 + HKDF-SHA256 +
 // AES-256-GCM + SHA-256/MD5 package cryptography using Go stdlib.
-type DefaultTransferCodec struct{}
+type DefaultTransferCodec struct{ sqliteDir string }
 
 // VerifyChecksum verifies ciphertext against either a 64-char SHA-256 hex digest
 // or a legacy 32-char MD5 hex digest using constant-time comparison.
@@ -694,14 +695,14 @@ func SealTransferChunk(key []byte, payload TransferPackagePayload) ([]byte, stri
 	return ct, hex.EncodeToString(sum[:]), nil
 }
 
-func (DefaultTransferCodec) DecryptChunk(key []byte, accountID model.ID, sessionID string, chunkIndex int, ciphertext []byte) (TransferPackagePayload, error) {
+func (codec DefaultTransferCodec) DecryptChunk(key []byte, accountID model.ID, sessionID string, chunkIndex int, ciphertext []byte) (TransferPackagePayload, error) {
 	var out TransferPackagePayload
 	// Handle real V1 db-cross-v4 / SQLite / ZDB containers cleanly.
 	if bytes.HasPrefix(ciphertext, []byte("SQLite format 3\x00")) {
-		return decodeSQLiteChatContentChunk(ciphertext, accountID, sessionID, chunkIndex)
+		return codec.decodeSQLiteChatContentChunk(ciphertext, accountID, sessionID, chunkIndex)
 	}
 	if DetectSyncV1Container(ciphertext) == SyncV1ContainerZDB4 {
-		if payload, ok, err := decodeZDBContainerChunk(ciphertext, accountID, sessionID, chunkIndex); ok || err != nil {
+		if payload, ok, err := codec.decodeZDBContainerChunk(ciphertext, accountID, sessionID, chunkIndex); ok || err != nil {
 			return payload, err
 		}
 		return out, ErrV1NativeZDBUnsupported(ciphertext)
@@ -732,7 +733,7 @@ func (DefaultTransferCodec) DecryptChunk(key []byte, accountID model.ID, session
 	}
 	defer clear(plain)
 	if bytes.HasPrefix(plain, []byte("SQLite format 3\x00")) {
-		return decodeSQLiteChatContentChunk(plain, accountID, sessionID, chunkIndex)
+		return codec.decodeSQLiteChatContentChunk(plain, accountID, sessionID, chunkIndex)
 	}
 	if err := json.Unmarshal(plain, &out); err != nil {
 		return TransferPackagePayload{}, &TransferError{Code: TransferErrPayloadInvalid, Message: "decrypted chunk JSON invalid", Err: err}
@@ -742,10 +743,10 @@ func (DefaultTransferCodec) DecryptChunk(key []byte, accountID model.ID, session
 
 // decodeZDBContainerChunk attempts to extract an embedded SQLite or JSON chunk
 // from a db-cross-v4 ($zdb / ZDB4) container when present.
-func decodeZDBContainerChunk(raw []byte, accountID model.ID, sessionID string, chunkIndex int) (TransferPackagePayload, bool, error) {
+func (codec DefaultTransferCodec) decodeZDBContainerChunk(raw []byte, accountID model.ID, sessionID string, chunkIndex int) (TransferPackagePayload, bool, error) {
 	sqliteMagic := []byte("SQLite format 3\x00")
 	if idx := bytes.Index(raw, sqliteMagic); idx > 0 {
-		payload, err := decodeSQLiteChatContentChunk(raw[idx:], accountID, sessionID, chunkIndex)
+		payload, err := codec.decodeSQLiteChatContentChunk(raw[idx:], accountID, sessionID, chunkIndex)
 		return payload, true, err
 	}
 	if idx := bytes.IndexByte(raw, '{'); idx >= 4 {
@@ -759,7 +760,7 @@ func decodeZDBContainerChunk(raw []byte, accountID model.ID, sessionID string, c
 
 // decodeSQLiteChatContentChunk reads a mobile V1 SQLite ChatContent table into
 // a normalized TransferPackagePayload.
-func decodeSQLiteChatContentChunk(sqliteBytes []byte, accountID model.ID, sessionID string, chunkIndex int) (TransferPackagePayload, error) {
+func (codec DefaultTransferCodec) decodeSQLiteChatContentChunk(sqliteBytes []byte, accountID model.ID, sessionID string, chunkIndex int) (TransferPackagePayload, error) {
 	out := TransferPackagePayload{
 		Version:    1,
 		Domain:     DomainPhoneTransferPackage,
@@ -767,7 +768,7 @@ func decodeSQLiteChatContentChunk(sqliteBytes []byte, accountID model.ID, sessio
 		SessionID:  sessionID,
 		ChunkIndex: chunkIndex,
 	}
-	tmp, err := os.CreateTemp("", "zalo-sync-sqlite-*.db")
+	tmp, err := os.CreateTemp(codec.sqliteDir, "zalo-sync-sqlite-*.db")
 	if err != nil {
 		return out, &TransferError{Code: TransferErrImportRollback, Message: "create temp sqlite failed", Err: err}
 	}
@@ -780,7 +781,7 @@ func decodeSQLiteChatContentChunk(sqliteBytes []byte, accountID model.ID, sessio
 	if err := tmp.Close(); err != nil {
 		return out, &TransferError{Code: TransferErrImportRollback, Message: "close temp sqlite failed", Err: err}
 	}
-	db, err := sql.Open("sqlite", tmpPath+"?_pragma=query_only(1)")
+	db, err := sql.Open("sqlite", sqliteReadOnlyDSN(tmpPath))
 	if err != nil {
 		return out, &TransferError{Code: TransferErrPayloadInvalid, Message: "open sqlite chunk failed", Err: err}
 	}
@@ -1185,8 +1186,9 @@ func (s *archiveTransferStore) WriteTransferCheckpoint(key string, val any) erro
 // zaloTransferAPI bridges a live *zalo.Client to TransferAPI, wiring every
 // CloudService / AuthService / Raw.SendWS / Dispatcher.OnSyncState route.
 type zaloTransferAPI struct {
-	c          *zalo.Client
-	httpClient *http.Client
+	c             *zalo.Client
+	httpClient    *http.Client
+	identityCache transferIdentityCache
 
 	mu      sync.Mutex
 	pending map[string]chan wsSyncReply
@@ -1555,28 +1557,7 @@ func (z *zaloTransferAPI) ResolveGlobalUserIDs(ctx context.Context, globalIDs []
 	if z == nil || z.c == nil || z.c.Profile == nil || len(globalIDs) == 0 {
 		return nil, nil
 	}
-	out := make(map[string]model.ID, len(globalIDs))
-	const batchSize = 100
-	for start := 0; start < len(globalIDs); start += batchSize {
-		end := min(len(globalIDs), start+batchSize)
-		raw, err := z.c.Profile.DecryptGID(ctx, globalIDs[start:end])
-		if err != nil {
-			continue
-		}
-		obj := decodeObject(raw)
-		if len(obj) == 0 {
-			obj = raw
-		}
-		var m map[string]model.ID
-		if json.Unmarshal(obj, &m) == nil {
-			for k, v := range m {
-				if !v.IsEmpty() {
-					out[k] = v
-				}
-			}
-		}
-	}
-	return out, nil
+	return z.lookupGlobalUsers(ctx, globalIDs)
 }
 
 // PhoneTransferConfig configures a PhoneTransferManager.
@@ -1660,6 +1641,7 @@ type PhoneTransferManager struct {
 	uiListener           func(TransferSnapshot)
 	uiDirty              bool
 	uiLastImportFrame    time.Time
+	uiHistory            *transferHistoryUpdate
 	uiStartPending       bool
 	uiStartCancelled     bool
 	uiStartGeneration    uint64
@@ -2015,7 +1997,10 @@ func phoneTransferSummary(n *network) string {
 	if mgr == nil {
 		return "Đồng bộ tin nhắn từ điện thoại sang Zalo PC"
 	}
-	snap := mgr.Snapshot()
+	snap := mgr.presentationSnapshot()
+	if snap.historyView != 0 {
+		return snap.StatusLabel
+	}
 	if isActiveTransferState(snap.State) {
 		if mgr.IsMobileIdle() {
 			return "Đồng bộ đã tạm dừng"
@@ -2053,10 +2038,10 @@ func phoneTransferMenu() {
 		d.add("icon-outline-sync", "Không thể khởi tạo đồng bộ tin nhắn", "", nil)
 		return
 	}
-	snap := mgr.Snapshot()
+	snap := mgr.presentationSnapshot()
 	if snap.State == TransferIdle && mgr.needsRecovery() {
 		online.recoverPhoneTransfer(mgr)
-		snap = mgr.Snapshot()
+		snap = mgr.presentationSnapshot()
 	}
 	if snap.RecoveryPending || snap.DisposePending || (isActiveTransferState(snap.State) || snap.CanRetryAck || snap.State == TransferCompleted || snap.State == TransferFailed) {
 		openPhoneTransferStatusSheet(mgr)
@@ -2069,7 +2054,11 @@ func confirmPhoneTransferStop(mgr *PhoneTransferManager) {
 	if mgr == nil {
 		return
 	}
-	snap := mgr.Snapshot()
+	snap := mgr.presentationSnapshot()
+	if snap.historyView != 0 {
+		openPhoneTransferStatusSheet(mgr)
+		return
+	}
 	title := "Dừng đồng bộ"
 	body := "Bạn có chắc muốn dừng đồng bộ? Tin nhắn của bạn trên máy này có thể chưa được đầy đủ so với điện thoại."
 	doneMsg := "Bạn đã dừng đồng bộ tin nhắn"
@@ -2114,7 +2103,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 	if mgr == nil {
 		return
 	}
-	snap := mgr.Snapshot()
+	snap := mgr.presentationSnapshot()
 	title := "Đồng bộ tin nhắn"
 	if snap.Mode == ModePCBackupUpload {
 		title = "Sao lưu tin nhắn"
@@ -2137,6 +2126,19 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 	}
 
 	switch {
+	case snap.historyView == transferViewPending:
+		d.add("icon-outline-sync", snap.StatusLabel, "Đang mở tin nhắn đã lưu trên máy", nil)
+		addTransferCounters(d, snap)
+		d.add("Chevron_Down_24_Line", "Thu gọn", "Tiếp tục cập nhật khi đóng cửa sổ này", func() {
+			transferStatusSheetRef = nil
+			dismissSheet()
+		})
+	case snap.historyView == transferViewFailed:
+		d.add("Warning_Circle_24_Line", snap.StatusLabel, "Dữ liệu đã lưu trên máy vẫn được giữ", nil)
+		addTransferCounters(d, snap)
+		d.add("icon-outline-sync", "Tải lại", "Cập nhật lịch sử trò chuyện", func() {
+			retryTransferredView(online, mgr)
+		})
 	case snap.RecoveryPending:
 		d.add("icon-outline-sync", "Đang kiểm tra lần đồng bộ trước", "Đang đọc trạng thái đã lưu trên máy", nil)
 	case snap.ErrorCode == TransferErrRecoveryRead:
@@ -2164,20 +2166,37 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		d.add("icon-outline-sync", "Đã cập nhật tin nhắn, đang chờ hoàn tất", "Bấm bên dưới để hoàn tất phiên đồng bộ", nil)
 		d.add("icon-outline-sync", "Hoàn tất đồng bộ", "Gửi xác nhận hoàn tất tới máy chủ", func() {
 			n := online
+			if existingPhoneTransferForNetwork(n) != mgr || !mgr.presentationSnapshot().CanRetryAck {
+				return
+			}
 			bgBase := n.backgroundSyncContext()
+			view := mgr.beginHistoryUpdate(n)
 			go func() {
 				reqCtx, stop := context.WithTimeout(bgBase, 30*time.Second)
 				_, err := mgr.RetryPendingACK(reqCtx)
 				stop()
 				finish := func() {
-					if err != nil {
-						notice("Chưa thể hoàn tất đồng bộ. Vui lòng thử lại.")
-					} else {
-						notice("Đồng bộ tin nhắn thành công")
+					showResult := func(refreshErr error) {
+						if !mgr.finishHistoryUpdate(view, refreshErr) {
+							return
+						}
+						if err != nil {
+							notice("Chưa thể hoàn tất đồng bộ. Vui lòng thử lại.")
+						} else if refreshErr != nil {
+							notice(transferHistoryWarning)
+						} else {
+							notice("Đồng bộ tin nhắn thành công")
+						}
+						if sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == mgr {
+							openPhoneTransferStatusSheet(mgr)
+						}
+						wakeUI()
 					}
-					if sheet != nil && sheet == transferStatusSheetRef {
-						openPhoneTransferStatusSheet(mgr)
+					if err == nil && n != nil {
+						n.refreshPhoneHistory(mgr, false, showResult)
+						return
 					}
+					showResult(nil)
 				}
 				if n != nil && n.bgSyncActions != nil {
 					n.postTransferCompletion(finish)
@@ -2317,7 +2336,7 @@ func startPhoneTransferWithHint(mgr *PhoneTransferManager, mode TransferMode, so
 	if mode == "" {
 		mode = ModePhoneTransferAutomatic
 	}
-	snap := mgr.Snapshot()
+	snap := mgr.presentationSnapshot()
 	if isActiveTransferState(snap.State) || snap.CanRetryAck {
 		if snap.Mode == ModePCBackupUpload {
 			notice("Không thể thực hiện do đang sao lưu hoặc đồng bộ tin nhắn")
@@ -2338,6 +2357,7 @@ func startPhoneTransferWithHint(mgr *PhoneTransferManager, mode TransferMode, so
 	mgr.uiPhoneSyncSource = source
 	mgr.uiPhoneSyncSourceSet = true
 	mgr.mu.Unlock()
+	view := mgr.beginHistoryUpdate(n)
 	go func() {
 		// The session owns cancellation. Each confirm, batch and download has
 		// its own deadline. A total cutoff could interrupt a healthy import.
@@ -2366,20 +2386,23 @@ func startPhoneTransferWithHint(mgr *PhoneTransferManager, mode TransferMode, so
 			// Each imported chunk and its checkpoint commit together. A
 			// timeout or missing final ACK must not hide those durable rows.
 			showResult := func(refreshErr error) {
+				if !mgr.finishHistoryUpdate(view, refreshErr) {
+					return
+				}
 				if refreshErr != nil {
-					notice("Đã lưu tin nhắn nhưng chưa cập nhật được danh sách hội thoại. Hãy thử tải lại.")
+					notice(transferHistoryWarning)
 				} else if err == nil {
 					notice("Đồng bộ tin nhắn thành công")
 				} else if !errors.Is(err, ErrTransferCancelled) && !errors.Is(err, context.Canceled) && snap.State != TransferCancelled {
 					notice(snap.StatusLabel)
 				}
-				if sheet != nil && sheet == transferStatusSheetRef {
+				if sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == mgr {
 					openPhoneTransferStatusSheet(mgr)
 				}
 				wakeUI()
 			}
 			if err == nil || snap.ImportedMessages > 0 || snap.RecallsApplied > 0 {
-				n.refreshTransferredHistoryWithDone(showResult)
+				n.refreshPhoneHistory(mgr, false, showResult)
 				return
 			}
 			showResult(nil)
@@ -2400,7 +2423,7 @@ func startBackgroundPCBackupUpload(mgr *PhoneTransferManager) bool {
 	if mgr == nil {
 		return false
 	}
-	snap := mgr.Snapshot()
+	snap := mgr.presentationSnapshot()
 	if isActiveTransferState(snap.State) || snap.CanRetryAck {
 		if snap.Mode != ModePCBackupUpload {
 			notice("Không thể thực hiện do đang sao lưu hoặc đồng bộ tin nhắn")
@@ -4731,9 +4754,16 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 			(kind == SyncV1ContainerSQLite || kind == SyncV1ContainerZDB4) {
 			decryptAcct = desc.RawUID
 		}
-		payload, err := m.codec.DecryptChunk(aesKey, decryptAcct, chunkSessionID, desc.ChunkIndex, cipherBytes)
+		// Keep temporary SQLite files on the selected profile volume. This
+		// directory is removed on success, interruption and orphan cleanup.
+		codec := m.codec
+		if d, ok := codec.(DefaultTransferCodec); ok {
+			d.sqliteDir = stageDir
+			codec = d
+		}
+		payload, err := codec.DecryptChunk(aesKey, decryptAcct, chunkSessionID, desc.ChunkIndex, cipherBytes)
 		if err != nil && (desc.FromSyncMsgInfo || !desc.RawUID.IsEmpty()) && !desc.RawUID.IsEmpty() && decryptAcct != desc.RawUID {
-			if altPayload, altErr := m.codec.DecryptChunk(aesKey, desc.RawUID, chunkSessionID, desc.ChunkIndex, cipherBytes); altErr == nil {
+			if altPayload, altErr := codec.DecryptChunk(aesKey, desc.RawUID, chunkSessionID, desc.ChunkIndex, cipherBytes); altErr == nil {
 				payload, err = altPayload, nil
 			}
 		}
@@ -5053,25 +5083,49 @@ type stagedV2Chunk struct {
 	dedupKey  string
 }
 
-func (m *PhoneTransferManager) resolveSync2GlobalIDs(ctx context.Context, chunk Sync2MessageChunk) map[string]model.ID {
+func (m *PhoneTransferManager) resolveSync2GlobalIDs(ctx context.Context, chunk Sync2MessageChunk) (map[string]model.ID, error) {
 	resolved := make(map[string]model.ID)
 	if !m.rawUIN.IsEmpty() && !m.selfID.IsEmpty() {
 		resolved[m.rawUIN.String()] = m.selfID
 	}
-	userIDs, _ := CollectSync2GlobalIDs(chunk)
-	if len(userIDs) == 0 {
-		return resolved
-	}
-	if resolver, ok := m.api.(TransferGlobalIDResolver); ok {
-		if mapped, err := resolver.ResolveGlobalUserIDs(ctx, userIDs); err == nil {
-			for k, v := range mapped {
-				if !v.IsEmpty() {
-					resolved[k] = v
-				}
+	userIDs, groupIDs := CollectSync2GlobalIDs(chunk)
+	if resolver, ok := m.api.(TransferGlobalIDResolver); ok && len(userIDs) > 0 {
+		mapped, err := resolver.ResolveGlobalUserIDs(ctx, userIDs)
+		if err != nil {
+			return nil, &TransferError{Code: TransferErrNetwork, Message: "resolve user partitions failed", Err: err}
+		}
+		for k, v := range mapped {
+			if validID(v) {
+				resolved[k] = v
 			}
 		}
 	}
-	return resolved
+	if resolver, ok := m.api.(interface {
+		ResolveGlobalGroupIDs(context.Context, []string) (map[string]model.ID, error)
+	}); ok && len(groupIDs) > 0 {
+		mapped, err := resolver.ResolveGlobalGroupIDs(ctx, groupIDs)
+		if err != nil {
+			return nil, &TransferError{Code: TransferErrNetwork, Message: "resolve group partitions failed", Err: err}
+		}
+		for k, v := range mapped {
+			if validID(v) {
+				resolved["group/"+k] = v
+			}
+		}
+	}
+	m.mu.Lock()
+	sendToMe := model.ID(strings.TrimPrefix(m.sendToMeID.String(), "u"))
+	m.mu.Unlock()
+	for _, p := range chunk.Partitions {
+		raw, group := ParseSync2PartitionID(p.ID)
+		if !group && validID(sendToMe) && (resolved[raw] == m.selfID || model.ID(raw) == m.selfID) {
+			resolved["oneone/"+raw] = sendToMe
+		}
+		if !group && len(p.Messages) > 0 && !validID(model.ID(raw)) && !validID(resolved[raw]) {
+			return nil, &TransferError{Code: TransferErrPartial, Message: "unresolved direct partition"}
+		}
+	}
+	return resolved, nil
 }
 
 func (m *PhoneTransferManager) decryptSyncV2Blob(ctx context.Context, batchType int, cipherBytes []byte, isMetaPartition bool) ([][]byte, error) {
@@ -5142,7 +5196,7 @@ func (m *PhoneTransferManager) decryptSyncV2Blob(ctx context.Context, batchType 
 	return protoPayloads, nil
 }
 
-func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context, sessionID, stageDir string, initial []TransferChunkDescriptor, dbType string, finalSession bool, scopes *syncV2Coverage) ([]string, error) {
+func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context, sessionID, stageDir string, initial []TransferChunkDescriptor, dbType string, scopes *syncV2Coverage) ([]string, error) {
 	m.transition(TransferReceiving)
 
 	queue := slices.Clone(initial)
@@ -5215,7 +5269,10 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 			for _, part := range msgChunk.Partitions {
 				counts[part.ID] += len(part.Messages)
 			}
-			globalToPC := m.resolveSync2GlobalIDs(ctx, msgChunk)
+			globalToPC, resolveErr := m.resolveSync2GlobalIDs(ctx, msgChunk)
+			if resolveErr != nil {
+				return resolveErr
+			}
 			chunkEntries := Sync2MessageChunkToTransferEntries(msgChunk, m.selfID, m.rawUIN, globalToPC)
 			entries = append(entries, chunkEntries...)
 		}
@@ -5229,11 +5286,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 				cp.ReceivedChunks = make(map[int]string)
 			}
 			cp.ReceivedChunks[desc.ChunkIndex] = dedupKey
-			// An intermediate session's last chunk is not the end of the
-			// transfer. A crash here must not offer a completion ACK.
-			if finalSession && m.totalChunks > 0 && len(cp.ReceivedChunks) == m.totalChunks && dbType == "message" {
-				cp.ImportedCommitted = true
-			}
+			cp.ImportedCommitted = false
 			m.mu.Unlock()
 
 			var ierr error
@@ -5252,8 +5305,8 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 		m.recallsApplied += rep.RecallsApplied
 		m.mu.Unlock()
 		// Only verified, committed data can satisfy a requested range.
-		if batchType == zalo.SyncV2BatchMessage {
-			scopes.commit(desc.Scopes, counts)
+		if dbType == "message" {
+			scopes.observe(desc.Scopes, counts, batchType == zalo.SyncV2BatchMetadataEmbedded)
 		}
 		m.emitSnapshot()
 		return nil
@@ -5456,9 +5509,17 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 	m.mu.Lock()
 	received := len(m.seenChunks)
 	expected := m.totalChunks
+	complete := expected > 0 && received == expected
+	for idx := 0; complete && idx < expected; idx++ {
+		_, complete = m.seenChunks[idx]
+	}
 	m.mu.Unlock()
-	if expected == 0 || received < expected {
+	if !complete {
 		return nil, &TransferError{Code: TransferErrPayloadInvalid, Message: fmt.Sprintf("incomplete Sync V2 transfer: received %d/%d chunks", received, expected)}
+	}
+	if missing := scopes.missingResponses(); dbType == "message" && missing > 0 {
+		m.traceCall(fmt.Sprintf("V2 · unanswered partitions=%d", missing))
+		return nil, &TransferError{Code: TransferErrPartial, Message: "unanswered message partitions"}
 	}
 	return discoveredConvs, nil
 }
@@ -5586,7 +5647,7 @@ func (m *PhoneTransferManager) transition(st TransferState) {
 	// For V2 the import transaction stores the checkpoint atomically.
 	// Rewriting the whole map on every transient phase queued up behind
 	// the same SQLite writer hundreds of thousands of messages use.
-	persist := m.mode != ModePhoneTransferV2 || (st != TransferReceiving && st != TransferVerifying && st != TransferDecrypting && st != TransferImporting)
+	persist := m.mode != ModePhoneTransferV2 || (st != TransferReceiving && st != TransferVerifying && st != TransferDecrypting && st != TransferImporting && st != TransferAcking)
 	m.mu.Unlock()
 	m.emitSnapshot()
 	if persist {
@@ -5675,7 +5736,7 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 
 	// Once a V2 session is confirmed, failure to fetch its file also
 	// requires disposal. A rejected WS 590 has no accepted session.
-	downloadFailed := mode == ModePhoneTransferV2 && code == TransferErrNetwork && strings.HasPrefix(cp.LastError, "download_chunk")
+	downloadFailed := mode == ModePhoneTransferV2 && (code == TransferErrPartial || code == TransferErrNetwork && (strings.HasPrefix(cp.LastError, "download_chunk") || strings.HasPrefix(cp.LastError, "V2 · tra cứu")))
 	if !alreadyCancelled && m.api != nil && (downloadFailed || code == TransferErrCancelled || code == TransferErrConfirmTimeout || code == TransferErrReceiveTimeout || code == TransferErrV1Format || code == TransferErrChecksumMismatch || code == TransferErrAccountMismatch || code == TransferErrChunkConflict || code == TransferErrDecryptFailed || code == TransferErrImportRollback || code == TransferErrPCLowStorage || code == TransferErrPayloadInvalid) {
 		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()

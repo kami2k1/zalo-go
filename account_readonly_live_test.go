@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,8 +26,15 @@ import (
 type accountReadTransport struct{ next http.RoundTripper }
 
 func (p accountReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost && req.URL.Scheme == "https" && req.URL.Path == "/api/group/getmg-v2" && os.Getenv("LIVE_MY_DOCUMENTS_READ_PROBE") == "1" {
+		return p.next.RoundTrip(req)
+	}
 	if req.Method == http.MethodGet && req.URL.Scheme == "https" {
 		switch req.URL.Path {
+		case "/api/friendboard/list", "/api/pinconvers/list", "/api/cm/getoldv2", "/api/gid/encrypt", "/api/gid/decrypt":
+			if os.Getenv("LIVE_MY_DOCUMENTS_READ_PROBE") == "1" {
+				return p.next.RoundTrip(req)
+			}
 		case "/api/cm/getrecentv2", "/api/social/profile/me-v2", "/api/group/getlg/v4", "/api/preloadconvers/get-last-msgs", "/api/preloadconvers/get-last-seen", "/api/message/sticker/suggest/keywords", "/api/message/sticker/suggest/stickers":
 			return p.next.RoundTrip(req)
 		}
@@ -229,6 +238,50 @@ func TestLiveSavedTransferStatusReadOnly(t *testing.T) {
 	}
 	if cp.State == TransferFailed {
 		t.Logf("failure_class=%s step=%s", savedPhoneResultFrom(cp).snapshot.StatusLabel, transferFailureStep(cp.LastError))
+		t.Logf("unsupported_v1=%t package_open_failed=%t invalid_payload=%t", cp.LastErrorCode == TransferErrV1Format, cp.LastErrorCode == TransferErrDecryptFailed, cp.LastErrorCode == TransferErrPayloadInvalid)
+	}
+	t.Logf("saved_at=%s", time.UnixMilli(cp.UpdatedAtMS).Format(time.RFC3339))
+	for slot, result := range cp.PhoneResults {
+		if result == nil || phoneResultSlot(result.Mode) != slot {
+			continue
+		}
+		t.Logf("saved V%d time=%s completed=%t failed=%t chunks=%d bytes=%d imported=%d committed=%t ack=%t", slot+1,
+			time.UnixMilli(result.UpdatedMS).Format(time.RFC3339), result.State == TransferCompleted,
+			result.State == TransferFailed, result.Chunks, result.Bytes, result.Imported, result.Committed, result.Ack)
+	}
+	if id := cloudOfMeThreadID(c); id != "" {
+		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+		defer cancel()
+		var visible, hidden, classified, indexed int
+		key := a.tag(id.String())[:12]
+		if err := a.reader().QueryRowContext(ctx, "SELECT COUNT(*) FILTER(WHERE hidden=0),COUNT(*) FILTER(WHERE hidden!=0),COUNT(*) FILTER(WHERE kind=?),EXISTS(SELECT 1 FROM thread_keys WHERE thread=?) FROM history WHERE thread=?", threadKindCloud, key, key).Scan(&visible, &hidden, &classified, &indexed); err != nil {
+			t.Fatal("cannot inspect My Documents totals")
+		}
+		first, err := a.page(ctx, id, inbox.Message{})
+		if err != nil {
+			t.Fatal("cannot load My Documents first page")
+		}
+		var older []inbox.Message
+		if len(first) > 0 {
+			older, err = a.page(ctx, id, first[len(first)-1])
+			if err != nil {
+				t.Fatal("cannot load My Documents older page")
+			}
+		}
+		t.Logf("My Documents visible=%d hidden=%d cloud_rows=%d indexed=%t first_page=%d older_page=%d", visible, hidden, classified, indexed == 1, len(first), len(older))
+		legacy, err := a.legacyPhoneKeys(ctx)
+		if err != nil {
+			t.Fatal("cannot read conversation bindings")
+		}
+		direct := 0
+		for _, k := range legacy {
+			if k[0] == 'u' {
+				direct++
+			}
+		}
+		t.Logf("remaining legacy keys direct=%d group=%d", direct, len(legacy)-direct)
+	} else {
+		t.Log("My Documents ID unavailable")
 	}
 	signal, err := strconv.Atoi(cp.LastSignalCode)
 	if err != nil || signal < 0 || signal > 10 {
@@ -267,6 +320,514 @@ func TestLiveSavedTransferStatusReadOnly(t *testing.T) {
 		if err := a.db.QueryRowContext(ctx, "SELECT COUNT(*) FILTER(WHERE kind=0),COUNT(*) FILTER(WHERE kind=1 AND hidden=0),COUNT(*) FILTER(WHERE kind=4 AND hidden=0),COUNT(*) FILTER(WHERE hidden!=0) FROM history").Scan(&unknown, &groups, &imported, &hidden); err == nil {
 			t.Logf("legacy rows=%d group rows=%d phone group rows=%d hidden rows=%d", unknown, groups, imported, hidden)
 		}
+	}
+}
+
+// Compare the two independent read routes with the active profile's archive.
+// Never emit account identifiers, conversation text, pin labels or raw errors.
+func TestLiveMyDocumentsReadOnly(t *testing.T) {
+	if os.Getenv("LIVE_ACCOUNT_READ_PROBE") != "1" || os.Getenv("LIVE_MY_DOCUMENTS_READ_PROBE") != "1" {
+		t.Skip("opt-in My Documents read-only comparison")
+	}
+	cfg, err := clientConfig(true)
+	if err != nil {
+		t.Fatal("app configuration unavailable")
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = nil
+	defer tr.CloseIdleConnections()
+	cfg.HTTPClient = &http.Client{Transport: accountReadTransport{tr}, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c, err := zalo.NewClient(cfg)
+	if err != nil {
+		t.Fatal("saved application session unavailable")
+	}
+	defer c.Close()
+	a := openReadProbeArchive(t, c, cfg)
+	if root := os.Getenv("ZALOGO_REPAIR_REHEARSAL"); root != "" {
+		if !strings.HasPrefix(filepath.Base(root), "ZaloGo-recovery-") {
+			t.Fatal("invalid rehearsal directory")
+		}
+		db, err := sql.Open("sqlite", sqliteReadOnlyDSN(filepath.Join(root, "rehearsal.db")))
+		if err != nil {
+			t.Fatal("cannot read rehearsal")
+		}
+		defer db.Close()
+		db.SetMaxOpenConns(1)
+		a.db = db
+		var readonly, bound int
+		if db.QueryRow("PRAGMA query_only").Scan(&readonly) != nil || readonly != 1 || db.QueryRow("SELECT COUNT(*) FROM preferences WHERE k='account_owner'").Scan(&bound) != nil || bound != 1 || newArchiveTransferStore(a).VerifyAccount(c.SelfID()) != nil {
+			t.Fatal("read-only rehearsal guard failed")
+		}
+		t.Log("checking isolated rehearsal")
+	}
+	compareMyDocumentsHistory(t, c, a)
+	if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_SDL") == "1" {
+		checkReadOnlyTimeline(t, t.Context(), a, cloudOfMeThreadID(c))
+	}
+}
+
+func compareMyDocumentsHistory(t *testing.T, c *zalo.Client, a *archive) {
+	t.Helper()
+	id := cloudOfMeThreadID(c)
+	if id == "" {
+		t.Fatal("My Documents unavailable")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
+	defer cancel()
+	var edge inbox.Message
+	var read, own, unresolved int
+	senders := map[string]bool{}
+	byClient := map[string]inbox.Message{}
+	allLocal := map[string]inbox.Message{}
+	remoteClients := map[string]bool{}
+	observeRemote := func(m inbox.Message) {
+		delete(allLocal, m.ID)
+		delete(allLocal, m.GlobalMsgID())
+		if m.ClientID != "" && m.ClientID != "0" {
+			remoteClients[m.ClientID] = true
+		}
+	}
+	timestamps := map[int64]bool{}
+	for i := 0; i < 10000; i++ {
+		page, e := a.page(ctx, id, edge)
+		if e != nil {
+			t.Fatal("cannot read My Documents page")
+		}
+		if len(page) == 0 {
+			break
+		}
+		for _, m := range page {
+			if m.Self {
+				own++
+			}
+			if !validID(model.ID(m.UID)) && m.UID != "0" {
+				unresolved++
+				if validTransferGlobal(m.UID) {
+					senders[m.UID] = true
+				}
+			}
+			if m.ClientID != "" && m.ClientID != "0" {
+				byClient[m.ClientID] = m
+			}
+			timestamps[m.At] = true
+			allLocal[m.ID] = m
+		}
+		read += len(page)
+		edge = page[len(page)-1]
+	}
+	t.Logf("My Documents paged=%d own=%d unresolved_senders=%d", read, own, unresolved)
+	if len(senders) > 0 {
+		var ids []string
+		for k := range senders {
+			ids = append(ids, k)
+		}
+		mapped, err := NewZaloTransferAPI(c).ResolveGlobalUserIDs(ctx, ids)
+		own, doc := 0, 0
+		for _, uid := range mapped {
+			if uid == c.SelfID() {
+				own++
+			}
+			if uid == cloudOfMeUID(c) {
+				doc++
+			}
+		}
+		reverse, e := NewZaloTransferAPI(c).globalUsers(ctx, []model.ID{c.SelfID()})
+		t.Logf("unresolved unique=%d resolved=%d owner=%d documents=%d ok=%t owner_round_trip=%t", len(ids), len(mapped), own, doc, err == nil, e == nil && senders[reverse[c.SelfID().String()].String()])
+	}
+	match := func(mid string) int {
+		if mid == "" || mid == "0" {
+			return 0
+		}
+		tag, key := a.tag(id.String())[:12], a.tag(mid)
+		var n int
+		if a.reader().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM history WHERE thread=? AND (mid=? OR global_mid=?) AND hidden=0)", tag, key, key).Scan(&n) != nil {
+			t.Fatal("local lookup failed")
+		}
+		return n
+	}
+	raw, err := c.Board.ListFriendBoard(ctx, resolveDirectPeer(c, id), 0)
+	if err != nil {
+		f := classifyAuthError(err)
+		t.Errorf("friend board failed category=%s service=%d code=%d", f.Kind, f.ServiceCode, f.ErrorCode)
+	} else {
+		pins, _, ok := decodePins(raw)
+		targets, found, jump := 0, 0, 0
+		for _, p := range pins {
+			if p.ID != "" {
+				targets++
+				found += match(p.ID)
+				if _, e := a.around(ctx, id, p.ID); e == nil {
+					jump++
+				}
+			}
+		}
+		t.Logf("My Documents board decoded=%t pins=%d targets=%d archived=%d jumpable=%d", ok, len(pins), targets, found, jump)
+		if !ok {
+			t.Error("unsupported board response")
+		}
+	}
+	b, err := fetchCloudHistoryPage(ctx, c, id, cloudCursor{}, nil)
+	if err != nil {
+		f := classifyAuthError(err)
+		t.Fatalf("My Documents recent failed category=%s service=%d code=%d", f.Kind, f.ServiceCode, f.ErrorCode)
+	}
+	found := 0
+	for _, m := range b.messages {
+		observeRemote(m)
+		found += max(match(m.ID), match(m.GlobalMsgID()))
+	}
+	t.Logf("My Documents server recent=%d matched_locally=%d older_available=%t", len(b.messages), found, b.more)
+	seen := make(map[cloudCursor]bool)
+	pages, older, local, hidden := 0, 0, 0, 0
+	sameClient, sameAt, transient, exact := 0, 0, 0, 0
+	sameBody, near, seconds, msDelta := 0, 0, 0, 0
+	localOnlyID, serverClientID, equalKind, sharedGlobal, nontrivialClient := 0, 0, 0, 0, 0
+	serverIDs := map[string]bool{}
+	maxPages := 8
+	if os.Getenv("LIVE_DOCS_DEEP_COMPARE") == "1" {
+		maxPages = 60
+	}
+	for b.more && !seen[b.next] && pages < maxPages && ctx.Err() == nil {
+		seen[b.next] = true
+		b, err = fetchCloudHistoryPage(ctx, c, id, b.next, nil)
+		if err != nil {
+			f := classifyAuthError(err)
+			t.Errorf("My Documents older failed category=%s code=%d", f.Kind, f.ErrorCode)
+			break
+		}
+		pages++
+		for _, m := range b.messages {
+			older++
+			observeRemote(m)
+			serverIDs[m.ID] = true
+			hit := max(match(m.ID), match(m.GlobalMsgID()))
+			local += hit
+			if hit == 0 {
+				if v, ok := byClient[m.ClientID]; ok {
+					sameClient++
+					if v.ID == v.ClientID {
+						localOnlyID++
+					}
+					if m.ID == m.ClientID {
+						serverClientID++
+					}
+					if messageKind(m) == messageKind(v) {
+						equalKind++
+					}
+					if m.GlobalMsgID() == v.GlobalMsgID() {
+						sharedGlobal++
+					}
+					if len(v.ClientID) >= 12 {
+						nontrivialClient++
+					}
+					delta := v.At - m.At
+					if delta < 0 {
+						delta = -delta
+					}
+					if v.Text == m.Text && m.Text != "" {
+						sameBody++
+					}
+					if delta <= 1000 {
+						msDelta++
+					}
+					if delta <= 60000 {
+						near++
+					}
+					if v.At == m.At/1000 || v.At/1000 == m.At {
+						seconds++
+					}
+					if v.At == m.At && v.Text == m.Text {
+						exact++
+					}
+				}
+				if timestamps[m.At] {
+					sameAt++
+				}
+				if m.Transient || m.Expires != 0 {
+					transient++
+				}
+			}
+		}
+		if err := a.redact(ctx, id, b.messages); err != nil {
+			t.Fatal("cannot verify local redactions")
+		}
+		for _, m := range b.messages {
+			if m.Recalled || m.DeletedForMe {
+				hidden++
+			}
+		}
+	}
+	t.Logf("My Documents older pages=%d rows=%d matched_locally=%d redacted=%d more=%t", pages, older, local, hidden, b.more)
+	t.Logf("unmatched same_client=%d same_time=%d same_client_time_text=%d temporary=%d", sameClient, sameAt, exact, transient)
+	t.Logf("unique_older=%d same_client_body=%d within_minute=%d within_second=%d timestamp_scale=%d", len(serverIDs), sameBody, near, msDelta, seconds)
+	t.Logf("matching client IDs: local_fallback=%d server_fallback=%d same_kind=%d same_global=%d long_client=%d", localOnlyID, serverClientID, equalKind, sharedGlobal, nontrivialClient)
+	if !b.more {
+		temp, shared := 0, 0
+		for _, m := range allLocal {
+			if m.ID == m.ClientID {
+				temp++
+			}
+			if remoteClients[m.ClientID] {
+				shared++
+			}
+		}
+		t.Logf("local-only documents=%d temporary_id=%d overlaps_client=%d", len(allLocal), temp, shared)
+	}
+	checkLiveArchiveBindings(t, ctx, c, a)
+}
+
+// A storage count cannot detect an empty timeline. Use the same hidden SDL
+// renderer as the fixture suite, with no listener, media loaders, screenshots,
+// or active network. Report only page and bubble counts.
+func checkReadOnlyTimeline(t *testing.T, ctx context.Context, a *archive, id model.ID) {
+	t.Helper()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	timelineTestReset(t)
+	online, local = nil, nil
+	live = false
+	W, H = 1100, 800
+	initSDL(true)
+	defer shutdown()
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.Describe(id, "My Documents", 0)
+	installGroups(s, 1)
+	live, infoOpen = true, false
+	var edge inbox.Message
+	pages, rendered, drawn := 0, 0, 0
+	for pages < 10000 {
+		rows, e := a.page(ctx, id, edge)
+		if e != nil {
+			t.Fatal("cannot read a timeline page")
+		}
+		if len(rows) == 0 {
+			break
+		}
+		groups.page = rows
+		groups.pageOffset = 0
+		groups.drawChat(split(), H-composerH)
+		api.RenderPresent(renderer)
+		hits := 0
+		for _, m := range rows {
+			if _, ok := timelineFindBubble(m.ID); ok {
+				hits++
+			}
+		}
+		if hits > 0 {
+			rendered++
+		}
+		drawn += hits
+		pages++
+		edge = rows[len(rows)-1]
+	}
+	t.Logf("hidden SDL pages=%d rendered=%d visible_bubbles=%d", pages, rendered, drawn)
+	if pages == 0 || rendered != pages {
+		t.Error("one or more saved pages rendered no message bubbles")
+	}
+}
+
+func checkLiveArchiveBindings(t *testing.T, ctx context.Context, c *zalo.Client, a *archive) {
+	t.Helper()
+	d, err := c.Group.ListV4(ctx)
+	if err != nil {
+		t.Fatal("cannot check group membership")
+	}
+	memberships, ok := directory(d)
+	if !ok {
+		t.Fatal("unknown membership response")
+	}
+	rows, err := a.reader().QueryContext(ctx, "SELECT thread,identity FROM thread_keys")
+	if err != nil {
+		t.Fatal("cannot inspect conversation index")
+	}
+	defer rows.Close()
+	ids := map[model.ID]bool{}
+	for rows.Next() {
+		var tag, enc []byte
+		if rows.Scan(&tag, &enc) != nil {
+			t.Fatal("cannot read conversation index")
+		}
+		raw, e := a.aead.Open(nil, nil, enc, tag)
+		if e != nil || !hmac.Equal(a.tag(string(raw))[:12], tag) {
+			t.Fatal("invalid conversation index")
+		}
+		ids[model.ID(raw)] = true
+		clear(raw)
+	}
+	if rows.Err() != nil || rows.Close() != nil {
+		t.Fatal("incomplete conversation index")
+	}
+	prefixed, overlap, joined, records := 0, 0, 0, 0
+	opaqueDirect, opaqueGroup, unknown, opaqueRows := 0, 0, 0, 0
+	for id := range ids {
+		if !validID(model.ID(strings.TrimPrefix(id.String(), "u"))) {
+			switch {
+			case strings.HasPrefix(id.String(), "u"):
+				opaqueDirect++
+			case strings.HasPrefix(id.String(), "g"):
+				opaqueGroup++
+			default:
+				unknown++
+			}
+			var n int
+			if err := a.reader().QueryRowContext(ctx, "SELECT count(*) FROM history WHERE thread=?", a.tag(id.String())[:12]).Scan(&n); err != nil {
+				t.Fatal("cannot count unresolved history")
+			}
+			opaqueRows += n
+		}
+		bare := id.StripGroupPrefix()
+		if bare == id.String() || !validID(model.ID(bare)) {
+			continue
+		}
+		prefixed++
+		if ids[model.ID(bare)] {
+			overlap++
+		}
+		if _, member := memberships[bare]; member {
+			joined++
+		}
+		var n int
+		if err := a.reader().QueryRowContext(ctx, "SELECT count(*) FROM history WHERE thread=?", a.tag(id.String())[:12]).Scan(&n); err != nil {
+			t.Fatal("cannot count group history")
+		}
+		records += n
+	}
+	t.Logf("group keys: prefixed=%d shared_with_bare=%d current_member=%d rows_in_prefixed=%d", prefixed, overlap, joined, records)
+	t.Logf("keys skipped by directory: direct=%d group=%d other=%d rows=%d", opaqueDirect, opaqueGroup, unknown, opaqueRows)
+	var opaque []string
+	for id := range ids {
+		if strings.HasPrefix(id.String(), "u") && !validID(id[1:]) && len(id) > 1 && len(id) <= 128 {
+			opaque = append(opaque, id.String()[1:])
+		}
+	}
+	api := NewZaloTransferAPI(c)
+	users, resolveErr := api.ResolveGlobalUserIDs(ctx, opaque)
+	valid, separate := 0, 0
+	for _, global := range opaque {
+		if pc := users[global]; validID(pc) {
+			valid++
+			if ids[model.ID("u"+pc.String())] {
+				separate++
+			}
+		}
+	}
+	t.Logf("user mapping: ok=%t requested=%d valid=%d both_keys=%d", resolveErr == nil, len(opaque), valid, separate)
+	pending := make(map[string]string)
+	groupCount, groupMatched, trimmed := 0, 0, 0
+	observeGroup := func(g model.GroupInfo) bool {
+		var item struct {
+			GlobalID model.ID `json:"globalId"`
+		}
+		if json.Unmarshal(g.Raw, &item) != nil || item.GlobalID == "" {
+			return false
+		}
+		groupCount++
+		if ids["g"+item.GlobalID] {
+			groupMatched++
+		} else if ids[model.ID("g"+item.GlobalID.StripGroupPrefix())] {
+			trimmed++
+		}
+		return true
+	}
+	for k, g := range memberships {
+		if !observeGroup(g) && len(pending) < 40 {
+			pending[k] = "0"
+		}
+	}
+	if len(pending) > 0 {
+		info, err := c.Group.GetMultiInfoV2(ctx, pending)
+		if err != nil {
+			t.Log("could not load sample group metadata")
+		}
+		for _, g := range info {
+			observeGroup(g)
+		}
+	}
+	t.Logf("group directory=%d sample_requested=%d global_ids=%d matched=%d legacy_trimmed=%d", len(memberships), len(pending), groupCount, groupMatched, trimmed)
+	if os.Getenv("LIVE_VERIFY_GROUP_DIRECTORY") == "1" {
+		all, err := api.globalGroupDirectory(ctx)
+		matched := 0
+		for global := range all {
+			if ids[model.ID("g"+global)] {
+				matched++
+			}
+		}
+		t.Logf("full group directory available=%t mapped=%d still_pending=%d", err == nil, len(all), matched)
+	}
+	if pins, err := c.Conv.ListPinned(ctx); err == nil {
+		var list struct{ Conversations []string }
+		decoded := json.Unmarshal(decodeObject(pins), &list) == nil && list.Conversations != nil
+		missing, legacy, direct, group, cloud, unknownPrefix, rawUID := 0, 0, 0, 0, 0, 0, 0
+		pagesOK, boards, topics, targets, jumps := 0, 0, 0, 0, 0
+		for _, key := range list.Conversations {
+			if len(key) < 2 {
+				continue
+			}
+			normal := model.ID("u" + key[1:])
+			if key[0] == 'g' {
+				group++
+				normal = model.ID(key[1:])
+			} else {
+				direct++
+				if key[0] != 'u' {
+					unknownPrefix++
+				}
+				if validID(model.ID(key)) {
+					rawUID++
+				}
+				if isCloudOfMeThread(c, normal) {
+					cloud++
+				}
+			}
+			if !ids[normal] {
+				missing++
+			}
+			if page, e := a.page(ctx, normal, inbox.Message{}); e == nil && len(page) > 0 {
+				pagesOK++
+			}
+			if key[0] == 'u' && !isCloudOfMeThread(c, normal) && validID(normal[1:]) && boards < 10 {
+				if raw, e := c.Board.ListFriendBoard(ctx, resolveDirectPeer(c, normal), 0); e == nil {
+					if items, _, ok := decodePins(raw); ok {
+						boards++
+						for _, p := range items {
+							topics++
+							if p.ID == "" {
+								continue
+							}
+							targets++
+							if _, e := a.around(ctx, normal, p.ID); e == nil {
+								jumps++
+							}
+						}
+					}
+				}
+			}
+			if key[0] == 'g' && ids[model.ID(key)] {
+				legacy++
+			}
+		}
+		t.Logf("pinned conversations decoded=%t direct=%d group=%d unindexed=%d legacy_groups=%d cloud=%d non_u=%d numeric=%d", decoded, direct, group, missing, legacy, cloud, unknownPrefix, rawUID)
+		t.Logf("pinned chats with readable first page=%d other_direct_boards=%d topics=%d message_targets=%d jumpable=%d", pagesOK, boards, topics, targets, jumps)
+	}
+	uid := cloudOfMeUID(c)
+	if raw, err := c.Profile.EncryptGID(ctx, []model.ID{uid}); err == nil {
+		var mapped map[string]model.ID
+		decoded := json.Unmarshal(decodeObject(raw), &mapped) == nil
+		global := mapped[uid.String()]
+		roundTrip := false
+		if global != "" {
+			users, e := (&zaloTransferAPI{c: c}).ResolveGlobalUserIDs(ctx, []string{global.String()})
+			roundTrip = e == nil && users[global.String()] == uid
+			var count, matched int
+			if a.reader().QueryRowContext(ctx, "SELECT COUNT(*), COUNT(*) FILTER (WHERE EXISTS(SELECT 1 FROM history h WHERE h.thread=? AND h.mid=old.mid AND h.hidden=0)) FROM history old WHERE old.thread=? AND old.hidden=0", a.tag(("u" + uid).String())[:12], a.tag(("u" + global).String())[:12]).Scan(&count, &matched) == nil {
+				t.Logf("My Documents legacy visible=%d same_primary_id=%d", count, matched)
+			}
+		}
+		t.Logf("My Documents partition: decoded=%t mappings=%d mapping=%t distinct=%t round_trip=%t separate_archive=%t", decoded, len(mapped), global != "", global != "" && global != uid, roundTrip, global != "" && global != uid && ids[model.ID("u"+global.String())])
+	} else {
+		f := classifyAuthError(err)
+		t.Logf("My Documents mapping failed category=%s service=%d code=%d", f.Kind, f.ServiceCode, f.ErrorCode)
 	}
 }
 

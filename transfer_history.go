@@ -64,6 +64,17 @@ func transferFailureStep(detail string) string {
 		{"mobile syncmsgmb transfer_error", "syncmsgmb/transfer_error"},
 		{"mobile transfer_error", "transfer_sync2/transfer_error"},
 		{"GetCrossDB failed", "get_crossdb"},
+		{"missing encrypted_key for session", "V1 · thiếu thông tin khóa phiên"},
+		{"invalid base64 encrypted key", "V1 · thông tin khóa phiên không hợp lệ"},
+		{"RSA key unwrap failed", "V1 · không mở được khóa phiên"},
+		{"unwrapped key length invalid", "V1 · độ dài khóa phiên không hợp lệ"},
+		{"chunk decryption or account/session verification failed", "V1 · không xác thực được gói dữ liệu"},
+		{"resolve user partitions failed", "V2 · tra cứu mã người dùng"},
+		{"resolve My Documents partition failed", "V2 · tra cứu My Documents"},
+		{"resolve group partitions failed", "V2 · tra cứu mã nhóm"},
+		{"unresolved direct partition", "V2 · chưa xác định được hội thoại"},
+		{"unanswered message partitions", "V2 · thiếu dữ liệu hội thoại"},
+		{"incomplete Sync V2 transfer", "V2 · thiếu gói dữ liệu"},
 	} {
 		if strings.HasPrefix(detail, step.prefix) || detail == step.stage {
 			return step.stage

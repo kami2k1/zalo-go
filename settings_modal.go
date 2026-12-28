@@ -2745,7 +2745,7 @@ func (s *settingsModalState) drawTabSync(x, y, w, clipTop, clipBot int) int {
 	}
 	var activeSnap TransferSnapshot
 	if mgr := existingPhoneTransferForNetwork(online); mgr != nil {
-		activeSnap = mgr.Snapshot()
+		activeSnap = mgr.presentationSnapshot()
 		if activeSnap.State != TransferIdle || activeSnap.RecoveryPending || activeSnap.DisposePending {
 			bannerH := 40
 			bg := p.infoBg
@@ -2812,7 +2812,7 @@ func (s *settingsModalState) drawTabSync(x, y, w, clipTop, clipBot int) int {
 				if m == nil {
 					return
 				}
-				snap := m.Snapshot()
+				snap := m.presentationSnapshot()
 				closeSettingsModal()
 				if isActiveTransferState(snap.State) || snap.CanRetryAck || snap.DisposePending || snap.RecoveryPending {
 					if backup != (snap.Mode == ModePCBackupUpload) {

@@ -15,8 +15,9 @@ import (
 )
 
 type cloudCheckpoint struct {
-	id   model.ID
-	next cloudCursor
+	id     model.ID
+	next   cloudCursor
+	direct bool
 }
 
 func validCheckpointMID(mid string) bool {
@@ -37,6 +38,9 @@ func (a *archive) writeCheckpoint(tx *sql.Tx, c cloudCheckpoint) error {
 	if !validID(groupID) {
 		return errors.New("invalid checkpoint group")
 	}
+	if c.direct {
+		groupID = "u" + groupID
+	}
 	key := a.checkpointKey(groupID)
 	if c.next.mid == "" {
 		_, err := tx.Exec("DELETE FROM preferences WHERE k=?", key)
@@ -55,6 +59,20 @@ func (a *archive) writeCheckpoint(tx *sql.Tx, c cloudCheckpoint) error {
 	return err
 }
 func (a *archive) resumeCloud(ctx context.Context, id model.ID) (cloudCursor, error) {
+	return a.readCloudCheckpoint(ctx, id, false)
+}
+
+// Keep the direct and group namespaces disjoint even if the server gives
+// both conversations the same numeric ID. Existing group keys are unchanged.
+func (a *archive) resumeDirectCloud(ctx context.Context, id model.ID) (cloudCursor, error) {
+	bare, direct := cloudTargetID(id)
+	if !direct || !validID(bare) {
+		return cloudCursor{}, errors.New("invalid direct cloud conversation")
+	}
+	return a.readCloudCheckpoint(ctx, bare, true)
+}
+
+func (a *archive) readCloudCheckpoint(ctx context.Context, id model.ID, direct bool) (cloudCursor, error) {
 	if a == nil || a.db == nil || a.aead == nil {
 		return cloudCursor{}, errors.New("invalid archive")
 	}
@@ -64,6 +82,9 @@ func (a *archive) resumeCloud(ctx context.Context, id model.ID) (cloudCursor, er
 	}
 	if err := ctx.Err(); err != nil {
 		return cloudCursor{}, err
+	}
+	if direct {
+		groupID = "u" + groupID
 	}
 	key := a.checkpointKey(groupID)
 	var enc []byte

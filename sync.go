@@ -60,6 +60,12 @@ type aiControlPush struct {
 const (
 	maxSyncEventPayload = 256 << 10
 	maxEchoHistory      = 512
+	// Cloud pages may contain records that are intentionally filtered locally
+	// (E2EE, undo, deleted, or a stale target).  Keep following a changed
+	// cursor so an older visible page is not mistaken for the end of history.
+	// The request context still bounds total time, and a repeated cursor stops
+	// immediately below.
+	maxCloudOlderHops = 4
 )
 
 var (
@@ -1538,6 +1544,9 @@ func (n *network) fetch() {
 		defer stop()
 		older := before.ID != ""
 		deliver := func(r syncResult) {
+			if !r.cached && len(r.history) > 0 && ctx.Err() == nil {
+				r.history = n.resolveHistorySenders(ctx, id, r.history)
+			}
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return
 			}
@@ -1566,18 +1575,33 @@ func (n *network) fetch() {
 				}
 			}
 		}
-		cloudSupported, isOA := isCloudHistorySupported(n.c, id)
+		cloudSupported, useOAHistory := isCloudHistorySupported(n.c, id)
+		// My Documents uses the OA flag only on cloud history requests.
+		// Its pins are a friend board, just like a regular direct chat.
+		loadPins := func() {
+			if older || n.c == nil || n.c.Board == nil || ctx.Err() != nil ||
+				(useOAHistory && !isCloudOfMeThread(n.c, id)) {
+				return
+			}
+			var data json.RawMessage
+			var err error
+			if strings.HasPrefix(id.String(), "u") {
+				data, err = n.c.Board.ListFriendBoard(ctx, resolveDirectPeer(n.c, id), 0)
+			} else if cloudSupported {
+				data, err = n.c.Board.ListPins(ctx, id, 0)
+			} else {
+				return
+			}
+			if err == nil {
+				r.board, r.version, r.pinsOK = decodePins(data)
+			}
+		}
 		if !cloudSupported {
 			r.historyOK = !r.cacheError
 			if !older && len(r.history) < inbox.MaxPage {
 				r.reachedOldest = true
 			}
-			if !older && n.c != nil && ctx.Err() == nil && strings.HasPrefix(id.String(), "u") {
-				peer := resolveDirectPeer(n.c, id)
-				if data, err := n.c.Board.ListFriendBoard(ctx, peer, 0); err == nil {
-					r.board, r.version, r.pinsOK = decodePins(data)
-				}
-			}
+			loadPins()
 			deliver(r)
 			return
 		}
@@ -1636,18 +1660,7 @@ func (n *network) fetch() {
 			} else {
 				r.historyOK = !r.cacheError
 			}
-			if !isOA && ctx.Err() == nil {
-				var data json.RawMessage
-				var e error
-				if strings.HasPrefix(id.String(), "u") {
-					data, e = n.c.Board.ListFriendBoard(ctx, model.ID(strings.TrimPrefix(id.String(), "u")), 0)
-				} else {
-					data, e = n.c.Board.ListPins(ctx, id, 0)
-				}
-				if e == nil {
-					r.board, r.version, r.pinsOK = decodePins(data)
-				}
-			}
+			loadPins()
 			deliver(r)
 			return
 		}
@@ -1706,7 +1719,7 @@ func (n *network) fetch() {
 		var fetched []inbox.Message
 		var cloudErr error
 		exhausted := false
-		for hop := 0; hop < 2; hop++ {
+		for hop := 0; hop < maxCloudOlderHops; hop++ {
 			req, cancel := context.WithTimeout(ctx, 10*time.Second)
 			batch, err := fetchCloudHistoryPage(req, n.c, id, cur, localIDs)
 			cancel()
@@ -2816,12 +2829,7 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		_, err := c.Conv.UpdatePinnedV2(ctx, []string{id.String()}, action)
 		return "", err
 	case "pin":
-		msg := model.Message{MsgID: model.ID(m.ID), UIDFrom: model.ID(m.UID), CliMsgID: m.ClientID, SenderName: m.Sender, Content: m.Text, MsgType: model.MsgTypeText}
-		if op.direct {
-			_, err := c.Board.PinDirectTextMessage(ctx, resolveDirectPeer(c, op.id), msg, op.version)
-			return "", err
-		}
-		_, err := c.Board.PinTextMessage(ctx, op.id, msg)
+		_, err := pinBoardMessage(ctx, c, inbox.Row{ID: op.id, Direct: op.direct}, m, op.version)
 		return "", err
 	case "unpin":
 		if op.direct {
@@ -2873,17 +2881,20 @@ func loadPinned(ctx context.Context, c *zalo.Client, s *inbox.Store, overrides m
 		return
 	}
 	var env struct{ Conversations []string }
-	if json.Unmarshal(decodeObject(data), &env) != nil {
+	if json.Unmarshal(decodeObject(data), &env) != nil || env.Conversations == nil {
 		return
 	}
 	for id := range overrides {
 		s.Pin(id, false)
 	}
 	for _, id := range env.Conversations {
+		if len(id) < 2 || !validID(model.ID(id[1:])) {
+			continue
+		}
 		if strings.HasPrefix(id, "g") {
 			s.Pin(model.ID(id), true)
-		} else if len(id) > 1 && id != "m1" {
-			s.Pin(model.ID("u"+id[1:]), true)
+		} else if strings.HasPrefix(id, "u") {
+			s.Pin(model.ID(id), true)
 		}
 	}
 }

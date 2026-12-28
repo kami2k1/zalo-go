@@ -26,10 +26,10 @@ func showBackupConfirmation(m *PhoneTransferManager) {
 	if n == nil || m == nil || !cfg.BackupEnabled || existingPhoneTransferForNetwork(n) != m {
 		return
 	}
-	if m.needsRecovery() && n.wg != nil {
+	if m.needsRecovery() && n.wg != nil && m.presentationSnapshot().historyView == 0 {
 		n.recoverPhoneTransfer(m)
 	}
-	snap := m.Snapshot()
+	snap := m.presentationSnapshot()
 	if isActiveTransferState(snap.State) || snap.CanRetryAck || snap.DisposePending || snap.RecoveryPending || snap.ErrorCode == TransferErrRecoveryRead {
 		openPhoneTransferStatusSheet(m)
 		return

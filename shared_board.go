@@ -1215,8 +1215,16 @@ func boardThreadName(i int) string {
 // boardWrite confirms and executes a board mutation, surfacing exact Zalo PC
 // permission/version error messages while still failing closed on network errors.
 func boardWrite(d *deskSheet, title, detail string, act func(context.Context, *zalo.Client) error, after func()) {
+	boardWriteIf(d, title, detail, nil, act, after)
+}
+
+func boardWriteIf(d *deskSheet, title, detail string, valid func() bool, act func(context.Context, *zalo.Client) error, after func()) {
+	owner := online
+	current := func() bool {
+		return sheet == d && online == owner && (owner == nil || !owner.closed.Load()) && (valid == nil || valid())
+	}
 	confirm(title, detail, func() {
-		if sheet != d {
+		if !current() {
 			return
 		}
 		d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
@@ -1224,12 +1232,17 @@ func boardWrite(d *deskSheet, title, detail string, act func(context.Context, *z
 			if err != nil {
 				if msg := boardErrorMessage(err, ""); msg != "" {
 					return func() {
-						d.status = msg
+						if current() {
+							d.status = msg
+						}
 					}, nil
 				}
 				return nil, err
 			}
 			return func() {
+				if !current() {
+					return
+				}
 				dismissSheet()
 				notice("Đã cập nhật")
 				if after != nil {
@@ -1240,8 +1253,17 @@ func boardWrite(d *deskSheet, title, detail string, act func(context.Context, *z
 	})
 }
 
-// pinBoardMessage pins either a plain text message (via PinTextMessage / PinDirectTextMessage)
-// or a non-text/media/link message (via CreateTopicV2 / CreateFriendBoard CORE-0036).
+// The PC message menu excludes MY_CLOUD and official accounts. Their
+// conversation-level pin setting is independent of message board actions.
+func canWriteMessageBoard(c *zalo.Client, r inbox.Row) bool {
+	if r.Left || r.Blocked {
+		return false
+	}
+	return !r.Direct || !r.IsOA && !isCloudOfMeThread(c, resolveDirectPeer(c, r.ID))
+}
+
+// pinBoardMessage keeps the original server and client IDs and media type.
+// The core serializes the PC CLI_MSG_TYPE_* and nested friend-board params.
 func pinBoardMessage(ctx context.Context, c *zalo.Client, r inbox.Row, m inbox.Message, version int64) (json.RawMessage, error) {
 	if c == nil || c.Board == nil {
 		return nil, errors.New("zalo: board service is unavailable")
@@ -1249,95 +1271,63 @@ func pinBoardMessage(ctx context.Context, c *zalo.Client, r inbox.Row, m inbox.M
 	if r.Left {
 		return nil, &zalo.APIError{ErrorCode: boardErrNotMember, Message: "left group"}
 	}
+	if !canWriteMessageBoard(c, r) {
+		return nil, &zalo.APIError{ErrorCode: boardErrNotAllow, Message: "unsupported conversation"}
+	}
 	if !r.Direct {
-		role := fetchBoardGroupRole(ctx, c, r.ID)
+		// Like the menu, check the cached role without another group-info
+		// request on every pin. The server enforces current permissions.
+		role := boardCachedRole(r.ID)
 		if role.Loaded && !computeBoardPermissions(true, r.Left, c.SelfID(), role, boardTopic{Kind: topicKindMessage}).CanPin {
 			return nil, &zalo.APIError{ErrorCode: boardErrNotAllow, Message: "setTopicOnly"}
 		}
 	}
-	if m.ID == "" || m.ClientID == "" || m.Recalled {
+	if m.ID == "" || m.ID == "0" || m.ClientID == "" || m.Recalled || m.Transient || isMessageExpired(m, time.Now().UnixMilli()) {
 		return nil, errors.New("zalo: invalid message to pin")
 	}
 	sender := model.ID(m.UID)
-	if sender == "" || sender == "0" {
-		if m.Self {
-			sender = c.SelfID()
-		}
+	if m.Self && (sender == "" || sender == "0") {
+		sender = c.SelfID()
 	}
 	if !validID(sender) {
 		return nil, errors.New("zalo: original sender is unknown")
 	}
-	kind := m.Kind()
-	if kind == "" {
-		kind = model.MsgTypeText
-	}
-	title := strings.TrimSpace(m.Text)
-	if title == "" {
-		title = m.Card().Title
-	}
-	if title == "" {
-		title = "Tin nhắn"
-	}
+	x := m.Details()
+	kind := x.Kind(m)
+	msg := model.Message{MsgID: model.ID(m.ID), CliMsgID: m.ClientID, UIDFrom: sender, SenderName: m.Sender, MsgType: kind, RawContent: x.Payload}
 	if kind == model.MsgTypeText {
-		msg := model.Message{
-			MsgID:      model.ID(m.ID),
-			UIDFrom:    sender,
-			CliMsgID:   m.ClientID,
-			SenderName: m.Sender,
-			Content:    title,
-			MsgType:    model.MsgTypeText,
+		msg.Content = m.Text
+	} else {
+		card := x.Card(m)
+		raw := boardObject(x.Payload)
+		attachment := &model.Attachment{
+			Title: field(raw, "title"), Description: card.Description,
+			Thumb: card.Thumbnail, Href: card.URL, Action: card.Action, Raw: x.Payload,
 		}
-		if r.Direct {
-			peer := model.ID(strings.TrimPrefix(r.ID.String(), "u"))
-			return c.Board.PinDirectTextMessage(ctx, peer, msg, max(0, version))
+		if attachment.Thumb == "" {
+			attachment.Thumb = field(raw, "thumbUrl", "normalUrl", "oriUrl")
 		}
-		return c.Board.PinTextMessage(ctx, r.ID, msg)
-	}
-	params := map[string]any{
-		"global_msg_id": m.ID,
-		"client_msg_id": m.ClientID,
-		"senderUid":     sender,
-		"senderName":    m.Sender,
-		"title":         title,
-		"msg_type":      kind.CliMsgType(),
-	}
-	if card := m.Card(); card.Thumbnail != "" {
-		params["thumb"] = card.Thumbnail
+		if attachment.Title == "" {
+			switch kind {
+			case model.MsgTypeFile:
+				attachment.Title = card.FileName
+			case model.MsgTypeLocation:
+				attachment.Title = field(raw, "desc", "description", "address")
+			case model.MsgTypeContact, model.MsgTypeLink:
+				attachment.Title = card.Title
+			}
+		}
+		if params := raw["params"]; len(params) > 0 && string(params) != "null" {
+			if json.Unmarshal(params, &attachment.Params) != nil {
+				attachment.Params = string(params)
+			}
+		}
+		msg.Attachment = attachment
 	}
 	if r.Direct {
-		peer := model.ID(strings.TrimPrefix(r.ID.String(), "u"))
-		topic := map[string]any{
-			"type":      topicKindMessage,
-			"color":     boardDefaultColor,
-			"emoji":     "",
-			"startTime": -1,
-			"duration":  -1,
-			"repeat":    repeatNone,
-			"params":    params,
-		}
-		return c.Board.CreateFriendBoard(ctx, map[string]any{
-			"conversationId": peer,
-			"version":        max(0, version),
-			"topic":          topic,
-		})
+		return c.Board.PinDirectMessage(ctx, resolveDirectPeer(c, r.ID), msg, max(0, version))
 	}
-	encodedParams, err := json.Marshal(params)
-	if err != nil {
-		return nil, err
-	}
-	return c.Board.CreateTopicV2(ctx, map[string]any{
-		"grid":      r.ID.StripGroupPrefix(),
-		"type":      topicKindMessage,
-		"color":     boardDefaultColor,
-		"emoji":     "",
-		"startTime": -1,
-		"duration":  -1,
-		"params":    string(encodedParams),
-		"pinAct":    1,
-		"repeat":    repeatNone,
-		"src":       0,
-		"imei":      c.Session().IMEI,
-	})
+	return c.Board.PinMessage(ctx, r.ID, msg)
 }
 
 // buildGroupTopicPayload constructs the exact Zalo PC wire payload for CreateTopicV2 / UpdateTopicV2.
@@ -1577,6 +1567,7 @@ func syncMessageCardTopic(m *inbox.Message, x inbox.Extra, t boardTopic, removed
 // updates the per-thread board cache, syncs matching timeline cards, refreshes
 // any open board/pin/detail sheet for that conversation, and schedules pin sync.
 func handleBoardUpdate(v event.BoardUpdate) bool {
+	act := strings.ToLower(strings.TrimSpace(v.Action))
 	threadID := v.GroupID
 	var parsed boardTopic
 	hasTopic := false
@@ -1586,10 +1577,24 @@ func handleBoardUpdate(v event.BoardUpdate) bool {
 			if inner := boardObject(root["data"]); inner != nil {
 				root = inner
 			}
+			if act == "pin_force_sync" {
+				// A zero-length list invalidates all direct boards. Other chats
+				// are fetched on open, so only refresh the active one here.
+				var ids []model.ID
+				if json.Unmarshal(root["conversationIds"], &ids) != nil || ids == nil || groups == nil ||
+					selected < 0 || selected >= len(groups.rows) || !groups.rows[selected].Direct {
+					return false
+				}
+				current := groups.rows[selected].ID
+				if len(ids) > 0 && !slices.Contains(ids, model.ID(strings.TrimPrefix(current.String(), "u"))) {
+					return false
+				}
+				threadID = current
+			}
 			if threadID == "" {
 				if gid := field(root, "groupId", "grid", "group_id"); validID(model.ID(gid)) {
 					threadID = model.ID(gid)
-				} else if uid := field(root, "toUid", "uid"); validID(model.ID(uid)) {
+				} else if uid := field(root, "conversationId", "toUid", "uid"); validID(model.ID(uid)) {
 					threadID = model.ID("u" + uid)
 				}
 			}
@@ -1604,7 +1609,6 @@ func handleBoardUpdate(v event.BoardUpdate) bool {
 		parsed = boardTopic{ID: v.TopicID, Kind: -1}
 		hasTopic = true
 	}
-	act := strings.ToLower(strings.TrimSpace(v.Action))
 	removed := strings.Contains(act, "remove") || strings.Contains(act, "delete")
 	if removed {
 		parsed.Deleted = true
@@ -1626,7 +1630,8 @@ func handleBoardUpdate(v event.BoardUpdate) bool {
 		}
 		active := boardLive.active
 		boardLive.mu.Unlock()
-		if active != nil && active.sheet == sheet && boardNormalizeThread(active.thread) == boardNormalizeThread(threadID) {
+		if active != nil && active.sheet == sheet && boardNormalizeThread(active.thread) == boardNormalizeThread(threadID) &&
+			groups != nil && active.slot >= 0 && active.slot < len(groups.rows) && groups.rows[active.slot].ID == active.thread {
 			switch active.kind {
 			case "home":
 				boardHomeTab(active.slot, active.tab)
@@ -1686,19 +1691,55 @@ func decodePins(raw json.RawMessage) ([]inbox.Message, int64, bool) {
 	}
 	var pins []inbox.Message
 	for _, t := range topics {
-		m := inbox.Message{Text: t.Title, Sender: t.Sender, Pinned: true}
-		if t.Kind == topicKindMessage {
-			m.ID = t.Message
-			m.TopicID = t.ID.String()
-		} else if validID(t.ID) {
-			m.TopicID = t.ID.String()
-		}
-		pins = append(pins, m)
+		pins = append(pins, pinnedTopicItem(t))
 		if len(pins) >= 50 {
 			break
 		}
 	}
 	return pins, max(0, v), true
+}
+
+// Keep a topic's identity separate from the message it points to. In
+// particular, a missing global ID is recoverable by (client ID, sender).
+func pinnedTopicItem(t boardTopic) inbox.Message {
+	m := inbox.Message{Text: t.Title, Sender: t.Sender, TopicID: t.ID.String(), Pinned: true}
+	if t.Kind == topicKindMessage {
+		if t.Message != "0" {
+			m.ID = t.Message
+		}
+		m.ClientID = field(t.Params, "client_msg_id", "cliMsgId")
+		m.UID = field(t.Params, "senderUid")
+		return m
+	}
+	var kind model.MsgType
+	switch t.pinTopicType() {
+	case topicKindPoll:
+		kind = inbox.MsgTypePoll
+	case topicKindReminder:
+		kind = inbox.MsgTypeReminder
+	case topicKindLink:
+		kind = model.MsgTypeLink
+	default:
+		kind = inbox.MsgTypeNotePin
+	}
+	payload, _ := json.Marshal(t.Raw)
+	m.Extra = inbox.Extra{Version: 1, Type: kind, Payload: payload}.Encode()
+	return m
+}
+
+func pinnedTopicType(m inbox.Message) int {
+	switch m.Details().Type {
+	case inbox.MsgTypePoll:
+		return topicKindPoll
+	case inbox.MsgTypeReminder, inbox.MsgTypeReminderDone:
+		return topicKindReminder
+	case inbox.MsgTypeNotePin:
+		return topicKindNote
+	case model.MsgTypeLink:
+		return topicKindLink
+	default:
+		return topicKindMessage
+	}
 }
 
 func setActiveBoardView(v *boardOpenView) {
@@ -2526,6 +2567,9 @@ func fetchMissingMessagePage(ctx context.Context, c *zalo.Client, id model.ID, m
 }
 
 type pinList struct {
+	thread   model.ID
+	owner    *network
+	view     *groupView
 	topics   []boardTopic
 	version  int64
 	role     boardGroupRole
@@ -2536,7 +2580,7 @@ func fetchPinTopics(ctx context.Context, c *zalo.Client, r inbox.Row) ([]boardTo
 	var raw json.RawMessage
 	var err error
 	if r.Direct {
-		raw, err = c.Board.ListFriendBoard(ctx, model.ID(strings.TrimPrefix(r.ID.String(), "u")), 0)
+		raw, err = c.Board.ListFriendBoard(ctx, resolveDirectPeer(c, r.ID), 0)
 	} else {
 		raw, err = c.Board.ListPins(ctx, r.ID, 0)
 	}
@@ -2583,9 +2627,9 @@ func unpinGroupTopicWithRetry(ctx context.Context, c *zalo.Client, groupID model
 	if err != nil {
 		return err
 	}
-	_, version, ok := pinSnapshot(raw)
-	if !ok {
-		return errors.New("missing pin snapshot")
+	current, version, ok := pinSnapshot(raw)
+	if !ok || version < 0 || !pinSliceContains(current, t) {
+		return errors.New("missing pin or board version")
 	}
 	ref := buildPinTopicRef(t)
 	call := func(v int64) error {
@@ -2603,7 +2647,7 @@ func unpinGroupTopicWithRetry(ctx context.Context, c *zalo.Client, groupID model
 		if e2 != nil {
 			return err
 		}
-		if _, v2, ok2 := pinSnapshot(raw2); ok2 {
+		if fresh, v2, ok2 := pinSnapshot(raw2); ok2 && v2 >= 0 && pinSliceContains(fresh, t) {
 			return call(v2)
 		}
 	}
@@ -2614,6 +2658,9 @@ func executePinMutation(ctx context.Context, c *zalo.Client, r inbox.Row, topics
 	if r.Left {
 		return &zalo.APIError{ErrorCode: boardErrNotMember, Message: "left group"}
 	}
+	if !canWriteMessageBoard(c, r) {
+		return &zalo.APIError{ErrorCode: boardErrNotAllow, Message: "unsupported conversation"}
+	}
 	if !r.Direct {
 		role := fetchBoardGroupRole(ctx, c, r.ID)
 		if role.Loaded && !computeBoardPermissions(true, r.Left, c.SelfID(), role, boardTopic{}).CanManagePins {
@@ -2623,6 +2670,9 @@ func executePinMutation(ctx context.Context, c *zalo.Client, r inbox.Row, topics
 	run := func(curTopics []boardTopic, curVer int64) error {
 		var refs []map[string]any
 		reorder := from >= 0 && to >= 0
+		if curVer < 0 || reorder && (from >= len(curTopics) || to >= len(curTopics)) {
+			return errors.New("missing pin or board version")
+		}
 		if reorder {
 			ordered := reorderPinSlice(curTopics, from, to)
 			for _, t := range ordered {
@@ -2636,11 +2686,11 @@ func executePinMutation(ctx context.Context, c *zalo.Client, r inbox.Row, topics
 			}
 		}
 		if len(refs) == 0 {
-			return nil
+			return errors.New("no matching pins")
 		}
 		if r.Direct {
 			payload := map[string]any{
-				"conversationId": strings.TrimPrefix(r.ID.String(), "u"),
+				"conversationId": resolveDirectPeer(c, r.ID),
 				"version":        curVer,
 				"topics":         refs,
 			}
@@ -2705,6 +2755,9 @@ func executePinMutation(ctx context.Context, c *zalo.Client, r inbox.Row, topics
 				remapped[j] = true
 			}
 		}
+		if len(remapped) != len(selectedKeys) {
+			return err
+		}
 		unpinSet = remapped
 		return run(fresh, freshVer)
 	}
@@ -2716,6 +2769,7 @@ func managePins(i int) {
 		return
 	}
 	r := groups.rows[i]
+	owner, view := online, groups
 	d := newSheet("Quản lý ghim", func() { boardHome(i) })
 	setActiveBoardView(&boardOpenView{sheet: d, slot: i, thread: r.ID, kind: "pins"})
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
@@ -2728,21 +2782,32 @@ func managePins(i int) {
 			role = fetchBoardGroupRole(ctx, c, r.ID)
 		}
 		return func() {
-			if sheet != d {
+			if sheet != d || owner != online || view != groups || i >= len(view.rows) || view.rows[i].ID != r.ID {
 				return
 			}
-			p := &pinList{topics: items, version: v, role: role, selected: map[int]bool{}}
+			p := &pinList{thread: r.ID, owner: owner, view: view, topics: items, version: v, role: role, selected: map[int]bool{}}
 			p.show(i, false)
 		}, nil
 	})
 }
 
+func (p *pinList) current(i int) bool {
+	return p != nil && groups != nil && groups == p.view && p.owner == online &&
+		i >= 0 && i < len(groups.rows) && groups.rows[i].ID == p.thread
+}
+
+func (p *pinList) afterChange(i int) {
+	if p.current(i) && selected == i {
+		boardChanged(i, func() { managePins(i) })
+	}
+}
+
 func (p *pinList) writable(i int) bool {
-	if groups == nil || i < 0 || i >= len(groups.rows) {
+	if !p.current(i) {
 		return false
 	}
 	r := groups.rows[i]
-	if p.version < 0 || r.Left {
+	if p.version < 0 || r.Left || r.Direct && !canManagePinnedTopics(r) {
 		return false
 	}
 	selfID := model.ID("")
@@ -2761,6 +2826,9 @@ func (p *pinList) writable(i int) bool {
 }
 
 func (p *pinList) show(i int, selecting bool) {
+	if !p.current(i) {
+		return
+	}
 	r := groups.rows[i]
 	back := func() { p.show(i, false) }
 	d := newSheet("Quản lý ghim", func() {
@@ -2855,17 +2923,17 @@ func (p *pinList) show(i int, selecting bool) {
 }
 
 func (p *pinList) reorder(d *deskSheet, i, from, to int, label string) {
-	if groups == nil || i < 0 || i >= len(groups.rows) {
+	if !p.writable(i) {
 		return
 	}
 	r := groups.rows[i]
-	boardWrite(d, label, boardThreadName(i), func(ctx context.Context, c *zalo.Client) error {
+	boardWriteIf(d, label, boardThreadName(i), func() bool { return p.current(i) && selected == i }, func(ctx context.Context, c *zalo.Client) error {
 		return executePinMutation(ctx, c, r, p.topics, p.version, from, to, nil)
-	}, func() { boardChanged(i, func() { managePins(i) }) })
+	}, func() { p.afterChange(i) })
 }
 
 func (p *pinList) unpinSelected(d *deskSheet, i int) {
-	if groups == nil || i < 0 || i >= len(groups.rows) {
+	if !p.writable(i) {
 		return
 	}
 	r := groups.rows[i]
@@ -2878,9 +2946,9 @@ func (p *pinList) unpinSelected(d *deskSheet, i int) {
 		label = "Bỏ ghim mục này?"
 	}
 	chosen := maps.Clone(p.selected)
-	boardWrite(d, label, boardThreadName(i), func(ctx context.Context, c *zalo.Client) error {
+	boardWriteIf(d, label, boardThreadName(i), func() bool { return p.current(i) && selected == i }, func(ctx context.Context, c *zalo.Client) error {
 		return executePinMutation(ctx, c, r, p.topics, p.version, -1, -1, chosen)
-	}, func() { boardChanged(i, func() { managePins(i) }) })
+	}, func() { p.afterChange(i) })
 }
 
 // Keep change() signature compatible for callers/tests referencing move-to-top or multi-unpin.

@@ -180,6 +180,24 @@ func fetchOffPageMessages(ctx context.Context, c *zalo.Client, id model.ID, mid 
 	if c == nil || id == "" || mid == "" {
 		return nil, -1, false
 	}
+	if _, direct := cloudTargetID(id); direct {
+		// A regular direct chat has no PC cloud history. SendToMe uses
+		// the dedicated OA wire flag and never a group history request.
+		if !isCloudOfMeThread(c, id) {
+			return nil, -1, false
+		}
+		b, err := fetchCloudRangeV2(ctx, c, nil, id, mid, true, nil)
+		if err != nil {
+			return nil, -1, false
+		}
+		page := mergeHistory(b.messages, nil)
+		for j, m := range page {
+			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, time.Now().UnixMilli()) {
+				return page, j, true
+			}
+		}
+		return nil, -1, false
+	}
 	var raw json.RawMessage
 	var err error
 	raw, err = c.Cloud.RangeGetV2(ctx, map[string]any{
@@ -250,7 +268,7 @@ func jumpToMessage(slot int, id model.ID, mid, fallback string) {
 		return
 	}
 	row := groups.rows[slot]
-	if online.c == nil || row.Direct || row.Left || !validID(model.ID(mid)) {
+	if online.c == nil || (row.Direct && !isCloudOfMeThread(online.c, row.ID)) || row.Left || !validID(model.ID(mid)) {
 		jumpMessage(slot, id, mid, fallback)
 		return
 	}
@@ -284,7 +302,7 @@ func jumpToMessage(slot int, id model.ID, mid, fallback string) {
 			groups.history = mergeHistory(groups.history, page)
 			groups.pageOffset = idx
 			groups.detached = true
-			groups.highlight(mid)
+			groups.highlight(page[idx].ID)
 		}, nil
 	})
 }

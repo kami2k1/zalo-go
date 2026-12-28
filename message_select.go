@@ -604,7 +604,11 @@ func (s *messageSelection) remove() {
 	if dst < len(people) && people[dst].name != "" {
 		targetName = people[dst].name
 	}
-	confirm("Xóa chỉ ở phía tôi", fmt.Sprintf("Xóa %d tin nhắn khỏi cuộc trò chuyện với %s ở phía bạn?", len(list), targetName), func() {
+	text := fmt.Sprintf("Xóa %d tin nhắn khỏi cuộc trò chuyện với %s ở phía bạn?", len(list), targetName)
+	if isCloudThread(s.thread) {
+		text = fmt.Sprintf("Bạn có muốn xóa %d tin nhắn đã chọn?", len(list))
+	}
+	confirm(messageDeleteLabel(s.thread), text, func() {
 		s.performBatch("delete", dst, list)
 	})
 }
@@ -833,7 +837,7 @@ func (s *messageSelection) performBatch(action string, dst int, list []inbox.Mes
 	}
 	title := "Chia sẻ"
 	if remove {
-		title = "Xóa chỉ ở phía tôi"
+		title = messageDeleteLabel(s.thread)
 		if action == "undo" {
 			title = "Thu hồi tin nhắn"
 		}

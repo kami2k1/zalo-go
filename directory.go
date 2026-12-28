@@ -173,6 +173,7 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 	raw, err := c.Group.ListV4(req)
 	stop()
 	index, ok := directory(raw)
+	authoritative := err == nil && ok
 	if err != nil || !ok {
 		index = make(map[string]model.GroupInfo)
 		for page := 1; page <= 100; page++ {
@@ -209,10 +210,21 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	transferGroups := make(map[string]model.ID, len(index))
+	rememberGroup := func(gid model.ID, info model.GroupInfo) {
+		if global := groupTransferID(info); global != "" {
+			if prior, exists := transferGroups[global]; exists && prior != gid {
+				authoritative = false
+				return
+			}
+			transferGroups[global] = gid
+		}
+	}
 	pending := make([]string, 0, len(ids))
 	for _, id := range ids {
 		v := index[id]
 		gid := model.ID(id)
+		rememberGroup(gid, v)
 		if owner != nil {
 			owner.stageGroupPolicy(gid, v, epoch)
 		}
@@ -265,6 +277,9 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 			}
 			gid := normalizeGroupID(model.ID(id))
 			if gid != "" {
+				if _, requested := versions[gid.String()]; requested {
+					rememberGroup(gid, g)
+				}
 				avt := g.Avatar
 				if avt == "" {
 					avt = g.FullAvatar
@@ -278,6 +293,13 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 				if g.Type == 2 || len(memberAvts) > 0 {
 					s.SetGroupMeta(gid, g.Type == 2, memberAvts)
 				}
+			}
+		}
+	}
+	if authoritative && !missing && len(transferGroups) == len(index) && !slices.ContainsFunc(ids, func(id string) bool { return s.Left(model.ID(id)) }) {
+		if mgr := existingPhoneTransferForNetwork(owner); mgr != nil {
+			if api, ok := mgr.api.(*zaloTransferAPI); ok && api.c == c {
+				api.identityCache.rememberGroups(transferGroups)
 			}
 		}
 	}

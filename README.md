@@ -33,6 +33,12 @@ Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài ngu
 
 Nếu đồng bộ dừng ở 0 byte, chọn **Sao chép chẩn đoán** để xem các lệnh, thời điểm, mã trạng thái và bộ đếm. Xem [cách đọc tín hiệu và các giới hạn](https://github.com/kami2k1/zalo-go/blob/main/docs/DESKTOP-SYNC-CALL-REVIEW.md). V1 đọc được JSON và SQLite `ChatContent`. Container `$zdb/ZDB4` cần addon native x86 chính thức nên bản Go sẽ báo rõ và gợi ý thử V2. WASM cho V2 đã có sẵn trong repo.
 
+**Tin cũ và My Documents.** V1 tải gói sao lưu từ điện thoại. V2 lấy danh sách hội thoại rồi nhận tin theo từng lô. Ứng dụng kiểm tra các lô, lưu dữ liệu và gửi xác nhận. Trước khi báo thành công trên màn hình, ứng dụng còn cập nhật danh sách chat, trang tin đang mở và lịch sử My Documents. Tải lại phần hiển thị không gửi lại xác nhận đồng bộ.
+
+Khi đăng nhập, ứng dụng tự kiểm tra dữ liệu V2 từ các bản cũ. Nếu tin được lưu theo mã điện thoại thay vì mã hội thoại trên PC, ứng dụng sẽ ghép lại trong nền theo từng trang. Kho lớn có thể mất nhiều phút. Có thể đóng ứng dụng và mở lại để tiếp tục. Nhóm chưa xác minh được tư cách thành viên vẫn được giữ riêng. Quá trình này tôn trọng mốc xóa hội thoại và tin đã thu hồi.
+
+Ghim một **hội thoại** lên đầu danh sách và ghim một **tin nhắn** bên trong cuộc trò chuyện là hai thao tác độc lập. Trong My Documents, menu của tin nhắn có **Xóa** và không có **Thu hồi**.
+
 [Theo dõi lỗi V1/V2](https://github.com/kami2k1/zalo-go/issues/1) · [Theo dõi lỗi GetLastMsgs](https://github.com/kami2k1/zalo-api/issues/1)
 
 ## Đối chiếu với Zalo PC

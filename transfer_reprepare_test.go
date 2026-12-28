@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 
 	zalo "github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/event"
+	"github.com/kami2k1/zalo-api/model"
 )
 
 type configuredTransferAPI struct {
@@ -20,14 +22,22 @@ type configuredTransferAPI struct {
 
 func (a *configuredTransferAPI) PhoneSyncConfig() zalo.PhoneSyncConfig { return a.policy }
 
+type cloudPartitionAPI struct{ *mockTransferAPI }
+
+func (a *cloudPartitionAPI) SendToMePartition(_ context.Context, id model.ID) (string, error) {
+	if id != "9990001" {
+		return "", errors.New("wrong PC identity")
+	}
+	return "oneone/user-global-cloud", nil
+}
 func TestV2ConversationAddsSendToMePartition(t *testing.T) {
-	m := &PhoneTransferManager{sendToMeID: "u9990001"}
-	got := m.ensureSyncV2SendToMePartition([]string{"group/501", "oneone/42"})
-	if !slices.Equal(got, []string{"group/501", "oneone/42", "oneone/9990001"}) {
+	m := &PhoneTransferManager{sendToMeID: "u9990001", api: &cloudPartitionAPI{newMockTransferAPI()}}
+	got, err := m.ensureSyncV2SendToMePartition(t.Context(), []string{"group/501", "oneone/42"})
+	if err != nil || !slices.Equal(got, []string{"group/501", "oneone/42", "oneone/user-global-cloud"}) {
 		t.Fatalf("partitions=%v", got)
 	}
-	got = m.ensureSyncV2SendToMePartition([]string{"group/501", "oneone/u9990001"})
-	if len(got) != 2 {
+	got, err = m.ensureSyncV2SendToMePartition(t.Context(), []string{"group/501", "oneone/user-global-cloud"})
+	if err != nil || len(got) != 2 {
 		t.Fatalf("duplicate SendToMe partition: %v", got)
 	}
 }

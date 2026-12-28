@@ -46,7 +46,7 @@ func (m *PhoneTransferManager) acceptLoginTransfer(raw json.RawMessage, ts int64
 		return
 	}
 	m.mu.Lock()
-	if h.ts > m.loginHint.ts && !m.workerActive && !m.uiStartPending && !isActiveTransferState(m.state) {
+	if h.ts > m.loginHint.ts && !m.workerActive && !m.uiStartPending && !isActiveTransferState(m.state) && m.historyViewLocked(m.state) != transferViewPending {
 		m.loginHint = h
 	}
 	m.mu.Unlock()
@@ -74,7 +74,7 @@ func (n *network) presentLoginTransfer(now time.Time) bool {
 		m.mu.Unlock()
 		return false
 	}
-	if !h.valid(now) || m.workerActive || m.uiStartPending || isActiveTransferState(m.state) {
+	if !h.valid(now) || m.workerActive || m.uiStartPending || isActiveTransferState(m.state) || m.historyViewLocked(m.state) == transferViewPending {
 		m.loginHint = loginTransferHint{ts: h.ts}
 		m.mu.Unlock()
 		return false
@@ -136,8 +136,8 @@ func openPhoneProtocolSheet(m *PhoneTransferManager, source phoneSyncSource) {
 	if m == nil {
 		return
 	}
-	snap := m.Snapshot()
-	if isActiveTransferState(snap.State) || snap.RecoveryPending || snap.DisposePending || snap.CanRetryAck || snap.ErrorCode == TransferErrRecoveryRead {
+	snap := m.presentationSnapshot()
+	if snap.historyView != 0 || isActiveTransferState(snap.State) || snap.RecoveryPending || snap.DisposePending || snap.CanRetryAck || snap.ErrorCode == TransferErrRecoveryRead {
 		openPhoneTransferStatusSheet(m)
 		return
 	}

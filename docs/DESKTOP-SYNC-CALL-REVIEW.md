@@ -13,6 +13,16 @@
 
 ## Đối chiếu việc lưu dữ liệu và thử lại trên PC 26.12.20
 
+### Ghép lịch sử điện thoại với giao diện PC
+
+- V2 dùng mã toàn cục trong `oneone/…` và `group/…`. Để tìm người dùng, PC gửi mảng `noiseUids` cho `/api/gid/encrypt` và chuỗi JSON `globalUids` cho `/api/gid/decrypt`. Nhóm được ghép bằng `globalId` trong danh sách nhóm của tài khoản. Bản Go dùng khóa cục bộ `u<uid>` cho chat cá nhân và mã số cho nhóm. Không được bỏ ký tự đầu của một mã toàn cục chỉ vì nó bắt đầu bằng chữ u hoặc g.
+- Kiểm tra đủ chỉ số gói trước khi ghi mốc chờ xác nhận cuối. Nếu điện thoại cung cấp phạm vi hội thoại, đối chiếu danh sách đã yêu cầu với phân vùng hoặc phạm vi đã nhận. Với phiên cũ thiếu trường phạm vi, không thể kết luận từng hội thoại rỗng chỉ từ số gói. Lượt bị gián đoạn vẫn giữ các trang đã ghi.
+- Khi nâng cấp, chỉ ghép khóa cũ với đích đã xác minh trên đúng tài khoản. Mỗi trang được ghi trong một giao dịch. Nếu bị ngắt, lần mở sau tiếp tục từ các dòng còn lại. Bản đã xóa hoặc thu hồi được ưu tiên, bao gồm trường hợp thu hồi qua mã toàn cục. Không phát biên nhận đã đọc khi nạp lại lịch sử.
+- My Documents dùng mã SendToMe riêng của tài khoản. Lịch sử PC dùng `/api/cm/getrecentv2`, `getoldv2` và `rgetv2` với `isOA=1`. Mốc trang cũ được lưu riêng với nhóm trùng mã số. Bản chỉ có mã tin tạm được ghép với bản trên máy chủ khi cùng hội thoại, người gửi, mã máy khách, loại, nội dung và thời gian gần nhau.
+- Danh sách ghim hội thoại dùng `/api/pinconvers/list`. Dữ liệu ghim tin dùng `/api/friendboard/list` cho chat cá nhân và `/api/board/pin/list` cho nhóm. Kiểm thử thông thường dùng dữ liệu mẫu. Các kiểm tra tài khoản thật mặc định tắt và chỉ báo số liệu tổng.
+
+### Tiếp tục sau lỗi hoặc gián đoạn
+
 - Khi một yêu cầu nhiều hội thoại hết thời gian chờ gói, bản PC lọc phần chưa nhận trong `takeUndeliveredScopes` và dùng `rePrepare` trong `shared-worker`. Cấu hình `sync_re_prepare_max_rounds` nằm trong `sync_2_pc`, mặc định 0, tối đa 3. Bản Go chỉ lùi mốc sau khi gói đã được kiểm tra và ghi thành công. Với một đoạn đã nhận liên tục, PC hạ mốc kết thúc xuống trước đoạn đó và trừ số dòng đã dùng khỏi giới hạn truy vấn nếu có. Nếu phiên thử lại nhiều hội thoại đã nhận thêm dữ liệu nhưng vẫn thiếu gói, ứng dụng có thể tách phần còn thiếu để yêu cầu từng hội thoại. Khi thiếu bằng chứng, bản Go có thể tải lại phần trùng. Khóa hội thoại và mã tin ngăn ghi lặp. Phiên bị gián đoạn được đóng bằng WS 591 với lý do lỗi, trước khi WS 590 yêu cầu phần còn thiếu với mã phiên mới.
 - Khi điện thoại tạm nghỉ, `pauseBatchWait` và `resumeBatchWait` cho phép giữ thời gian chờ đã dùng. Mặc định `sync_keep_batch_wait_across_idle` bật. Thời gian chờ gói và thời gian đợi đánh thức được tính riêng. Trạng thái hoạt động lặp lại sau khi tiếp tục không tự kéo dài thời gian chờ gói.
 - Mỗi gói được ghi cùng mốc tiến độ trong một giao dịch SQLite. Nếu hết hạn giữa chừng thì các gói đã ghi vẫn xem được. Chỉ hiển thị thành công sau khi hoàn tất nhập và nhận xác nhận. Giới hạn dọn bộ nhớ đệm trước đây có thể bật cả khi người dùng chưa chọn. Bản mới mặc định giữ lịch sử và không dọn tin đã nhập từ điện thoại khi giới hạn bộ nhớ đệm đang bật. Người dùng vẫn có thể xóa cuộc trò chuyện. Những tin đã bị dọn trước đó chỉ lấy lại được nếu nguồn còn dữ liệu.

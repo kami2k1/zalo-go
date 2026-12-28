@@ -717,7 +717,12 @@ func runLive(c *zalo.Client) {
 		if online.archive != nil {
 			online.recoverPhoneTransfer(phoneTransferForNetwork(online))
 		}
-		wg.Go(func() { loadGroups(sessionCtx, curClient, s); loadPinned(sessionCtx, curClient, s, pins) })
+		sessionNetwork := online
+		wg.Go(func() {
+			loadGroups(sessionCtx, curClient, s)
+			loadPinned(sessionCtx, curClient, s, pins)
+			sessionNetwork.repairImportedThreads(sessionCtx, toolArch)
+		})
 		loop(sessionStop, false)
 
 		signOut := consumeSignOutMode(exitRequested)

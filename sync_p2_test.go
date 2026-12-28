@@ -48,6 +48,7 @@ func newSyncP2ConfiguredClient(t testing.TB, selfID, sendToMeID model.ID, policy
 			"profile":             "https://mock.invalid",
 			"conversation":        "https://mock.invalid",
 			"group_board":         "https://mock.invalid",
+			"friend_board":        "https://mock.invalid",
 			"file":                "https://mock.invalid",
 		},
 	}
@@ -344,7 +345,16 @@ func TestSyncP2CloudOfMeIsOA1AndUnifiedThread(t *testing.T) {
 
 	var routes []string
 	var payloads []map[string]any
+	var friendBoardCalls atomic.Int32
 	client := newSyncP2Client(t, "100", "999", func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/api/friendboard/list" {
+			p := decryptSyncP2QueryParams(t, req)
+			if req.Method != http.MethodGet || p["conversationId"] != "999" || p["version"] != float64(0) {
+				t.Error("wrong My Documents pin request")
+			}
+			friendBoardCalls.Add(1)
+			return syncP2JSONResp(req, 200, `{"error_code":0,"data":{"data":[{"id":"25","type":2,"params":{"global_msg_id":"9000","title":"Đã ghim"}}],"version":27}}`), nil
+		}
 		if !strings.HasPrefix(req.URL.Path, "/api/cm/") {
 			return syncP2JSONResp(req, 200, `{"error_code":0,"data":{}}`), nil
 		}
@@ -399,6 +409,9 @@ func TestSyncP2CloudOfMeIsOA1AndUnifiedThread(t *testing.T) {
 	// Open Cloud của tôi -> auto FetchRecentV2 with isOA=1.
 	online.schedule("u999")
 	settleSyncP2Fetch(t, online, wg)
+	if friendBoardCalls.Load() != 1 || len(groups.board) != 1 || groups.board[0].ID != "9000" || online.version != 27 {
+		t.Fatalf("My Documents board not loaded beside OA history: calls=%d pins=%v", friendBoardCalls.Load(), groups.board)
+	}
 	if len(groups.page) != 2 || groups.page[0].ID != "9002" || groups.page[1].ID != "9001" {
 		t.Fatalf("Cloud of Me open page mismatch: %+v", groups.page)
 	}
@@ -412,6 +425,9 @@ func TestSyncP2CloudOfMeIsOA1AndUnifiedThread(t *testing.T) {
 	settleSyncP2Fetch(t, online, wg)
 	if len(groups.page) != 3 || groups.page[2].ID != "9000" {
 		t.Fatalf("Cloud of Me FetchOldV2 page mismatch: %+v", groups.page)
+	}
+	if friendBoardCalls.Load() != 1 || len(groups.board) != 1 {
+		t.Fatal("paging older messages replaced or reloaded the board")
 	}
 	if len(routes) < 2 || routes[1] != "/api/cm/getoldv2" || payloads[1]["isOA"] != float64(1) {
 		t.Fatalf("Cloud of Me scroll-up did not call FetchOldV2 with isOA=1: routes=%v payloads=%+v", routes, payloads)

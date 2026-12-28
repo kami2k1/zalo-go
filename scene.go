@@ -281,7 +281,10 @@ func currentSyncV2Banner() syncV2BannerInfo {
 		return syncV2BannerInfo{}
 	}
 	if mgr := existingPhoneTransferForNetwork(online); mgr != nil {
-		snap := mgr.Snapshot()
+		snap := mgr.presentationSnapshot()
+		if snap.historyView == transferViewFailed && !mgr.BannerDismissed() {
+			return syncV2BannerInfo{active: true, label: snap.StatusLabel, kind: "transfer", tone: "error", cta: "Xem"}
+		}
 		if isActiveTransferState(snap.State) {
 			label, _, tone := transferActivityText(snap, mgr.IsMobileIdle())
 			cta := ""
