@@ -13,7 +13,7 @@ import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 
-ROUTE = re.compile(r'"(/api/[\w./-]+)')
+ROUTE = re.compile(r'["`](/api/[\w./-]+)')
 RECEIVER = re.compile(r"^func \(\w+ \*(\w+)\) (\w+)\(")
 NUMBER = r"(?:\d+(?:e\d+)?)"
 TABLE = re.compile(r'\b(?:commandId|CMD):\s*(' + NUMBER + r'),\s*(?:path|PATH):\s*"(/api/[\w./-]+)"')
@@ -139,6 +139,20 @@ def desktop_calls(path, startup=None):
         (688056, 688055, "aifeatures/voice2text", "lczR", "b", "a"),
         (364255, 364256, "banner/v1/info", "PLyl", "c", "a"),
     ]
+    # 26.12.20 moved the modules. As with the older renderer, a line
+    # number by itself never counts as evidence.
+    constants += [
+        (384503, 384499, "convlabel/manage/add", "OCRf", "b", "a"),
+        (384504, 384500, "convlabel/manage/update", "OCRf", "h", "g"),
+        (384505, 384501, "convlabel/manage/delete", "OCRf", "d", "c"),
+        (384506, 384502, "convlabel/manage/reorder", "OCRf", "f", "e"),
+        (768991, 768989, "conv/blocksharing/getConvers", "n06Z", "b", "a"),
+        (768992, 768990, "conv/blocksharing/updateConvers", "n06Z", "d", "c"),
+        (485768, 485766, "v1/emoji-status/resource-config", "Vjnf", "d", "c"),
+        (485769, 485767, "v1/emoji-status/friends", "Vjnf", "b", "a"),
+        (754371, 754370, "aifeatures/voice2text", "lczR", "b", "a"),
+        (396546, 396547, "banner/v1/info", "PLyl", "c", "a"),
+    ]
     lazy = startup.read_text(encoding="utf-8") if startup else ""
     for line, number, suffix, module, name, code in constants:
         route = "/api/" + suffix
@@ -152,6 +166,9 @@ def desktop_calls(path, startup=None):
         evidence[route].add(number)
         if module == "PLyl" and at(613696, '"PLyl"') and at(613794, "o.c") and at(613796, "_get(r, n, o.a)"):
             bind(route, "GET", cmd, "renderer:613794-613796")
+            continue
+        if module == "PLyl" and at(666319, '"PLyl"') and at(666417, "o.c") and at(666419, "_get(i, n, o.a)"):
+            bind(route, "GET", cmd, "renderer:666417-666419")
             continue
         for imported in re.finditer(r'(\w+)=\w+\("' + module + r'"\)', lazy):
             alias = re.escape(imported[1])
@@ -171,26 +188,42 @@ def desktop_calls(path, startup=None):
         (598354, 598378, "login/loginByPasswv2", "POST", "11176"),
         (600970, 600979, "social/profile/updatelang", "GET", "11289"),
         (601114, 601115, "setting/rating", "GET", "12110"),
+        (650278, 650302, "login/loginByPasswv2", "POST", "11176"),
+        (652895, 652904, "social/profile/updatelang", "GET", "11289"),
+        (653039, 653040, "setting/rating", "GET", "12110"),
     ]:
         route = "/api/" + suffix
         if at(line, route) and at(stop, "._" + verb.lower() + "(") and at(stop, cmd):
             bind(route, verb, cmd, f"renderer:{line}-{stop}")
 
-    if at(599093, "/gif?") and at(599100, "this._post(E,"):
-        for line, service in [(599088, "group"), (599089, "message")]:
-            num = re.search(r"v = (\d+)", span(line, line))
-            if num:
-                bind(f"/api/{service}/gif", "POST", num[1], "renderer:599088-599100")
+    for group, direct, path_line, transport in [
+        (599088, 599089, 599093, 599100),
+        (651013, 651014, 651018, 651025),
+    ]:
+        if at(path_line, "/gif?") and at(transport, "this._post(E,"):
+            for line, service in [(group, "group"), (direct, "message")]:
+                num = re.search(r"v = (\d+)", span(line, line))
+                if num:
+                    bind(f"/api/{service}/gif", "POST", num[1], f"renderer:{line}-{transport}")
 
-    # Bind URL factories to the upload or E2EE sender. These endpoints have
-    # no direct literal inside the actual transport helper.
-    if at(172296, "getInfoUploadFromData") and at(172541, "_post(e, t, n, n.zcommandId)") and at(173859, "_post(e, t, n, n.zcommandId)"):
-        for route, points in evidence.items():
-            for line in points:
-                if 193423 <= line <= 193493 and len(ids[route]) == 1:
-                    bind(route, "POST", next(iter(ids[route])), f"renderer:{line},172541,173859")
-    if at(599715, "/api/e2ee/pc/group/") and at(599719, "/api/e2ee/pc/message/") and at(599722, "_postSendMsg("):
-        for line in range(491950, 493388):
+    # Bind factories only when both the route and its transport are present.
+    for factory, sender, retry, first, last in [
+        (172296, 172541, 173859, 193423, 193493),
+        (181734, 181979, 183297, 215245, 215306),
+    ]:
+        if (at(factory, "getInfoUploadFromData") and at(sender, "_post(e, t, n, n.zcommandId)")
+                and at(retry, "_post(e, t, n, n.zcommandId)")):
+            for route, points in evidence.items():
+                for line in points:
+                    if first <= line <= last and len(ids[route]) == 1:
+                        bind(route, "POST", next(iter(ids[route])), f"renderer:{line},{sender},{retry}")
+    for group, direct, sender, first, last in [
+        (599715, 599719, 599722, 491950, 493387),
+        (651640, 651644, 651647, 536538, 537977),
+    ]:
+        if not (at(group, "/api/e2ee/pc/group/") and at(direct, "/api/e2ee/pc/message/") and at(sender, "_postSendMsg(")):
+            continue
+        for line in range(first, last + 1):
             if not at(line, ".sendMsgE2ee("):
                 continue
             call = span(line, line + 10).split(");", 1)[0]
@@ -198,10 +231,10 @@ def desktop_calls(path, startup=None):
                 cmd = str(int(float(code)))
                 for route, known_ids in ids.items():
                     if route.startswith("/api/e2ee/pc/") and cmd in known_ids and '"' + route.split("/")[-1] + '"' in call:
-                        bind(route, "POST", cmd, f"renderer:{line},599722")
+                        bind(route, "POST", cmd, f"renderer:{line},{sender}")
 
     for match in re.finditer(r'\.(get|post)\(\w+\.ApiCommand\.(\w+)\b', lazy):
-        for line in range(486330, min(486335, len(lines) + 1)):
+        for line in (*range(486330, 486335), *range(530913, 530918)):
             if not at(line, match[2] + ":"):
                 continue
             table = TABLE.search(lines[line - 1])

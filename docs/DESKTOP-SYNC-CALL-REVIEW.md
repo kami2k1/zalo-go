@@ -15,18 +15,26 @@
 
 Mở **Cài đặt → Đồng bộ và sao lưu** để chọn **Tự động**, **V1** hoặc **V2**. Máy chủ có thể thay đổi thời hạn theo cấu hình tài khoản. Với V2, **mã 5** cho biết được bỏ qua bước xác nhận. **0 byte** nghĩa là PC chưa nhận được nội dung tệp. Chỉ từ hai thông tin đó chưa thể kết luận điện thoại đang đóng gói hay đã ngừng. Giao thức không báo phần trăm của bước này.
 
-Mục **Lần đồng bộ gần nhất** hoặc **Lần trước** dựa trên bản ghi của PC. Khi bị văng, PC kiểm tra bản ghi, gửi lại xác nhận nếu đã nhập tin xong hoặc thử dọn phiên bị gián đoạn. Nếu dọn phiên thất bại, PC giữ trạng thái đó để thử lại. Trong luồng V2 đã đối chiếu, PC nhận sự kiện qua WebSocket. Chưa thấy một lệnh đọc trạng thái trực tiếp của điện thoại sau khi mất phiên.
+Mục **Lần đồng bộ gần nhất** hoặc **Lần trước** lưu riêng kết quả V1 và V2 trên PC, gồm tín hiệu cuối, mã trạng thái, thời gian chờ khi hết hạn, số gói và số byte. Bản cũ chỉ có một bản ghi nên có thể không khôi phục được lượt trước đó. Khi bị văng, PC kiểm tra bản ghi, gửi lại xác nhận nếu đã nhập tin xong hoặc thử dọn phiên bị gián đoạn. Nếu dọn phiên thất bại, PC giữ trạng thái đó để thử lại. Với V2, khi bản ghi phiên dở đã từ 24 giờ, PC bỏ lệnh đóng cũ và cho phép yêu cầu mới. Không áp dụng giới hạn này cho lượt đã ghi tin thành công còn thiếu xác nhận hoàn tất. Trong luồng V2 đã đối chiếu, PC nhận sự kiện qua WebSocket. Chưa thấy một lệnh đọc trạng thái trực tiếp của điện thoại sau khi mất phiên.
 
 | Bước | V1 | V2 |
 | --- | --- | --- |
 | Yêu cầu | `pull_mobile_msg`, mặc định chờ xác nhận 180 giây kể từ khi gửi | WS 590, mặc định chờ xác nhận 600 giây theo nguồn thủ công hoặc tự động |
 | Điện thoại phản hồi | `syncmsgmb/user_confirm` có mã 1 hoặc 3 là đồng ý, 2 là bận, 0 là từ chối | `transfer_sync2/transfer_status` có mã 1 hoạt động, 2 tạm dừng, 3 chờ xác nhận, 4 xác nhận, 5 bỏ qua xác nhận, 6 từ chối, 7 hủy, 8 bận, 9 thiếu dung lượng, 10 đăng xuất |
-| Chuẩn bị gói | Sau khi đồng ý, bắt đầu thời hạn riêng mặc định 600 giây. Khi có vé, PC gọi `get_crossdb` và vẫn nhận `syncmsgmb/syncmsg_info` nếu truy vấn bị lỗi tạm thời hoặc chưa có gói | Sau mã 4 hoặc 5, PC chờ `transfer_sync2/upload_batch` trong 10 giây. Nếu điện thoại báo tạm dừng, PC dùng WS 592 và chờ tối đa 180 giây cho lần đánh thức. Mã 1 từ đúng điện thoại và phiên đang chạy có thể gia hạn thời gian chờ gói trong giới hạn của lượt đó. Lặp mã 4 hoặc 5 không kéo dài lượt chờ |
+| Chuẩn bị gói | Sau khi đồng ý, bắt đầu thời hạn riêng mặc định 600 giây. Khi có vé, PC gọi `get_crossdb` và vẫn nhận `syncmsgmb/syncmsg_info` nếu truy vấn bị lỗi tạm thời hoặc chưa có gói | Sau mã 4 hoặc 5, PC chờ `transfer_sync2/upload_batch` theo `batch_timeout`. Giá trị dự phòng là 10 giây. Cấu hình 30 giây cũng đã được quan sát. Nếu điện thoại báo tạm dừng, PC dùng WS 592 và chờ tối đa 180 giây cho lần đánh thức. Mã 1 từ đúng điện thoại và phiên đang chạy có thể gia hạn thời gian chờ gói trong giới hạn của lượt đó. Lặp mã 4 hoặc 5 không kéo dài lượt chờ |
 | Tải và lưu | Hiển thị số byte, số gói và số tin đã lưu. Khi biết tổng kích thước, hiển thị phần trăm của gói hiện tại | Hiển thị theo từng gói vì tổng số gói ở các phần tiếp theo có thể chưa xác định |
 
 **Sao chép chẩn đoán** lấy tối đa 24 sự kiện gần nhất trong bộ nhớ, kèm thời điểm, lệnh, mã số, giới hạn chờ nếu có và bộ đếm. Báo cáo bỏ qua nội dung tin, tên thiết bị, ID tài khoản, mã phiên, khóa, URL và nội dung lỗi thô. Nút này chỉ chép vào clipboard. Ứng dụng không tự gửi báo cáo.
 
 Giới hạn hiện tại của V1 là container `$zdb/ZDB4` cần addon native x86 chính thức. Khi app báo không hỗ trợ định dạng này, có thể chọn V2 nếu tài khoản cho phép. Lỗi định dạng xảy ra sau khi nhận gói và khác với hết thời gian chờ ở 0 byte.
+
+Khi chẩn đoán, hãy phân biệt ba trường hợp.
+
+- WS 590 được máy chủ nhận và điện thoại báo 5 nhưng chưa có `upload_batch`. PC chưa có địa chỉ để tải tệp.
+- Đã có thông tin gói nhưng bước `download_chunk` trả HTTP 404. Máy chủ không tìm thấy tệp. V1 thử lại tối đa hai lần, mỗi lần cách 5 giây. Hết lượt cần yêu cầu gói mới. Lỗi này chưa đủ để xác định tệp bị thiếu vì nguyên nhân nào.
+- Đã nhận tệp và ghi lịch sử nhưng xác nhận cuối thất bại. Chọn **Hoàn tất đồng bộ** để gửi lại xác nhận, không nhập trùng tin.
+
+Khi chạy thử có chủ đích, có thể đặt `ZALOGO_SYNC_TRACE=1` cho riêng tiến trình trước khi mở app. Nhật ký nằm trong `%LOCALAPPDATA%\ZaloGo\sync-check-<PID>.log`, ghi tối đa 1.024 dòng trong 30 phút. Nó chỉ nhận các tên lệnh đã định, mã số, giai đoạn và bộ đếm. Không ghi nội dung hội thoại, cookie, đường dẫn tải hoặc mã phiên. Mặc định ứng dụng tắt chế độ này.
 
 ## Kiểm tra hiệu năng F5 trên Windows
 
@@ -53,6 +61,21 @@ go test -c -o dist/reload-check.exe .
 & .\dist\reload-check.exe '-test.run=^$' '-test.bench=^BenchmarkOfflineReload(Archive|SDL)$' '-test.benchtime=1x' '-test.count=3' '-test.benchmem'
 ```
 
+### Đo lại khi đã có dữ liệu trong bộ nhớ
+
+Bài `BenchmarkOfflineReloadResidentSDL` giữ thêm 32 MiB dữ liệu sống trong bộ nhớ Go suốt lượt tải. Mục đích là đo ảnh hưởng của giới hạn bộ nhớ thấp trên hồ sơ lớn. Đây là dữ liệu giả lập. Thử hai cấu hình trên cùng tệp kiểm thử Windows, với bốn luồng Go, SDL phần mềm và kho lịch sử tạm. Chạy xen kẽ, ba tiến trình riêng cho mỗi cấu hình, mỗi tiến trình chạy một lượt. Bảng dùng trung vị.
+
+| Chỉ số | Giới hạn cũ 32 MiB, GOGC 100 | Mặc định mới GOGC 60, không ép giới hạn 32 MiB |
+| --- | ---: | ---: |
+| Phần tải lịch sử | 9,77 giây | 1,02 giây |
+| Thời gian CPU của tiến trình, lấy mẫu | 11,06 giây | 1,61 giây |
+| Số chu kỳ thu gom rác của tiến trình | 1.528 | 9 |
+| Bộ nhớ thường trú cao nhất quan sát được | 87,9 MiB | 110,5 MiB |
+| Lần vẽ | 136 | 22 |
+| Tin đã thêm và chưa đọc | 12.500 | 12.500 |
+
+Mẫu bộ nhớ thường trú và CPU lấy mỗi 75 ms, số lần thu gom tính từ `GODEBUG=gctrace=1`. Đây là thời gian CPU tích lũy, khác với phần trăm CPU trong Task Manager. Bài thử không khẳng định mọi tài khoản đều có mức cải thiện đó. Ứng dụng vẫn tôn trọng cấu hình `GOGC` và `GOMEMLIMIT` người vận hành đặt bên ngoài.
+
 ## Kết quả theo từng lỗi
 
 | Hiện tượng | Nguyên nhân tìm được | Thay đổi trong bản này |
@@ -74,6 +97,8 @@ go test -c -o dist/reload-check.exe .
 - Chụp vùng trên Windows vẫn chịu giới hạn ảnh hiện tại, tối đa 8192 pixel mỗi chiều và 24 triệu pixel cho toàn desktop. Linux giữ cách chọn vùng cũ và chưa có thu âm thanh hệ thống.
 
 ## Đối chiếu mã nguồn
+
+Bản 26.12.20 dùng `compact-app-pc.pretty.js` dòng 28031 và 373136 cho V1. `main-startup` tại 726904–727600, 733113–733865 và 762061–763200 cho thấy các mốc chờ và tải gói. V2 dùng `shared-worker` tại 284535–287040, 289183–290890 và 295022–297750. Xem thêm [bảng trạng thái theo phiên bản](API-STATE-AUDIT.md). Các vị trí bên dưới thuộc bản tham chiếu 26.10.20.
 
 - Trong `compact-app-pc.pretty.js`, xem dòng 27840–27877 cho mã xác nhận V1, 341740–341746 cho hai thời hạn mặc định và 601794–601829 cho các lệnh V1. Bản `main-startup` dùng `getRequestBackupTimeout` để tính lại thời hạn khi vào `wait_for_backup`.
 - Xem thêm dòng 167711–167782 cho trạng thái chờ và tạm dừng V2, 385906–385926 cho mốc đã xem theo thành viên và 662296–662339 cho từng lô `get-last-seen`.

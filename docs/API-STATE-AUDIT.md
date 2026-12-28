@@ -1,6 +1,6 @@
 # Các khác biệt về dữ liệu và trạng thái
 
-Các số dòng dưới đây trỏ tới bản `compact-app-pc.pretty.js` do người phát triển chuẩn bị từ Zalo PC. Các offset là vị trí trong `main-startup.e7df64fe0566d4b30368.js`. Đổi bản PC có thể làm thay đổi vị trí. Không cần các tệp tham chiếu này để biên dịch ứng dụng.
+Trừ mục đối chiếu 26.12.20, các số dòng dưới đây trỏ tới bản 26.10.20 của `compact-app-pc.pretty.js` do người phát triển chuẩn bị từ Zalo PC. Các offset là vị trí trong `main-startup.e7df64fe0566d4b30368.js`. Đổi bản PC có thể làm thay đổi vị trí. Không cần các tệp tham chiếu này để biên dịch ứng dụng.
 
 ## Xóa lịch sử và rời nhóm
 
@@ -16,10 +16,10 @@ Các số dòng dưới đây trỏ tới bản `compact-app-pc.pretty.js` do ng
 
 ## Soạn và chia sẻ
 
-- **Gợi ý sticker** đối chiếu cả cụm từ với từ điển `word_search` và cấu hình `sugg_sticker`. Không lấy từ cuối rồi gửi mọi bản nháp lên máy chủ. Trì hoãn 300 ms, bỏ phản hồi cũ và giữ tối đa chín kết quả. Tắt khi đang gõ IME, đang trả lời, có nhiều dòng, bị chặn hoặc không đủ điều kiện. Xem dòng 795620, 796058–796084, 598889–598905, 698844–698871, 698919–698928, 574773–574805 và `sticker_suggestion_test.go`.
+- **Gợi ý sticker** đối chiếu cả cụm từ với từ điển `word_search` và cấu hình `sugg_sticker`. Không lấy từ cuối rồi gửi mọi bản nháp lên máy chủ. Mặc định chờ 250 ms và giữ tối đa chín kết quả. Cả hai giá trị lấy theo cấu hình tài khoản nếu máy chủ cung cấp. Kết quả cũ bị loại. Dải gợi ý cao 88 px và cuộn ngang được. Tắt khi đang gõ IME, đang trả lời, có nhiều dòng, bị chặn hoặc không đủ điều kiện. Xem dòng 795620, 796058–796084, 598889–598905, 698844–698871, 698919–698928, 574773–574805 và `sticker_suggestion_test.go`.
 - **Sao chép** theo đúng chữ, số điện thoại, email hoặc liên kết dưới con trỏ. Khi bôi đen văn bản, menu bỏ lệnh sao chép toàn bộ tin trùng chức năng. Dòng 8172–8208, 8275–8331, 222614–222624, 469249–469306.
 - **Chia sẻ** dùng hộp thoại trong cửa sổ gửi. Lọc theo người nhận hợp lệ, nhãn đã chọn và giới hạn `forward_conv_limit`. Giữ mô tả theo tùy chọn, giới hạn ghi chú theo byte UTF-8. Dòng 199313–199410, 199681–199719, 200077–200085, 200252–200315, 200429–200459 và 201195–201271.
-- **Bắt đầu hội thoại** chỉ hiện thẻ hồ sơ khi đủ điều kiện. Ảnh được lấy từ `/api/social/profile/extra` lệnh 11864, giới hạn ba ảnh, tránh lấy lại khi vẽ và không nhận thao tác của hội thoại trước. Dòng 26725–26767, 15707–15759, 601438–601446 và 674119–674148.
+- **Bắt đầu hội thoại** chỉ hiện thẻ hồ sơ khi đủ điều kiện. Ảnh bìa lấy từ trường `f.cover` trong danh sách bạn bè. Các ảnh khác lấy từ `/api/social/profile/extra` lệnh 11864, giới hạn ba ảnh, tránh lấy lại khi vẽ và không nhận thao tác của hội thoại trước. Dòng 26725–26767, 15707–15759, 601438–601446 và 674119–674148.
 
 ## Đồng bộ qua điện thoại
 
@@ -27,4 +27,9 @@ Các số dòng dưới đây trỏ tới bản `compact-app-pc.pretty.js` do ng
 - **V2** khởi tạo qua WS 590. Truy vấn cuộc trò chuyện và truy vấn tin có giới hạn và độ ưu tiên riêng. Chia tối đa 30 phân vùng mỗi yêu cầu tin nhắn. Xác nhận hoặc dọn phiên bằng WS 591 và đánh thức bằng WS 592. Mã 5 cho phép bỏ qua bước xác nhận. Dữ liệu đến sau sự kiện `upload_batch`. Dòng 167711–167782, 711031–711040 và các offset 2461910–2463400, 2506860–2511600.
 - **Mở lại sau khi văng** kiểm tra trạng thái lưu trên máy. Nếu tin đã ghi, ứng dụng chỉ gửi lại xác nhận còn thiếu. Nếu gián đoạn trước đó, kiểm tra việc dọn phiên cũ trước khi cho thử lại. Xem `TestRecoverOrphanedActiveV2SessionDisposesAndShowsRetry`, `TestLastPhoneResultIsLocalAndCanBeInspectedAfterRestart` và `TestStartupRecoveryIsAsyncRetainsFailedCleanupAndCanRetry`.
 
-Các ca trên dùng dữ liệu thử và phản hồi giả lập. Xem thêm [bảng theo màn hình](API-SCREEN-AUDIT.md) và [giới hạn khi đồng bộ](DESKTOP-SYNC-CALL-REVIEW.md).
+## Đối chiếu 26.12.20
+
+- Bản renderer đã định dạng, dòng 653719–653742 và 654267–654285, tách lời gọi lấy tin mới và lấy mốc người dùng đã đọc. Các lệnh này không gửi biên nhận. Lời gọi `/api/subtab/seen` cũng chỉ cập nhật chấm báo trên thẻ tương ứng. Xem `chat_tabs.go` và `TestSubtabSearchAndForegroundDoNotClearRows`.
+- `main-startup` tại 733113–733865 giới hạn việc thử lại khi tải gói V1. Ở 2761717–2763392, V2 tách thông báo trạng thái với `upload_batch`. Mã 5 có thể xuất hiện khi số byte nhận được vẫn bằng 0.
+- `shared-worker` tại 284535–287040 lọc phiên V2 cũ theo thời gian 24 giờ, giữ trạng thái khi chưa xác nhận đóng và dùng lý do hủy của người dùng cho phiên đọc lại từ đĩa. 289183–290890 xử lý tín hiệu điện thoại, 295022–297750 tạo yêu cầu và nhận từng gói. Máy tính giữ kết quả V1 và V2 riêng để người dùng xem lại. Lịch sử này không mở kết nối với điện thoại. Phiên đã lưu tin và chỉ còn thiếu xác nhận hoàn tất đi theo nhánh riêng.
+- Luồng nhận dữ liệu đã có kiểm thử mô phỏng. Riêng các thao tác đọc hồ sơ, danh sách nhóm, mốc chưa đọc, lịch sử gần nhất và gợi ý sticker đã được thử trên phiên đăng nhập thật. Không đưa phản hồi cá nhân vào kho. Xem thêm [bảng theo màn hình](API-SCREEN-AUDIT.md) và [giới hạn khi đồng bộ](DESKTOP-SYNC-CALL-REVIEW.md).

@@ -10,10 +10,10 @@ Bảng này mô tả phần mã đã nối vào giao diện native. Bản Window
 | Chọn nhiều tin | Sao chép, lưu văn bản, chuyển tiếp nhiều loại tin, xóa phía mình, thu hồi tin của mình | Xử lý tuần tự, kết quả phụ thuộc từng tin và quyền máy chủ |
 | Dữ liệu cục bộ | SQLite mã hóa theo tài khoản, bản nháp, tìm theo hội thoại hoặc toàn bộ, lịch, thư viện ảnh và tệp, khôi phục tên và phần xem trước, xuất JSONL | Bản xuất không kèm tải toàn bộ tệp gốc và không phải gói khôi phục vào Zalo PC |
 | Đồng bộ nhóm | Lịch sử thường và cloud theo trang, chống trùng, vị trí tải, chọn nhiều nhóm, hàng đợi nền lưu bền vững, tiếp tục sau khi mở lại | Tải đến hết chỉ gồm các trang máy chủ cho phép truy cập |
-| Đồng bộ điện thoại | Hộp chọn V1/V2, tự động theo hint đăng nhập, tiến độ byte/phần trăm, tiếp tục sau lỗi, nhập JSON và SQLite ChatContent V1, V2 WASM | `$zdb/ZDB4` cần addon native x86 chính thức. Chưa kiểm chứng với điện thoại thật |
+| Đồng bộ điện thoại | Hộp chọn V1/V2, tự động theo yêu cầu lúc đăng nhập, số byte và tiến độ từng gói, kết quả từng phiên bản, dọn phiên gián đoạn, gửi lại xác nhận, nhập JSON và SQLite ChatContent V1, V2 WASM | `$zdb/ZDB4` cần addon native x86 chính thức. Chưa kiểm chứng với điện thoại thật |
 | Mã hóa đầu cuối | Nhận diện và tránh ghi nội dung E2EE vào kho thường | Chưa hoàn thiện giao thức tương thích. Module Signal thử nghiệm hiện có chưa tương thích bản PC |
 | Ảnh và tệp | Chọn nhiều, kéo thả, dán, xem trước, chú thích, đổi thứ tự, tải xuống | Mỗi tệp gửi giới hạn 8 MiB. Một số định dạng chưa có xem trước |
-| Emoji, sticker, GIF | Bảng emoji, tìm kiếm, gần đây, yêu thích, bộ sticker, GIF thịnh hành và tìm kiếm, xem trước có hoạt ảnh | Kết quả trực tuyến và quyền nội dung phụ thuộc dịch vụ |
+| Emoji, sticker, GIF | Bảng emoji, tìm kiếm, gần đây, yêu thích, bộ sticker, gợi ý theo cụm từ, GIF thịnh hành và tìm kiếm, xem trước có hoạt ảnh | Kết quả trực tuyến và quyền nội dung phụ thuộc dịch vụ |
 | Âm thanh và video | Ghi âm, nghe lại, phát tin thoại, video trong app, camera, chọn thiết bị | Cần FFmpeg ngoài gói. Một số codec và MP4 đặc biệt chưa hỗ trợ |
 | Cuộc gọi | Một đối một, gọi nhóm đi, camera, micrô, loa, chia sẻ màn hình, âm thanh hệ thống opt-in, lịch sử cuộc gọi cục bộ | Chưa xác nhận gọi hai chiều với Zalo thật. Chưa nhận cuộc gọi nhóm đầy đủ |
 | Danh bạ | Thêm bạn, lời mời nhận và gửi, gợi ý, danh sách chặn, bạn thân, đang hoạt động, nhóm chung | Chưa bảo đảm phân trang mọi loại danh sách |

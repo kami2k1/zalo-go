@@ -1,37 +1,36 @@
 route	pc_http	pc_cmd	pc_lines
-/api/action/query	POST	12013	602824
-/api/chk	GET		602857
-/api/enterprise/login/emailPassword		11177	130873
-/api/exta/rnw	POST	15301	602869
-/api/flp/sn	GET	16228	130994,600438,600448
-/api/getCloudViewerKey			67883
-/api/getFamilyViewerKey			67884
-/api/group/create	GET	11185	130649,598786
-/api/group/getgi	GET	11162	598628
-/api/group/getlg	GET	11161	598590
-/api/group/getlg/v2	GET	11161	598595
-/api/group/invite	POST	11186	130657,599516
-/api/group/sendmp3	POST	11169	130568,600232
-/api/login/chkUpdate	GET	11160	130878,598470
-/api/login/fbAuth		11341	130885,600722
-/api/login/fblogout	GET	11339	130899,600924
-/api/login/getFbAuthInfo	GET	11343	130884,600706
-/api/login/getSupportCountry	GET	11322	130882,599429
-/api/login/linkFacebook	GET	11338	130894,600856
-/api/login/loginByFacebook	GET	11336	130886,600728
-/api/login/loginByFacebookWithSecure	GET	12601	130887,600746
-/api/login/loginByPassw	POST		598382
-/api/login/loginByResetPwd	GET	12021	130897,600889
-/api/login/migrateSS	POST	12602	600735
-/api/login/popup	GET	11327	130900,600929
-/api/login/ssoSyncMp3	GET	12600	130904,602158
-/api/message/voicemp3	POST	11148	130567,600226
-/api/register/	GET	11347	600775
-/api/register/verifyExt		11347	130889
-/api/session/kickout-info	POST	15300	602852
-/api/social/friend/getprofiles	GET	11140	598705
-/api/social/profile/me	GET	11139	598700
-/api/subtab/seen			278897
-/api/survey/iap/nps	POST		602846
-/api/update/profile	GET	11334	130895,600861
-/api/znoise	GET	12390	130769,131160,600683
+/api/action/query	POST	12013	654749
+/api/chk	GET		654782
+/api/enterprise/login/emailPassword		11177	136892
+/api/exta/rnw	POST	15301	654794
+/api/flp/sn	GET	16228	137013,652363,652373
+/api/getCloudViewerKey			69567
+/api/getFamilyViewerKey			69568
+/api/group/create	GET	11185	136668,650711
+/api/group/getgi	GET	11162	650553
+/api/group/getlg	GET	11161	650515
+/api/group/getlg/v2	GET	11161	650520
+/api/group/invite	POST	11186	136676,651441
+/api/group/sendmp3	POST	11169	136587,652157
+/api/login/chkUpdate	GET	11160	136897,650394
+/api/login/fbAuth		11341	136904,652647
+/api/login/fblogout	GET	11339	136918,652849
+/api/login/getFbAuthInfo	GET	11343	136903,652631
+/api/login/getSupportCountry	GET	11322	136901,651354
+/api/login/linkFacebook	GET	11338	136913,652781
+/api/login/loginByFacebook	GET	11336	136905,652653
+/api/login/loginByFacebookWithSecure	GET	12601	136906,652671
+/api/login/loginByPassw	POST		650306
+/api/login/loginByResetPwd	GET	12021	136916,652814
+/api/login/migrateSS	POST	12602	652660
+/api/login/popup	GET	11327	136919,652854
+/api/login/ssoSyncMp3	GET	12600	136923,654083
+/api/message/voicemp3	POST	11148	136586,652151
+/api/register/	GET	11347	652700
+/api/register/verifyExt		11347	136908
+/api/session/kickout-info	POST	15300	654777
+/api/social/friend/getprofiles	GET	11140	650630
+/api/social/profile/me	GET	11139	650625
+/api/survey/iap/nps	POST		654771
+/api/update/profile	GET	11334	136914,652786
+/api/znoise	GET	12390	136788,137179,652608

@@ -1,434 +1,435 @@
 classification	route	go_http	pc_http	go_cmd	pc_cmd	core	method	direct_app_references	via_core	possible_interface	pc_lines	indirect_transport	screen
-match	/api/aifeatures/translate/v1/auto	POST	POST	13398	13398	service_cloud.go:1021	Translate.Auto			media_tools.go:970	486333	startup@2301007	Dịch và giọng nói
-match	/api/aifeatures/translate/v1/manual	POST	POST	13397	13397	service_cloud.go:1007	Translate.Manual	account_tools.go:325		media_tools.go:831	486332	startup@2300863	Dịch và giọng nói
-match	/api/aifeatures/translate/v1/setting	GET	GET	13395	13395	service_cloud.go:969	Translate.GetSetting			media_tools.go:689	486330,486331	startup@2300728	Dịch và giọng nói
-match	/api/aifeatures/translate/v1/setting	POST	POST	13396	13396	service_cloud.go:987	Translate.UpdateSetting			media_tools.go:764	486330,486331	startup@2300793	Dịch và giọng nói
-match	/api/aifeatures/translate/v1/suggest	POST	POST	13399	13399	service_cloud.go:1035	Translate.Suggest			media_tools.go:1128	486334	startup@2300936	Dịch và giọng nói
-match	/api/aifeatures/voice2text	POST	POST	13394	13394	service_cloud.go:1049	Translate.VoiceToText			media_tools.go:1258	688055,688056	startup@2073264	Dịch và giọng nói
-match	/api/alias/list	GET	GET	12200	12200	service_org.go:165	Alias.List	directory.go:1138			130461,601388		Danh bạ và kết bạn
-match	/api/alias/list/v2	GET	GET	12205	12205	service_org.go:191	Alias.ListV2Page		Alias.ListV2		130464,601407		Danh bạ và kết bạn
-match	/api/alias/remove	GET	GET	12202	12202	service_org.go:218	Alias.Remove	actions.go:2923,directory.go:1277,social_service.go:998			130463,601432		Danh bạ và kết bạn
-match	/api/alias/update	GET	GET	12201	12201	service_org.go:206	Alias.Update	actions.go:2928,directory.go:1254,social_service.go:1000			130462,601421		Danh bạ và kết bạn
-match	/api/archivedchat/list	GET	GET	12076	12076	service_conv.go:370	Conv.ListArchived	archived_chats.go:23			130508,602804		Danh sách chat
-match	/api/archivedchat/update	POST	POST	12077	12077	service_conv.go:390	Conv.UpdateArchived	archived_chats.go:164			130509,602812		Danh sách chat
-match	/api/autoreply/create	POST	POST	12049	12049	service_org.go:335	AutoReply.Create	auto_reply.go:848,biz_popovers.go:1931			130976,602494		Trả lời tự động
-match	/api/autoreply/delete	POST	POST	12051	12051	service_org.go:386	AutoReply.Delete	auto_reply.go:664,biz_popovers.go:1647			130978,602539		Trả lời tự động
-match	/api/autoreply/list	GET	GET	12048	12048	service_org.go:303	AutoReply.List	auto_reply.go:610,biz_popovers.go:948			130975,602464		Trả lời tự động
-match	/api/autoreply/update	POST	POST	12050	12050	service_org.go:368	AutoReply.Update	auto_reply.go:653,auto_reply.go:851,biz_popovers.go:1613,biz_popovers.go:1933			130977,602526		Trả lời tự động
-match	/api/backuppc2mb/upload	POST	POST	13538	13538	service_cloud.go:700	Cloud.UploadBackupPC2Mobile	phone_transfer.go:1305			131008,602922		Lịch sử và đồng bộ
-match	/api/banner/v1/info	GET	GET	16181	16181	service_cloud.go:1181	Setting.GetBannerInfo	desktop.go:2760			364255,364256	renderer:613794-613796	Cài đặt
-match	/api/board/list	GET	GET	12140	12140	service_board.go:59	Board.ListPage	shared_board.go:1887,shared_board.go:2935	Board.List		130697,601149		Bảng tin và công việc
-match	/api/board/listReminder	GET	GET	12425	12425	service_board.go:341	Board.ListReminders	shared_board.go:1876,shared_board.go:2926			130715,601729		Bảng tin và công việc
-match	/api/board/multi_unpin	GET	GET	12010	12010	service_board.go:176	Board.MultiUnpin	chooser.go:370,shared_board.go:2668			130709,601362		Bảng tin và công việc
-match	/api/board/oneone/create	POST	POST	12429	12429	service_board.go:265	Board.CreateOneOne	shared_board.go:2278			130711,601697		Bảng tin và công việc
-match	/api/board/oneone/list	GET	GET	12432	12432	service_board.go:327	Board.ListOneOne	shared_board.go:1870,shared_board.go:1994,shared_board.go:2920			130714,601716		Bảng tin và công việc
-match	/api/board/oneone/remove	POST	POST	12431	12431	service_board.go:293	Board.RemoveOneOne	shared_board.go:2113			130713,601707		Bảng tin và công việc
-match	/api/board/oneone/update	POST	POST	12430	12430	service_board.go:279	Board.UpdateOneOne	shared_board.go:2276			130712,601702		Bảng tin và công việc
-match	/api/board/personal/delete	GET	GET	12415	12415	service_board.go:438	Board.DeleteTodo	account_tasks.go:1087,todo_workspace.go:918			130964,602079		Bảng tin và công việc
-match	/api/board/personal/get	GET	GET	12417	12417	service_board.go:466	Board.GetTodo	account_tasks.go:915			130967,602109		Bảng tin và công việc
-match	/api/board/personal/list	GET	GET	12416	12416	service_board.go:452	Board.ListTodos	account_tasks.go:844,todo_workspace.go:710			130965,602089		Bảng tin và công việc
-match	/api/board/personal/todo/create	POST	POST	12413	12413	service_board.go:410	Board.CreateTodo	account_tasks.go:1517			130962,602067		Bảng tin và công việc
-match	/api/board/personal/todo/ding	GET	GET	12426	12426	service_board.go:494	Board.DingTodo	account_tasks.go:1057,todo_workspace.go:846			130968,602119		Bảng tin và công việc
-match	/api/board/personal/todo/dingack	GET	GET	12427	12427	service_board.go:508	Board.AckDingTodo	account_tasks.go:1023,todo_workspace.go:882			130969,602129		Bảng tin và công việc
-match	/api/board/personal/todo/status	GET	GET	12418	12418	service_board.go:480	Board.UpdateTodoStatus	account_tasks.go:1124,todo_workspace.go:796			130966,602099		Bảng tin và công việc
-match	/api/board/personal/todo/update	POST	POST	12414	12414	service_board.go:424	Board.UpdateTodo	account_tasks.go:1553			130963,602072		Bảng tin và công việc
-match	/api/board/personal/todo/verify	GET	GET	12603	12603	service_board.go:522	Board.VerifyTodo	account_tasks.go:640			130970,602139		Bảng tin và công việc
-match	/api/board/pin	GET	GET	12144	12144	service_board.go:116	Board.Pin				130706,601319		Bảng tin và công việc
-match	/api/board/pin/list	GET	GET	12001	12001	service_board.go:78	Board.ListPins	shared_board.go:2084,shared_board.go:2301,shared_board.go:2542,shared_board.go:2583,shared_board.go:2603,sync.go:1624			130698,601164		Bảng tin và công việc
-match	/api/board/pin/update	POST	POST	12002	12002	service_board.go:97	Board.UpdatePinOrder	chooser.go:326,shared_board.go:2656			130699,601176		Bảng tin và công việc
-match	/api/board/pinv2	GET	GET	12004	12004	service_board.go:130	Board.PinV2	shared_board.go:2089			130705,601309		Bảng tin và công việc
-match	/api/board/topic/create	POST	POST	12141	12141	service_board.go:190	Board.CreateTopic				130701,601201,601253		Bảng tin và công việc
-match	/api/board/topic/createv2	POST	POST	12007	12007	service_board.go:204	Board.CreateTopicV2	shared_board.go:1329,shared_board.go:2333	Board.PinTextMessage		130700,601199,601251		Bảng tin và công việc
-match	/api/board/topic/getReminder	GET	GET	12088	12088	service_board.go:359	Board.GetReminder	shared_board.go:1988			130718,602336		Bảng tin và công việc
-match	/api/board/topic/listResponseEvent	GET	GET	12086	12086	service_board.go:396	Board.ListEventResponses	shared_board.go:2394			130717,602326		Bảng tin và công việc
-match	/api/board/topic/remove	POST	POST	12143	12143	service_board.go:251	Board.RemoveTopic	shared_board.go:2116			130704,601293		Bảng tin và công việc
-match	/api/board/topic/update	POST	POST	12142	12142	service_board.go:218	Board.UpdateTopic				130703,601226,601283		Bảng tin và công việc
-match	/api/board/topic/updateEventResponse	POST	POST	12087	12087	service_board.go:379	Board.UpdateEventResponse	message_cards_rich.go:4049,right_panel.go:4440,shared_board.go:2068			130716,602277		Bảng tin và công việc
-match	/api/board/topic/updatev2	POST	POST	12008	12008	service_board.go:232	Board.UpdateTopicV2	shared_board.go:2331			130702,601224,601281		Bảng tin và công việc
-match	/api/board/unpin	GET	GET	12145	12145	service_board.go:148	Board.Unpin				130708,601347		Bảng tin và công việc
-match	/api/board/unpinv2	GET	GET	12005	12005	service_board.go:162	Board.UnpinV2	shared_board.go:2593,shared_board.go:2660	Board.UnpinMessageTopic		130707,601337		Bảng tin và công việc
-match	/api/cm/getoldv2	GET	GET	12507	12507	service_cloud.go:392	Cloud.GetOldV2		Cloud.FetchOldV2		130923,601755		Lịch sử và đồng bộ
-match	/api/cm/getpath	GET	GET	12504	12504	service_cloud.go:468	Cloud.GetPath	phone_transfer.go:1319			130926,601785,602250		Lịch sử và đồng bộ
-match	/api/cm/getrecentv2	GET	GET	12506	12506	service_cloud.go:378	Cloud.GetRecentV2		Cloud.FetchRecentV2		130924,601755		Lịch sử và đồng bộ
-match	/api/cm/mget	GET	GET	12503	12503	service_cloud.go:483	Cloud.MultiGet	phone_transfer.go:1326			130927,602260		Lịch sử và đồng bộ
-unknown_verb	/api/cm/pc/dl	POST		12509	12509	service_cloud.go:497	Cloud.DownloadPC	phone_transfer.go:1298			130928		Lịch sử và đồng bộ
-match	/api/cm/rgetv2	GET	GET	12508	12508	service_cloud.go:406	Cloud.RangeGetV2	all_search.go:1068,chooser.go:185,shared_board.go:2490	Cloud.FetchRangeV2		130925,601778		Lịch sử và đồng bộ
-match	/api/conv/addUnreadMark	POST	POST	12013	12013	service_conv.go:134	Conv.AddUnreadMark	sync.go:2674,unread.go:170			130493,599285		Danh sách chat
-match	/api/conv/autodelete/getConvers	GET	GET	12022	12022	service_conv.go:325	Conv.GetAutoDelete	account_tools.go:143			130504,602442		Danh sách chat
-match	/api/conv/autodelete/updateConvers	POST	POST	12023	12023	service_conv.go:355	Conv.UpdateAutoDelete	account_tools.go:120,actions.go:2837			130505,602452		Danh sách chat
-match	/api/conv/blocksharing/getConvers	GET	GET	12178	12178	service_conv.go:485	Conv.GetBlockSharing	account_tools.go:144,account_tools.go:286,community.go:1197,right_panel.go:1748			700627,700629	startup@2037847	Danh sách chat
-match	/api/conv/blocksharing/updateConvers	POST	POST	12179	12179	service_conv.go:513	Conv.UpdateBlockSharing	account_tools.go:135,actions.go:2882,group_admin.go:746			700628,700630	startup@2038139	Danh sách chat
-match	/api/conv/cm/grOfl	GET	GET	12300	12300	service_conv.go:404	Conv.GetGroupOfflineCM	cloud_checkpoint.go:301			130510,602839		Danh sách chat
-match	/api/conv/getUnreadMark	GET	GET	12011	12011	service_conv.go:116	Conv.GetUnreadMarks	unread.go:591			130492,599279		Danh sách chat
-match	/api/conv/removeUnreadMark	POST	POST	12014	12014	service_conv.go:152	Conv.RemoveUnreadMark	sync.go:2676,unread.go:184			130494,599291		Danh sách chat
-match	/api/convlabel/get	GET	GET	12161	12161	service_org.go:51	Label.Get	labels_sync.go:727			130735,601377		Phân loại hội thoại
-match	/api/convlabel/manage/add	POST	POST	12163	12163	service_org.go:115	Label.Create	labels_sync.go:850			352730,352734	startup@1922359	Phân loại hội thoại
-match	/api/convlabel/manage/delete	POST	POST	12165	12165	service_org.go:136	Label.Delete	labels_sync.go:1038			352732,352736	startup@1922359	Phân loại hội thoại
-match	/api/convlabel/manage/reorder	POST	POST	12166	12166	service_org.go:151	Label.Reorder	labels_sync.go:1002			352733,352737	startup@1922359	Phân loại hội thoại
-match	/api/convlabel/manage/update	POST	POST	12164	12164	service_org.go:124	Label.Assign	labels_sync.go:881,labels_sync.go:918,labels_sync.go:958			352731,352735	startup@1922359	Phân loại hội thoại
-match	/api/convlabel/update	POST	POST	12160	12160	service_org.go:74	Label.Update	labels_sync.go:1072			130710,130734,601370		Phân loại hội thoại
-match	/api/devices/linked	GET	GET	15302	15302	auth.go:936	Auth.ListActiveDevices	session.go:557			602863		Đăng nhập và phiên
-match	/api/e2ee/pc/group/contact	POST	POST	16106	16106	service_e2ee.go:106	E2EE.GroupSendContact	e2ee_router.go:584			130550	renderer:493271,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/deleteConv	POST	POST	16110	16110	service_e2ee.go:122	E2EE.GroupDeleteConversation	e2ee_router.go:612	Group.DeleteConversationAt,Message.DeleteConversationAt		130539,601954		Danh sách chat
-match	/api/e2ee/pc/group/deleteMsg	POST	POST	16109	16109	service_e2ee.go:118	E2EE.GroupDelete	e2ee_router.go:605	Group.DeleteMsg		130538,601898		Tin nhắn mã hóa
-match	/api/e2ee/pc/group/file	POST	POST	16105	16105	service_e2ee.go:102	E2EE.GroupSendFile	e2ee_router.go:577			130549	renderer:492874,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/forward	POST	POST	16112	16112	service_e2ee.go:130	E2EE.GroupForward	e2ee_router.go:626			130551	renderer:493233,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/gif	POST	POST	16113	16113	service_e2ee.go:134	E2EE.GroupSendGIF	e2ee_router.go:633			130546	renderer:492494,599722	Sticker và GIF
-match	/api/e2ee/pc/group/link	POST	POST	16102	16102	service_e2ee.go:90	E2EE.GroupSendLink	e2ee_router.go:556			130545	renderer:492365,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/mention	POST	POST	16111	16111	service_e2ee.go:126	E2EE.GroupMention	e2ee_router.go:619			130542	renderer:491950,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/multiUndoMsg	POST	POST	16108	16108	service_e2ee.go:114	E2EE.GroupMultiUndo	e2ee_router.go:598			130541,602048		Tin nhắn mã hóa
-match	/api/e2ee/pc/group/photo	POST	POST	16104	16104	service_e2ee.go:98	E2EE.GroupSendPhoto	e2ee_router.go:570			130548	renderer:492874,599722,renderer:493387,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/quote	POST	POST	16103	16103	service_e2ee.go:94	E2EE.GroupQuote	e2ee_router.go:563			130544	renderer:492253,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/sms	POST	POST	16100	16100	service_e2ee.go:82	E2EE.GroupSendMessage	e2ee_router.go:542			130543	renderer:492085,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/group/sticker	POST	POST	16101	16101	service_e2ee.go:86	E2EE.GroupSendSticker	e2ee_router.go:549			130547	renderer:492625,599722	Sticker và GIF
-match	/api/e2ee/pc/group/undoMsg	POST	POST	16107	16107	service_e2ee.go:110	E2EE.GroupUndo	e2ee_router.go:591			130540,601998		Tin nhắn mã hóa
-match	/api/e2ee/pc/message/contact	POST	POST	16006	16006	service_e2ee.go:46	E2EE.SendContact	e2ee_router.go:479			130530	renderer:493271,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/message/delete	POST	POST	16009	16009	service_e2ee.go:58	E2EE.Delete	e2ee_router.go:500	Message.Delete		130519,601870		Tin nhắn mã hóa
-match	/api/e2ee/pc/message/deleteconver	POST	POST	16010	16010	service_e2ee.go:62	E2EE.DeleteConversation	e2ee_router.go:507	Group.DeleteConversationAt,Message.DeleteConversationAt		130520,601926		Danh sách chat
-match	/api/e2ee/pc/message/file	POST	POST	16005	16005	service_e2ee.go:42	E2EE.SendFile	e2ee_router.go:472			130529	renderer:492874,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/message/forward	POST	POST	16012	16012	service_e2ee.go:70	E2EE.Forward	e2ee_router.go:521			130531	renderer:493233,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/message/gif	POST	POST	16011	16011	service_e2ee.go:66	E2EE.SendGIF	e2ee_router.go:514			130526	renderer:492494,599722	Sticker và GIF
-match	/api/e2ee/pc/message/link	POST	POST	16002	16002	service_e2ee.go:30	E2EE.SendLink	e2ee_router.go:451			130525	renderer:492365,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/message/multi_undo	POST	POST	16008	16008	service_e2ee.go:54	E2EE.MultiUndo	e2ee_router.go:493			130522,602051		Tin nhắn mã hóa
-match	/api/e2ee/pc/message/photo	POST	POST	16004	16004	service_e2ee.go:38	E2EE.SendPhoto	e2ee_router.go:465			130528	renderer:492874,599722,renderer:493387,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/message/quote	POST	POST	16003	16003	service_e2ee.go:34	E2EE.Quote	e2ee_router.go:458			130524	renderer:492253,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/message/sms	POST	POST	16000	16000	service_e2ee.go:22	E2EE.SendMessage	e2ee_router.go:437			130523	renderer:492085,599722	Tin nhắn mã hóa
-match	/api/e2ee/pc/message/sticker	POST	POST	16001	16001	service_e2ee.go:26	E2EE.SendSticker	e2ee_router.go:444			130527	renderer:492625,599722	Sticker và GIF
-match	/api/e2ee/pc/message/undo	POST	POST	16007	16007	service_e2ee.go:50	E2EE.Undo	e2ee_router.go:486			130521,602009		Tin nhắn mã hóa
-match	/api/e2ee/pc/t/group/delivered	POST	POST	16203	16203	service_e2ee.go:138	E2EE.GroupMarkDelivered	e2ee_router.go:640			130536,599187		Tin nhắn mã hóa
-match	/api/e2ee/pc/t/group/seen	POST	POST	16204	16204	service_e2ee.go:142	E2EE.GroupMarkSeen	e2ee_router.go:647			130537,599262		Tin nhắn mã hóa
-match	/api/e2ee/pc/t/message/delivered	POST	POST	16200	16200	service_e2ee.go:74	E2EE.MarkDelivered	e2ee_router.go:528			130517,599182		Tin nhắn mã hóa
-match	/api/e2ee/pc/t/message/seen	POST	POST	16201	16201	service_e2ee.go:78	E2EE.MarkSeen	e2ee_router.go:535			130518,599214		Tin nhắn mã hóa
-match	/api/enterprise/loginEmailPassword	POST	POST	11177	11177	auth.go:849	Auth.LoginEnterprise	session.go:637			598410		Đăng nhập và phiên
-match	/api/enterprise/profiles	POST	POST	12193	12193	service_profile.go:974	Profile.GetEnterpriseProfiles				130782,602685		Hồ sơ và quyền riêng tư
-match	/api/feedback	POST	POST	11172	11172	service_cloud.go:1119	Setting.SendFeedback	desktop.go:2837			130881,599419		Cài đặt
-match	/api/friend/accept	POST	POST	11427	11427	service_friend.go:201	Friend.Accept	community.go:180,contact_center.go:689,social.go:2182,timeline.go:3233			130613,599329		Danh bạ và kết bạn
-match	/api/friend/block	POST	POST	11422	11422	service_friend.go:391	Friend.Block	contact_center.go:1082,social_service.go:914			130621,599402		Danh bạ và kết bạn
-match	/api/friend/blocklistv2	GET	GET	11429	11429	service_friend.go:424	Friend.ListBlockedV2	community.go:246,contact_center.go:1025,settings_modal.go:1338			130623,599448		Danh bạ và kết bạn
-match	/api/friend/closefr/update	POST	POST	11421	11421	service_friend.go:286	Friend.UpdateCloseFriend	contact_center.go:1344,social_service.go:935			130627,599492		Danh bạ và kết bạn
-match	/api/friend/context/multiget	POST	POST	11442	11442	service_friend.go:124	Friend.MultiGetContexts	contact_center.go:2319			130610,598645		Danh bạ và kết bạn
-match	/api/friend/feed/block	POST	POST	12204	12204	service_friend.go:442	Friend.BlockFeed	contact_center.go:2239			130630,602830		Danh bạ và kết bạn
-match	/api/friend/group/related	POST	POST	11439	11439	service_friend.go:301	Friend.GetRelatedGroups	contact_center.go:1639,profiles.go:1780,right_panel.go:1405,right_panel.go:1871,social_service.go:1072,social_service.go:964			130617,599349		Danh bạ và kết bạn
-match	/api/friend/last-read-contact-tab	GET	GET	12230	12230	service_friend.go:377	Friend.GetLastReadContactTab	contact_center.go:2206			130631,599378		Danh bạ và kết bạn
-match	/api/friend/mget-qr	POST	POST	12128	12128	service_friend.go:453	Friend.MultiGetQR	contact_center.go:2360			130628,602678		Danh bạ và kết bạn
-match	/api/friend/profile/get	GET	GET	11420	11420	service_friend.go:80	Friend.GetProfile	contact_center.go:238,links.go:750,social_service.go:882			130624,599464		Danh bạ và kết bạn
-match	/api/friend/profile/multiget	GET	GET	11440	11440	service_friend.go:109	Friend.MultiGetProfiles	contact_center.go:2259			130626,599480		Danh bạ và kết bạn
-match	/api/friend/read-contact-tab	POST	POST	12231	12231	service_friend.go:366	Friend.ReadContactTab	contact_center.go:806			130632,599374		Danh bạ và kết bạn
-match	/api/friend/recommends/remove	POST	POST	11432	11432	service_friend.go:329	Friend.RemoveRecommend	contact_center.go:742			130618,599354		Danh bạ và kết bạn
-match	/api/friend/recommendsv2/list	GET	GET	11437	11437	service_friend.go:315	Friend.ListRecommendsV2	community.go:240,contact_center.go:751			130619,599358		Danh bạ và kết bạn
-match	/api/friend/recommendsv2/read-requests	POST	POST	12232	12232	service_friend.go:355	Friend.ReadRequests	contact_center.go:805			130633,599383		Danh bạ và kết bạn
-match	/api/friend/recommendsv2/remove	POST	POST	11438	11438	service_friend.go:344	Friend.RemoveRecommendV2	community.go:177,contact_center.go:741			130620,599369		Danh bạ và kết bạn
-match	/api/friend/reject	POST	POST	11428	11428	service_friend.go:215	Friend.Reject	community.go:185,contact_center.go:713,social.go:2220			130614,599334		Danh bạ và kết bạn
-match	/api/friend/remove	POST	POST	11423	11423	service_friend.go:271	Friend.Remove	actions.go:2975,contact_center.go:3859,social_service.go:928			130612,599324		Danh bạ và kết bạn
-match	/api/friend/reqstatus	GET	GET	11430	11430	service_friend.go:240	Friend.GetRequestStatus	contact_center.go:266			130616,599344		Danh bạ và kết bạn
-match	/api/friend/requested/list	GET	GET	12203	12203	service_friend.go:254	Friend.ListSentRequests	community.go:243,contact_center.go:752			130629,599363		Danh bạ và kết bạn
-match	/api/friend/search/by-user-name	GET	GET	10004	10004	service_friend.go:142	Friend.SearchByUsername	contact_center.go:236,links.go:757,social_service.go:880			130625,599472		Danh bạ và kết bạn
-match	/api/friend/sendreq	POST	POST	11424	11424	service_friend.go:180	Friend.SendRequest	contact_center.go:40,right_panel.go:3494,social_service.go:900			130611,599318		Danh bạ và kết bạn
-match	/api/friend/unblock	POST	POST	11433	11433	service_friend.go:402	Friend.Unblock	community.go:189,contact_center.go:1101,settings_modal.go:2648,social_service.go:921			130622,599406		Danh bạ và kết bạn
-match	/api/friend/undo	POST	POST	11441	11441	service_friend.go:229	Friend.UndoRequest	community.go:187,contact_center.go:730,social_service.go:907,timeline.go:3268			130615,599338		Danh bạ và kết bạn
-match	/api/friendboard/create	GET	GET	12067	12067	service_board.go:577	Board.CreateFriendBoard	shared_board.go:1319	Board.PinDirectTextMessage		130983	startup@1070404	Bảng tin và công việc
-match	/api/friendboard/list	GET	GET	12065	12065	service_board.go:596	Board.ListFriendBoard	shared_board.go:2540,sync.go:1561			130984	startup@1070707	Bảng tin và công việc
-match	/api/friendboard/multi_unpin	GET	GET	12069	12069	service_board.go:632	Board.MultiUnpinFriendBoard	chooser.go:361,shared_board.go:2652	Board.UnpinDirectMessageTopic		130986	startup@1071359	Bảng tin và công việc
-match	/api/friendboard/reorder	GET	GET	12068	12068	service_board.go:614	Board.ReorderFriendBoard	chooser.go:321,shared_board.go:2649			130985	startup@1071040	Bảng tin và công việc
-match	/api/gid/decrypt	GET	GET	12054	12054	service_profile.go:1010	Profile.DecryptGID	phone_transfer.go:1525			130755,598585		Hồ sơ và quyền riêng tư
-match	/api/gid/encrypt	GET	GET	12053	12053	service_profile.go:992	Profile.EncryptGID				130754,598580		Hồ sơ và quyền riêng tư
-match	/api/group/admins/add	GET	GET	11814	11814	service_group.go:1513	Group.AddAdminsWithResult		Group.AddAdmins		130643,598664		Nhóm và cộng đồng
-match	/api/group/admins/remove	GET	GET	11815	11815	service_group.go:1542	Group.RemoveAdminsWithResult		Group.RemoveAdmins		130644,598670		Nhóm và cộng đồng
-match	/api/group/analyse	GET	GET	12407	12407	service_group.go:1815	Group.Analyse	group_admin.go:2153			130676,601526		Nhóm và cộng đồng
-match	/api/group/asyncfile/msg	POST	POST	13001	13001	service_file.go:563	File.SendAsyncFile	attachment.go:514			130575,601539		Tệp và đa phương tiện
-match	/api/group/asyncfile/upload	POST	POST	13000	13000	service_file.go:498	File.UploadAsyncChunk	attachment.go:499			130588,193464	renderer:193464,172541,173859	Tệp và đa phương tiện
-match	/api/group/blockedmems/add	GET	GET	11812	11812	service_group.go:1597	Group.AddBlockedMembersWithResult		Group.AddBlockedMembers		130646,598688		Nhóm và cộng đồng
-match	/api/group/blockedmems/list	GET	GET	11811	11811	service_group.go:1569	Group.ListBlockedMembers	community.go:460			130645,598676		Nhóm và cộng đồng
-match	/api/group/blockedmems/remove	GET	GET	11813	11813	service_group.go:1625	Group.RemoveBlockedMembersWithResult		Group.RemoveBlockedMembers		130647,598682		Nhóm và cộng đồng
-match	/api/group/change-owner	POST	POST	10063	10063	service_group.go:1487	Group.ChangeOwner	group_admin.go:1702			130685,602395		Nhóm và cộng đồng
-match	/api/group/contact	POST	POST	11827	11827	service_group.go:545	Group.SendContact	forward_wire.go:69,sync.go:2751			130664,599966		Tin nhắn
-match	/api/group/create/v2	GET	GET	12443	12443	service_group.go:1213	Group.Create	group_admin.go:1319,social_service.go:1137			130650,598810		Nhóm và cộng đồng
-match	/api/group/deleteconver	POST	POST	11835	11835	conversation_delete.go:42	Group.DeleteConversationAt	conversation_delete.go:25			130678,601940		Danh sách chat
-match	/api/group/deletemsg	POST	POST	11834	11834	service_group.go:727	Group.DeleteMsg	actions.go:3627,sync.go:2687			130677,601884		Tin nhắn
-match	/api/group/delivered	POST	POST	11166	11166	service_group.go:797	Group.MarkDelivered	outbound_activity.go:756			130651,599228		Tin nhắn
-match	/api/group/deliveredv2	POST	POST	12119	12119	service_group.go:816	Group.MarkDeliveredV2	outbound_activity.go:730			130652,599235		Tin nhắn
-match	/api/group/disperse	POST	POST	11832	11832	service_group.go:1465	Group.Disperse	group_admin.go:2358			130659,599541		Nhóm và cộng đồng
-match	/api/group/forward	POST	POST	11818	11818	service_file.go:754	File.SendVideo	attachment.go:434			130556,600065		Tệp và đa phương tiện
-match	/api/group/forward	POST	POST	11818	11818	service_file.go:876	File.SendVoice			media_tools.go:2191	130556,600065		Tệp và đa phương tiện
-match	/api/group/forward	POST	POST	11818	11818	service_group.go:593	Group.Forward	forward_wire.go:84			130556,600065		Tin nhắn
-match	/api/group/getStatusMsg	POST	POST	12017	12017	group_receipts.go:33	Group.GetMemberStatus	outbound_activity.go:1012,outbound_activity.go:1080	Group.GetStatus		130684,602373		Nhóm và cộng đồng
-match	/api/group/getgi/v2	GET	GET	11162	11162	service_group.go:1107	Group.GetInfoPage		Call.DialMediaCall,Group.GetInfo,Group.GetStatus		130640,598636		Nhóm và cộng đồng
-match	/api/group/getlg/e2ee	GET	GET	12146	12146	service_group.go:1074	Group.ListE2EE	e2ee_router.go:709			130686,598612		Nhóm và cộng đồng
-match	/api/group/getlg/v3	GET	GET	11161	11161	service_group.go:1046	Group.ListV3	directory.go:183			130637,598604		Nhóm và cộng đồng
-match	/api/group/getlg/v4	GET	GET	12027	12027	service_group.go:1060	Group.ListV4	directory.go:176			130638,598608		Nhóm và cộng đồng
-match	/api/group/getmg	POST	POST	12604	12604	service_group.go:1149	Group.GetMultiInfo	contact_center.go:1666,directory.go:251			130681,602216		Nhóm và cộng đồng
-match	/api/group/getmg-v2	POST	POST	12028	12028	service_group.go:1167	Group.GetMultiInfoV2	contact_center.go:1662,directory.go:247			130639,598616		Nhóm và cộng đồng
-match	/api/group/gif	POST	POST	11194	11194	service_group.go:515	Group.SendGIF	gif_picker.go:2201			130566,599037	renderer:599088-599100	Sticker và GIF
-match	/api/group/history	GET	GET	11240	11240	service_group.go:1025	Group.GetHistory	chooser.go:192,shared_board.go:2509			130675,601513		Nhóm và cộng đồng
-match	/api/group/inv-box/inv-info	GET	GET	12173	12173	service_group.go:2121	Group.GetInviteBoxInfo	community.go:198			130690,599695		Nhóm và cộng đồng
-match	/api/group/inv-box/join	GET	GET	12172	12172	service_group.go:2097	Group.JoinInviteBox	community.go:192,contact_center.go:4662			130689,599675		Nhóm và cộng đồng
-match	/api/group/inv-box/list	GET	GET	12170	12170	service_group.go:2052	Group.ListInviteBox	community.go:249,contact_center.go:3011			130687,599657		Nhóm và cộng đồng
-match	/api/group/inv-box/mdel-inv	GET	GET	12171	12171	service_group.go:2075	Group.DeleteInviteBox	community.go:194,contact_center.go:4687			130688,599685		Nhóm và cộng đồng
-match	/api/group/invite/multi	GET	GET	12605	12605	service_group.go:1369	Group.MultiInvite	group_admin.go:2401,social_service.go:1098			130682,602229		Nhóm và cộng đồng
-match	/api/group/invite/v2	POST	POST	12444	12444	service_group.go:1342	Group.InviteWithResult		Group.Invite		130658,599523		Nhóm và cộng đồng
-match	/api/group/kickout	POST	POST	11187	11187	service_group.go:1398	Group.KickWithResult		Group.Kick		130656,599511		Nhóm và cộng đồng
-match	/api/group/kickout/multi	GET	GET	12606	12606	service_group.go:1421	Group.MultiKick	group_admin.go:2464			130683,602239		Nhóm và cộng đồng
-match	/api/group/leave	POST	POST	11189	11189	service_group.go:1450	Group.Leave	group_admin.go:2259,group_leave.go:129			130648,599534		Nhóm và cộng đồng
-match	/api/group/link/detail	GET	GET	11821	11821	service_group.go:1833	Group.GetLinkDetail	community.go:1195,community.go:378,right_panel.go:1399,right_panel.go:1739			130667,599550		Tin nhắn
-match	/api/group/link/disable	GET	GET	11823	11823	service_group.go:1869	Group.DisableLink	group_admin.go:1969			130669,599572		Tin nhắn
-match	/api/group/link/ginfo	GET	GET	11824	11824	service_group.go:1946	Group.GetInfoByLinkPage		Group.GetInfoByLink,Group.GetInfoByLinkAll		130670,599583		Tin nhắn
-match	/api/group/link/join	GET	GET	11825	11825	service_group.go:2017	Group.JoinByLink	group_admin.go:2021,links.go:140,links.go:743			130671,599594		Tin nhắn
-match	/api/group/link/new	GET	GET	11822	11822	service_group.go:1851	Group.ResetLink	group_admin.go:1967,group_admin.go:1979			130668,599561		Tin nhắn
-match	/api/group/mention	POST	POST	11198	11198	service_group.go:409	Group.Mention	sync.go:2806			130663,599949		Tin nhắn
-match	/api/group/mforward	POST	POST	12442	12442	service_group.go:639	Group.MultiForward	forward_wire.go:57	Group.Forward		130558,600093		Nhóm và cộng đồng
-match	/api/group/multi_undomsg	POST	POST	12116	12116	service_group.go:690	Group.MultiUndo	sync.go:2711			130680,602024		Nhóm và cộng đồng
-match	/api/group/pending-mems/list	GET	GET	10064	10064	service_group.go:1645	Group.ListPendingMembers	community.go:515,group_admin.go:758			130672,599605		Nhóm và cộng đồng
-match	/api/group/pending-mems/review	GET	GET	10065	10065	service_group.go:1678	Group.ReviewPendingMembersWithResult		Group.ReviewPendingMembers		130673,599616		Nhóm và cộng đồng
-match	/api/group/photo_original/send	POST	POST	11826	11826	service_file.go:313	File.SendPhotoOriginal	attachment.go:351,attachment.go:486	File.SendPhoto		130577,601631		Tệp và đa phương tiện
-match	/api/group/photo_original/upload	POST	POST	11820	11820	service_file.go:170	File.UploadPhotoOriginal	attachment.go:467			130585,193447	renderer:193447,172541,173859	Tệp và đa phương tiện
-match	/api/group/photo_url	POST	POST	11830	11830	service_file.go:457	File.SendPhotoURL	attachment.go:328			130561,600311		Tệp và đa phương tiện
-match	/api/group/quota/community	GET	GET	12181	12181	service_group.go:2180	Group.GetCommunityQuota	group_admin.go:2139			130692,599637		Nhóm và cộng đồng
-match	/api/group/quota/members-comm	GET	GET	12182	12182	service_group.go:2203	Group.GetCommunityMemberQuota	group_admin.go:1689,group_admin.go:2123,group_admin.go:2145			130693,599647		Nhóm và cộng đồng
-match	/api/group/quote	POST	POST	11197	11197	service_group.go:357	Group.Quote	sync.go:2804			130662,599891		Tin nhắn
-match	/api/group/react_delivered	POST	POST	12424	12424	service_group.go:938	Group.ReactDelivered	reaction_activity.go:266			130913,599303		Tin nhắn
-match	/api/group/react_seen	POST	POST	12449	12449	service_group.go:960	Group.ReactSeen	reaction_activity.go:228			130914,599805		Tin nhắn
-match	/api/group/reaction	POST	POST	12411	12411	service_group.go:916	Group.React	sync.go:2733			130916,599820		Tin nhắn
-match	/api/group/seen	POST	POST	11167	11167	service_group.go:834	Group.MarkSeen	outbound_activity.go:754			130653,599241		Tin nhắn
-match	/api/group/seenv2	POST	POST	12124	12124	service_group.go:853	Group.MarkSeenV2	outbound_activity.go:728			130654,599248		Tin nhắn
-match	/api/group/sendlink	POST	POST	11193	11193	service_group.go:456	Group.SendLink	catalog.go:884,links.go:154			130661,599923		Nhóm và cộng đồng
-match	/api/group/sendmsg	POST	POST	11163	11163	service_group.go:276	Group.SendText	sync.go:2808			130660,599776		Nhóm và cộng đồng
-match	/api/group/sendpt	POST	POST	11164	11164	service_file.go:394	File.SendPhotoDirect	attachment.go:306,attachment.go:492,paste.go:251			130559,600199		Tệp và đa phương tiện
-match	/api/group/setting/update	GET	GET	11816	11816	service_group.go:1274	Group.UpdateSetting	group_admin.go:731			130642,598658		Nhóm và cộng đồng
-unknown_verb	/api/group/sharefile	POST		11190	11190	service_file.go:606	File.ShareFile	attachment.go:386			130572		Tệp và đa phương tiện
-match	/api/group/sharefile_full	POST	POST	11191	11191	service_file.go:579	File.SendFile	attachment.go:527			130570,600255		Tệp và đa phương tiện
-match	/api/group/sharefile_full	POST	POST	11191	11191	service_file.go:602	File.SendFile	attachment.go:527			130570,600255		Tệp và đa phương tiện
-match	/api/group/sticker	POST	POST	11165	11165	service_group.go:487	Group.SendSticker	stickers.go:7834			130665,600137		Sticker và GIF
-match	/api/group/topic/remove	POST	POST	11829	11829	service_group.go:2224	Group.RemoveTopic				130666,599546		Nhóm và cộng đồng
-match	/api/group/typing	POST	POST	11196	11196	service_group.go:871	Group.Typing	outbound_activity.go:539,sync.go:2647			130674,600161,600176		Tin nhắn
-match	/api/group/undomsg	POST	POST	11192	11192	service_group.go:665	Group.Undo	sync.go:2738			130679,601972		Tin nhắn
-match	/api/group/upavatar	POST	POST	11195	11195	service_group.go:1302	Group.UpdateAvatar	account_tools.go:79			130574,600390		Nhóm và cộng đồng
-match	/api/group/updateinfo	POST	POST	11188	11188	service_group.go:1248	Group.UpdateInfo	social_service.go:1114			130655,599502		Nhóm và cộng đồng
-match	/api/group/upgrade/community	GET	GET	12180	12180	service_group.go:2155	Group.UpgradeCommunity	group_admin.go:2190			130691,599627		Nhóm và cộng đồng
-match	/api/group/upload/photo	POST	POST	12652	12652	service_file.go:162	File.UploadPhoto		File.SendPhoto		130602,193440	renderer:193440,172541,173859	Tệp và đa phương tiện
-match	/api/group/userctx/multiget	POST	POST	12607	12607	service_group.go:1181	Group.GetUserContexts	group_admin.go:2152			130641,598640		Nhóm và cộng đồng
-match	/api/group/video/file/upload	POST	POST	12061	12061	service_file.go:666	File.UploadVideo		File.SendVideo		130590,193473	renderer:193473,172541,173859	Tệp và đa phương tiện
-match	/api/group/video/thumb/upload	POST	POST	12062	12062	service_file.go:781	File.UploadVideoThumb		File.SendVideo		130592,193482	renderer:193482,172541,173859	Tệp và đa phương tiện
-match	/api/group/voice/upload	POST	POST	12063	12063	service_file.go:798	File.UploadVoice			File.SendVoice	130594,193491	renderer:193491,172541,173859	Tệp và đa phương tiện
-match	/api/group/zcloud-upload/photo	POST	POST	12672	12672	service_file.go:166	File.UploadPhotoZCloud				130607,193431	renderer:193431,172541,173859	Tệp và đa phương tiện
-match	/api/hiddenconvers/add-remove	POST	POST	10049	10049	service_conv.go:280	Conv.AddRemoveHidden	hidden_chats.go:810			130500,602294		Danh sách chat
-match	/api/hiddenconvers/get-all	GET	GET	10048	10048	service_conv.go:247	Conv.ListHidden	hidden_chats.go:321			130499,602284		Danh sách chat
-match	/api/hiddenconvers/reset	GET	GET	10051	10051	service_conv.go:314	Conv.ResetHidden	hidden_chats.go:898			130502,602318		Danh sách chat
-match	/api/hiddenconvers/update-pin	GET	GET	10050	10050	service_conv.go:303	Conv.UpdateHiddenPIN	hidden_chats.go:877			130501,602309		Danh sách chat
-match	/api/lan/friends	GET	GET	12260	12260	service_friend.go:481	Friend.ListLANFriends				130949,601468		Danh bạ và kết bạn
-match	/api/lan/leave	GET	GET	12262	12262	service_friend.go:509	Friend.LeaveLAN				130951,601477		Danh bạ và kết bạn
-match	/api/lan/samemacs	POST	POST	12261	12261	service_friend.go:534	Friend.SameMACsNearby				130952,601472		Danh bạ và kết bạn
-match	/api/lan/status	GET	GET	12264	12264	service_friend.go:467	Friend.GetLANStatus				130948,601482		Danh bạ và kết bạn
-match	/api/lan/submit	POST	POST	12263	12263	service_friend.go:495	Friend.SubmitLAN				130950,601486		Danh bạ và kết bạn
-match	/api/login/actlistv2	GET	GET	11346	11346	auth.go:1067	Auth.RequestLoginPopupV2	session.go:648			130901,600937		Đăng nhập và phiên
-match	/api/login/completeRemoveData	GET	GET	11179	11179	auth.go:1171	Auth.CompleteRemoveData	session.go:337			130907,602669		Đăng nhập và phiên
-match	/api/login/getActiveCodeByZalo	GET	GET	11337	11337	auth.go:1288	Auth.GetActiveCodeZalo	session.go:688			130892,600823		Đăng nhập và phiên
-match	/api/login/getCaptcha	GET	GET	11325	11325	auth.go:770	Auth.GetCaptcha	session.go:615			130871,598331		Đăng nhập và phiên
-match	/api/login/getLoginInfo	GET	GET	11134	11134	auth.go:608	Auth.getLoginInfo		Auth.GetLoginInfo,Auth.LoginQR,Auth.RefreshSession		130879,598475		Đăng nhập và phiên
-match	/api/login/getServerInfo	GET	GET	11323	11323	auth.go:284	Auth.GetServerInfo	phone_sync_mode.go:95,session.go:533	Auth.LoginQR,Auth.RefreshSession		130874,598428		Đăng nhập và phiên
-match	/api/login/hasNewMsg	GET	GET	12382	12382	auth.go:1078	Auth.HasNewMsg	session.go:549			130905,602269		Đăng nhập và phiên
-match	/api/login/logOut	GET	GET	11135	11135	auth.go:923	Auth.LogoutV1	session.go:327			130880,598501		Đăng nhập và phiên
-match	/api/login/loginByPasswv2	POST	POST	11176	11176	auth.go:820	Auth.LoginPassword	session.go:626			130872,598354	renderer:598354-598378	Đăng nhập và phiên
-match	/api/login/reqqr	GET	GET	11133	11133	auth.go:179	Auth.LoginQR	login.go:202			130870,598301		Đăng nhập và phiên
-match	/api/login/setting	GET	GET	11329	11329	service_cloud.go:1167	Setting.GetSeasonalSetting	desktop.go:2753			130883,600332		Cài đặt
-match	/api/media/oneone/list	GET	GET	12220	12220	service_file.go:990	File.ListOneOneMedia	library.go:690			130749,598730		Tệp và đa phương tiện
-match	/api/media/oneone/preview	POST	POST	12221	12221	service_file.go:1005	File.PreviewOneOneMedia	library.go:719			130749,598751		Tệp và đa phương tiện
-match	/api/media/oneone/remove	POST	POST	12222	12222	service_file.go:1020	File.RemoveOneOneMedia	library.go:749			130749,598766		Tệp và đa phương tiện
-match	/api/mediastore/list	GET	GET	11841	11841	service_file.go:931	File.ListMediaStore	library.go:692			130744,598731		Tệp và đa phương tiện
-match	/api/mediastore/preview	POST	POST	11843	11843	service_file.go:960	File.PreviewMediaStore	library.go:721			130744,598752		Tệp và đa phương tiện
-match	/api/mediastore/remove	POST	POST	11842	11842	service_file.go:975	File.RemoveMediaStore	library.go:751			130744,598767		Tệp và đa phương tiện
-match	/api/message/asyncfile/msg	POST	POST	11777	11777	service_file.go:563	File.SendAsyncFile	attachment.go:514			130576,601540		Tệp và đa phương tiện
-match	/api/message/asyncfile/upload	POST	POST	11776	11776	service_file.go:498	File.UploadAsyncChunk	attachment.go:499			130589,193465	renderer:193465,172541,173859	Tệp và đa phương tiện
-match	/api/message/cancel_pull_mobile_msg	GET	GET	12700	12700	service_cloud.go:525	Cloud.CancelPullMobileMsg	phone_transfer.go:1234			130581,601825		Lịch sử và đồng bộ
-match	/api/message/contact	POST	POST	11774	11774	service_message.go:684	Message.SendContact	forward_wire.go:66,sync.go:2749			130479,599970		Tin nhắn
-match	/api/message/delete	POST	POST	11779	11779	service_message.go:903	Message.Delete	sync.go:2685			130482,601856		Tin nhắn
-match	/api/message/delete_snapshot_mobile_msg	GET	GET	12003	12003	service_cloud.go:539	Cloud.DeleteMobileSnapshot	phone_transfer.go:1249			130582,601846		Lịch sử và đồng bộ
-match	/api/message/deleteconver	POST	POST	11778	11778	conversation_delete.go:36	Message.DeleteConversationAt	conversation_delete.go:22			130483,601912		Danh sách chat
-match	/api/message/delivered	POST	POST	11153	11153	service_message.go:978	Message.MarkDelivered	outbound_activity.go:752			130469,599172		Tin nhắn
-match	/api/message/deliveredv2	POST	POST	12117	12117	service_message.go:997	Message.MarkDeliveredV2	outbound_activity.go:726			130470,599177		Tin nhắn
-match	/api/message/effect/get	GET	GET	11743	11743	service_sticker.go:362	Sticker.GetEffect	stickers.go:3820			130817,600336		Sticker và GIF
-match	/api/message/effects	GET	GET	11742	11742	service_sticker.go:348	Sticker.ListEffects	stickers.go:3558			130808,598831		Sticker và GIF
-match	/api/message/fetchImportant	GET	GET	12114	12114	service_message.go:1114	Message.FetchImportant				130474,600124		Tin nhắn
-match	/api/message/forward	POST	POST	11199	11199	service_file.go:751	File.SendVideo	attachment.go:434			130557,600069		Tệp và đa phương tiện
-match	/api/message/forward	POST	POST	11199	11199	service_file.go:873	File.SendVoice			media_tools.go:2191	130557,600069		Tệp và đa phương tiện
-match	/api/message/forward	POST	POST	11199	11199	service_message.go:774	Message.Forward	forward_wire.go:81			130557,600069		Tin nhắn
-match	/api/message/getStatusMsg	POST	POST	12016	12016	service_message.go:1090	Message.GetStatus	outbound_activity.go:1063,outbound_activity.go:984,sync.go:2624,sync.go:2652			130487,602381		Tin nhắn
-match	/api/message/get_backupmsginfo	GET	GET	12096	12096	service_cloud.go:562	Cloud.GetBackupMsgInfoRetry		Cloud.GetBackupMsgInfo		130583,601850		Lịch sử và đồng bộ
-match	/api/message/get_crossdb	GET	GET	12412	12412	service_cloud.go:581	Cloud.GetCrossDB	phone_transfer.go:1256			130579,601797		Lịch sử và đồng bộ
-match	/api/message/gif	POST	POST	11292	11292	service_message.go:657	Message.SendGIF	gif_picker.go:2188			130564,599019	renderer:599088-599100	Sticker và GIF
-match	/api/message/giphy/cates	GET	GET	11294	11294	service_sticker.go:419	Sticker.GiphyCategories			gif_picker.go:764	130826,599109		Sticker và GIF
-unknown_verb	/api/message/giphy/dicts	GET		11298	11298	service_sticker.go:497	Sticker.GiphyDicts			gif_picker.go:770	130830		Sticker và GIF
-match	/api/message/giphy/gifs	GET	GET	11295	11295	service_sticker.go:451	Sticker.GiphyGIFs			gif_picker.go:695	130827,599122		Sticker và GIF
-match	/api/message/giphy/gifsbydict	GET	GET	11299	11299	service_sticker.go:513	Sticker.GiphyGIFsByDict			gif_picker.go:693	130831,599162		Sticker và GIF
-match	/api/message/giphy/search	GET	GET	11297	11297	service_sticker.go:483	Sticker.GiphySearch			gif_picker.go:691	130829,599149		Sticker và GIF
-match	/api/message/giphy/trending	GET	GET	11296	11296	service_sticker.go:467	Sticker.GiphyTrending			gif_picker.go:697	130828,599136		Sticker và GIF
-match	/api/message/guggy/default	GET	GET	11749	11749	service_sticker.go:391	Sticker.GuggyDefault				130823,601073		Sticker và GIF
-match	/api/message/guggy/search	GET	GET	11750	11750	service_sticker.go:405	Sticker.GuggySearch				130824,601084		Sticker và GIF
-match	/api/message/link	POST	POST	11286	11286	service_message.go:378	Message.SendLink	catalog.go:873,links.go:147			130478,599928		Tin nhắn
-match	/api/message/mforward	POST	POST	12440	12440	service_message.go:822	Message.MultiForward	forward_wire.go:55	Message.Forward		130563,600096		Tin nhắn
-match	/api/message/multi_undo	POST	POST	12115	12115	service_message.go:866	Message.MultiUndo	sync.go:2709			130485,602027		Tin nhắn
-match	/api/message/parselink	GET	GET	11285	11285	service_message.go:484	Message.ParseLink	links.go:109	Message.RenewLink		130554,598821		Tin nhắn
-match	/api/message/photo	POST	POST	11152	11152	service_file.go:391	File.SendPhotoDirect	attachment.go:306,attachment.go:492,paste.go:251			130560,600204		Tệp và đa phương tiện
-match	/api/message/photo_original/send	POST	POST	11773	11773	service_file.go:310	File.SendPhotoOriginal	attachment.go:351,attachment.go:486	File.SendPhoto		130578,601632		Tệp và đa phương tiện
-match	/api/message/photo_original/upload	POST	POST	11772	11772	service_file.go:170	File.UploadPhotoOriginal	attachment.go:467			130586,193449	renderer:193449,172541,173859	Tệp và đa phương tiện
-match	/api/message/photo_url	POST	POST	11775	11775	service_file.go:454	File.SendPhotoURL	attachment.go:328			130562,600315		Tệp và đa phương tiện
-match	/api/message/pull_mobile_msg	GET	GET	12000	12000	service_cloud.go:511	Cloud.PullMobileMsg	phone_transfer.go:1216			130580,601814		Lịch sử và đồng bộ
-match	/api/message/quote	POST	POST	11771	11771	service_message.go:334	Message.Quote	sync.go:2799			130481,599860		Tin nhắn
-match	/api/message/react_delivered	POST	POST	12423	12423	service_message.go:1176	Message.ReactDelivered	reaction_activity.go:268			130912,599297		Tin nhắn
-match	/api/message/react_seen	POST	POST	12448	12448	service_message.go:1198	Message.ReactSeen	reaction_activity.go:226			130915,599807		Tin nhắn
-match	/api/message/reaction	POST	POST	12410	12410	service_message.go:1157	Message.React	sync.go:2731			130917,599823		Tin nhắn
-match	/api/message/renewlink	POST	POST	12094	12094	service_message.go:572	Message.RenewMediaLink				130565,599982		Tin nhắn
-match	/api/message/scanurl	POST	POST	12400	12400	service_message.go:596	Message.ScanURL	links.go:123			130584,602147		Tin nhắn
-match	/api/message/seen	POST	POST	11150	11150	service_message.go:1015	Message.MarkSeen	outbound_activity.go:750			130471,599193		Tin nhắn
-match	/api/message/seenv2	POST	POST	12118	12118	service_message.go:1054	Message.MarkSeenV2	outbound_activity.go:724			130472,599200		Tin nhắn
-unknown_verb	/api/message/sharefile	POST		11145	11145	service_file.go:606	File.ShareFile	attachment.go:386			130571		Tệp và đa phương tiện
-match	/api/message/sharefile_full	POST	POST	11146	11146	service_file.go:576	File.SendFile	attachment.go:527			130569,600249		Tệp và đa phương tiện
-match	/api/message/sharefile_full	POST	POST	11146	11146	service_file.go:602	File.SendFile	attachment.go:527			130569,600249		Tệp và đa phương tiện
-match	/api/message/sms	POST	POST	11151	11151	service_message.go:274	Message.SendText	sync.go:2801			130477,599779		Tin nhắn
-match	/api/message/sticker	POST	POST	11154	11154	service_message.go:632	Message.SendSticker	stickers.go:7826			130480,600141		Sticker và GIF
-match	/api/message/sticker/ai/list	GET	GET	12190	12190	service_sticker.go:283	Sticker.ListAIStickers	stickers.go:3550			130820	startup@1741662	Sticker và GIF
-match	/api/message/sticker/category/detail	GET	GET	11156	11156	service_sticker.go:59	Sticker.GetCategoryDetail	stickers.go:3704,stickers.go:3764			130811,598859		Sticker và GIF
-match	/api/message/sticker/category/list	GET	GET	11155	11155	service_sticker.go:25	Sticker.ListCategories	stickers.go:3507			130809,598840		Sticker và GIF
-match	/api/message/sticker/category/list/v2	GET	GET	12020	12020	service_sticker.go:40	Sticker.ListCategoriesV2	stickers.go:3492			130810,598849		Sticker và GIF
-match	/api/message/sticker/category/sticker_detail	GET	GET	11284	11284	service_sticker.go:154	Sticker.GetCategoryStickerDetail	stickers.go:3698,stickers.go:3747			130813,598879		Sticker và GIF
-match	/api/message/sticker/personalized/list	GET	GET	11745	11745	service_sticker.go:300	Sticker.ListPersonalized	stickers.go:3546,stickers.go:4954,stickers.go:7339,stickers.go:7460			130821,601005		Sticker và GIF
-match	/api/message/sticker/personalized/update	GET	GET	11746	11746	service_sticker.go:334	Sticker.UpdatePersonalized	stickers.go:3841			130822,601015		Sticker và GIF
-match	/api/message/sticker/recommended	GET	GET	11748	11748	service_sticker.go:222	Sticker.ListRecommended	stickers.go:3554			130819,600997		Sticker và GIF
-match	/api/message/sticker/search	GET	GET	11747	11747	service_sticker.go:208	Sticker.Search	stickers.go:3205			130818,600987		Sticker và GIF
-match	/api/message/sticker/sticker_detail	GET	GET	11279	11279	service_sticker.go:106	Sticker.GetDetail	stickers.go:2531,stickers.go:3176,stickers.go:7323,stickers.go:7769			130812,598869		Sticker và GIF
-match	/api/message/sticker/suggest/keywords	GET	GET	11740	11740	service_sticker.go:236	Sticker.SuggestKeywords	sticker_suggestion.go:86,stickers.go:3233			130814,598889		Sticker và GIF
-match	/api/message/sticker/suggest/stickers	GET	GET	11741	11741	service_sticker.go:251	Sticker.SuggestStickers	sticker_suggestion.go:112,stickers.go:3215	Sticker.GetSuggestion		130815,598900		Sticker và GIF
-match	/api/message/sticker/suggestion	GET	GET	11751	11751	service_sticker.go:269	Sticker.GetSuggestion	stickers.go:3236			130825,601503		Sticker và GIF
-match	/api/message/sticker/tenor/mapping	GET	GET	12015	12015	service_sticker.go:377	Sticker.TenorMapping				130816,598910		Sticker và GIF
-match	/api/message/typing	POST	POST	11144	11144	service_message.go:1072	Message.Typing	outbound_activity.go:537,sync.go:2645			130475,600164,600178		Tin nhắn
-match	/api/message/undo	POST	POST	11281	11281	service_message.go:844	Message.Undo	sync.go:2736			130484,601983		Tin nhắn
-match	/api/message/upload/photo	POST	POST	12651	12651	service_file.go:162	File.UploadPhoto		File.SendPhoto		130602,193442	renderer:193442,172541,173859	Tệp và đa phương tiện
-match	/api/message/upthumb	POST	POST	11293	11293	service_file.go:483	File.UploadThumb				130555,598918		Tệp và đa phương tiện
-match	/api/message/video/file/upload	POST	POST	12058	12058	service_file.go:666	File.UploadVideo		File.SendVideo		130591,193474	renderer:193474,172541,173859	Tệp và đa phương tiện
-match	/api/message/video/thumb/upload	POST	POST	12059	12059	service_file.go:781	File.UploadVideoThumb		File.SendVideo		130593,193483	renderer:193483,172541,173859	Tệp và đa phương tiện
-match	/api/message/voice/upload	POST	POST	12060	12060	service_file.go:798	File.UploadVoice			File.SendVoice	130595,193492	renderer:193492,172541,173859	Tệp và đa phương tiện
-match	/api/message/zcloud-upload/photo	POST	POST	12671	12671	service_file.go:166	File.UploadPhotoZCloud				130607,193433	renderer:193433,172541,173859	Tệp và đa phương tiện
-match	/api/pinconvers/list	GET	GET	12120	12120	service_conv.go:166	Conv.ListPinned	sync.go:2827			130495,601121		Danh sách chat
-match	/api/pinconvers/update	POST	POST	12121	12121	service_conv.go:187	Conv.UpdatePinned				130496,601129		Danh sách chat
-match	/api/pinconvers/updatev2	POST	POST	12122	12122	service_conv.go:215	Conv.UpdatePinnedInTab		Conv.UpdatePinnedV2		130497,601134		Danh sách chat
-match	/api/poll/create	POST	POST	12080	12080	service_board.go:667	Poll.Create	polls.go:902			130722,601025		Bình chọn
-match	/api/poll/detail	GET	GET	12081	12081	service_board.go:682	Poll.GetDetail	polls.go:932			130723,601032		Bình chọn
-match	/api/poll/end	POST	POST	12089	12089	service_board.go:771	Poll.End	polls.go:1264			130727,601065		Bình chọn
-match	/api/poll/option/add	GET	GET	12083	12083	service_board.go:723	Poll.AddOptions		Poll.AddOption		130724,601042		Bình chọn
-match	/api/poll/share	POST	POST	12085	12085	service_board.go:756	Poll.Share	polls.go:1232			130726,601060		Bình chọn
-match	/api/poll/vote	GET	GET	12084	12084	service_board.go:741	Poll.Vote	polls.go:1156			130725,601052		Bình chọn
-match	/api/preloadconvers/get-last-msgs	GET	GET	10053	10053	service_conv.go:43	Conv.GetLastMsgs	offline_reload.go:183,profiles.go:303			130503,602346		Lịch sử và đồng bộ
-match	/api/preloadconvers/get-last-seen	GET	GET	12009	12009	service_conv.go:81	Conv.GetLastSeen	unread.go:527			130486,602356		Lịch sử và đồng bộ
-match	/api/prodcatalog/catalog/create	POST	POST	12073	12073	service_catalog.go:80	Catalog.CreateCatalog	catalog.go:2552,catalog.go:419			130939,602632		Danh mục sản phẩm
-match	/api/prodcatalog/catalog/delete	POST	POST	12079	12079	service_catalog.go:109	Catalog.DeleteCatalog	catalog.go:2231,catalog.go:474			130941,602648		Danh mục sản phẩm
-match	/api/prodcatalog/catalog/list	POST	POST	12038	12038	service_catalog.go:65	Catalog.ListCatalogs	catalog.go:1527,catalog.go:334			130943,602664		Danh mục sản phẩm
-match	/api/prodcatalog/catalog/register	POST	POST	12031	12031	service_catalog.go:123	Catalog.RegisterCatalog	catalog.go:2210,catalog.go:314			130942,602656		Danh mục sản phẩm
-match	/api/prodcatalog/catalog/update	POST	POST	12078	12078	service_catalog.go:95	Catalog.UpdateCatalog	catalog.go:2554,catalog.go:422			130940,602640		Danh mục sản phẩm
-match	/api/prodcatalog/product/create	POST	POST	12040	12040	service_catalog.go:203	Catalog.CreateProduct	catalog.go:997			130933,602584		Danh mục sản phẩm
-match	/api/prodcatalog/product/delete	POST	POST	12042	12042	service_catalog.go:254	Catalog.DeleteProduct	catalog.go:2253,catalog.go:663			130935,602600		Danh mục sản phẩm
-match	/api/prodcatalog/product/list	POST	POST	12039	12039	service_catalog.go:152	Catalog.ListProducts	catalog.go:1565,catalog.go:3048,catalog.go:489			130937,602616		Danh mục sản phẩm
-match	/api/prodcatalog/product/mdelete	POST	POST	12127	12127	service_catalog.go:269	Catalog.MultiDeleteProducts	catalog.go:2285,catalog.go:597			130936,602608		Danh mục sản phẩm
-match	/api/prodcatalog/product/update	POST	POST	12041	12041	service_catalog.go:239	Catalog.UpdateProduct	catalog.go:1000			130934,602592		Danh mục sản phẩm
-match	/api/prodcatalog/product/view	POST	POST	12057	12057	service_catalog.go:168	Catalog.ViewProduct	catalog.go:677,catalog.go:755			130938,602624		Danh mục sản phẩm
-match	/api/product/upload/photo	POST	POST	12036	12036	service_catalog.go:291	Catalog.UploadProductPhoto	catalog.go:1282			130587,193453	renderer:193453,172541,173859	Danh mục sản phẩm
-match	/api/profile/upavatar	POST	POST	11819	11819	service_profile.go:158	Profile.UploadAvatar	account_tools.go:81,social_service.go:1058			130573,600375		Hồ sơ và quyền riêng tư
-match	/api/quickmessage/create	GET	GET	12029	12029	service_org.go:252	QuickMsg.Create	account_tools.go:1696			130801,602563		Tin nhắn nhanh
-match	/api/quickmessage/delete	GET	GET	12032	12032	service_org.go:284	QuickMsg.Delete	account_tools.go:1855			130803,602577		Tin nhắn nhanh
-match	/api/quickmessage/list	GET	GET	12025	12025	service_org.go:234	QuickMsg.List	account_tools.go:1576			130800,602550		Tin nhắn nhanh
-match	/api/quickmessage/update	GET	GET	12026	12026	service_org.go:270	QuickMsg.Update	account_tools.go:1783			130802,602570		Tin nhắn nhanh
-match	/api/react/gLastSn	GET	GET	12450	12450	service_message.go:1248	Message.GetLastSeenReact	reaction_activity.go:305			130918,602366		Tin nhắn
-match	/api/recentsearch/list	GET	GET	12125	12125	service_cloud.go:1133	Setting.ListRecentSearch	all_search.go:144,all_search.go:651,all_search.go:671			130957,602412		Cài đặt
-match	/api/recentsearch/update	POST	POST	12126	12126	service_cloud.go:1153	Setting.UpdateRecentSearch	all_search.go:197,all_search.go:686			130957,602420		Cài đặt
-match	/api/register/getActiveCodeBySms	GET	GET	11331	11331	auth.go:1234	Auth.GetActiveCodeSMS	session.go:684			130890,600789		Đăng nhập và phiên
-match	/api/register/getActiveCodeByVoice	GET	GET	11332	11332	auth.go:1263	Auth.GetActiveCodeVoice	session.go:686			130891,600807		Đăng nhập và phiên
-match	/api/register/signUpWithPwd	GET	GET	12018	12018	auth.go:1350	Auth.SignUpWithPassword	session.go:713			130898,600907		Đăng nhập và phiên
-match	/api/register/validateActiveCode	GET	GET	11333	11333	auth.go:1319	Auth.ValidateActiveCode	session.go:702			130893,600839		Đăng nhập và phiên
-match	/api/register/verifyPhone	GET	GET	11330	11330	auth.go:1204	Auth.VerifyPhone	session.go:659			130888,600756		Đăng nhập và phiên
-match	/api/report/abuse-v2	POST	POST	15295	15295	service_profile.go:1038	Profile.ReportAbuseV2	contact_center.go:2451			130759,602405		Hồ sơ và quyền riêng tư
-match	/api/setting/me	GET	GET	12113	12113	service_cloud.go:1063	Setting.GetMe	desktop.go:2644			130875,598448		Cài đặt
-match	/api/setting/rating	GET	GET	12110	12110	service_cloud.go:1099	Setting.Rating	desktop.go:2810			130902	renderer:601114-601115	Cài đặt
-match	/api/setting/update	GET	GET	12033	12033	service_cloud.go:1078	Setting.Update	desktop.go:2691			130876,598455		Cài đặt
-match	/api/social/avatar-list	GET	GET	12451	12451	service_profile.go:216	Profile.ListAvatars	contact_center.go:2166,social_service.go:1008			130790	startup@1272893	Hồ sơ và quyền riêng tư
-match	/api/social/del-avatars	GET	GET	12452	12452	service_profile.go:239	Profile.DeleteAvatars	contact_center.go:2187,social_service.go:1039			130791	startup@1273157	Hồ sơ và quyền riêng tư
-match	/api/social/ekyc/push-oa	POST	POST	12151	12151	service_profile.go:727	Profile.PushEkycOA				130767,602740		Hồ sơ và quyền riêng tư
-match	/api/social/friend/active-pcweb	GET	GET	12072	12072	service_profile.go:438	Profile.GetActivePCWeb	contact_center.go:1414			130785,602716		Hồ sơ và quyền riêng tư
-match	/api/social/friend/get-bizacc	POST	POST	12074	12074	service_profile.go:921	Profile.GetBizAccount				130781,602693		Hồ sơ và quyền riêng tư
-match	/api/social/friend/getclosedfriends	GET	GET	11141	11141	service_profile.go:520	Profile.GetCloseFriends	contact_center.go:1276			130757,598692,599487		Hồ sơ và quyền riêng tư
-match	/api/social/friend/getfriends	GET	GET	11137	11137	service_profile.go:467	Profile.GetFriends	profiles.go:96			130753,598565		Hồ sơ và quyền riêng tư
-match	/api/social/friend/getminiprofiles	POST	POST	12134	12134	service_profile.go:566	Profile.GetMiniProfiles	directory.go:1292,group_admin.go:1596,member_profiles.go:296,member_profiles.go:303,message_cards_rich.go:4119,message_info.go:525,sender_profiles.go:1340,sync.go:1402,sync.go:1461			130789,602752		Hồ sơ và quyền riêng tư
-match	/api/social/friend/getprofiles/v2	POST	POST	11140	11140	service_profile.go:546	Profile.GetProfilesV2	member_profiles.go:445,social_service.go:953	Profile.GetOAInfo		130760,598720		Hồ sơ và quyền riêng tư
-match	/api/social/friend/onlines	GET	GET	11290	11290	service_profile.go:424	Profile.GetOnlineFriends	contact_center.go:1404			130770,600950		Hồ sơ và quyền riêng tư
-match	/api/social/friend/phonebook	GET	GET	11862	11862	service_profile.go:601	Profile.GetPhonebook				130771,600955		Hồ sơ và quyền riêng tư
-match	/api/social/friend/phonebook/v2	GET	GET	12428	12428	service_profile.go:623	Profile.GetPhonebookV2				130772,600962		Hồ sơ và quyền riêng tư
-match	/api/social/friend/verify	POST	POST	11138	11138	service_profile.go:506	Profile.VerifyFriend	contact_center.go:2395			130752,598538		Hồ sơ và quyền riêng tư
-match	/api/social/group/members	POST	POST	12030	12030	service_profile.go:580	Profile.GetGroupMembers	group_admin.go:1577,member_profiles.go:425			130756,598621		Hồ sơ và quyền riêng tư
-match	/api/social/oa/block	POST	POST	12681	12681	service_profile.go:741	Profile.BlockOA	actions.go:202,contact_center.go:2433,social.go:408			130793,599411		Hồ sơ và quyền riêng tư
-match	/api/social/oa/convertid	GET	GET	11863	11863	service_profile.go:764	Profile.ConvertOAID				130774,601104		Hồ sơ và quyền riêng tư
-match	/api/social/oa/convertid	GET	GET	11863	11863	service_profile.go:802	Profile.ConvertOAIDs	links.go:764			130774,601104		Hồ sơ và quyền riêng tư
-match	/api/social/oa/unblock	POST	POST	12682	12682	service_profile.go:752	Profile.UnblockOA	actions.go:204,contact_center.go:2435,social.go:410			130794,599413		Hồ sơ và quyền riêng tư
-match	/api/social/profile/avatar	GET	GET	11860	11860	service_profile.go:176	Profile.GetAvatar	sender_profiles.go:285			130761,598775		Hồ sơ và quyền riêng tư
-match	/api/social/profile/avatar-url	POST	POST	12153	12153	service_profile.go:195	Profile.GetAvatarURL	sender_profiles.go:274			130762,602797		Hồ sơ và quyền riêng tư
-match	/api/social/profile/biz-off-remind	POST	POST	12131	12131	service_profile.go:963	Profile.OffBizRemind				130788,602731		Hồ sơ và quyền riêng tư
-match	/api/social/profile/biz-register-trial	POST	POST	12130	12130	service_profile.go:935	Profile.RegisterBizTrial				130787,602721		Hồ sơ và quyền riêng tư
-match	/api/social/profile/biz-register-trial-v2	POST	POST	12152	12152	service_profile.go:949	Profile.RegisterBizTrialV2				130768,602726		Hồ sơ và quyền riêng tư
-match	/api/social/profile/changefgtobg	POST	POST	12135	12135	service_profile.go:702	Profile.ChangeFgToBg	desktop.go:1297			130786,602712		Hồ sơ và quyền riêng tư
-match	/api/social/profile/deactive	GET	GET	11143	11143	service_profile.go:376	Profile.Deactive				130778,602181,602191		Hồ sơ và quyền riêng tư
-match	/api/social/profile/deactive	GET	GET	11143	11143	service_profile.go:396	Profile.DeactiveWithStatus		Profile.DeactiveV2		130778,602181,602191		Hồ sơ và quyền riêng tư
-match	/api/social/profile/extra	GET	GET	11864	11864	service_profile.go:304	Profile.GetExtraFor	friend_start.go:107			130775,601442		Hồ sơ và quyền riêng tư
-match	/api/social/profile/getmute	GET	GET	11280	11280	service_profile.go:663	Profile.GetMute	mute.go:552			130764,599425		Hồ sơ và quyền riêng tư
-match	/api/social/profile/getrank	GET	GET	12012	12012	service_profile.go:688	Profile.GetRankFor				130780,602427		Hồ sơ và quyền riêng tư
-match	/api/social/profile/lastOnline	GET	GET	12090	12090	service_profile.go:410	Profile.GetLastOnline	contact_center.go:2039,profiles.go:1572			130779,602201		Hồ sơ và quyền riêng tư
-match	/api/social/profile/me-v2	GET	GET	11139	11139	service_profile.go:66	Profile.GetMe	profiles.go:65,sender_profiles.go:782,social_service.go:937			130783,602701		Hồ sơ và quyền riêng tư
-match	/api/social/profile/mode	GET	GET	11865	11865	service_profile.go:282	Profile.SetMode	contact_center.go:2076			130776,601452		Hồ sơ và quyền riêng tư
-match	/api/social/profile/ping	GET	GET	11142	11142	service_profile.go:346	Profile.PingWithStatus		Profile.PingActive		130777,602171		Hồ sơ và quyền riêng tư
-match	/api/social/profile/reportabuse	POST	POST	31582	31582	service_profile.go:1024	Profile.ReportAbuse	contact_center.go:2452			130758,602401		Hồ sơ và quyền riêng tư
-match	/api/social/profile/setmute	POST	POST	11288	11288	service_profile.go:652	Profile.SetMute	mute.go:956			130763,599397		Hồ sơ và quyền riêng tư
-match	/api/social/profile/status	POST	POST	11291	11291	service_profile.go:271	Profile.SetStatus	social_service.go:989			130765,599497		Hồ sơ và quyền riêng tư
-match	/api/social/profile/update	POST	POST	12075	12075	service_profile.go:126	Profile.Update	contact_center.go:2155,social_service.go:982			130784,602707		Hồ sơ và quyền riêng tư
-match	/api/social/profile/updatelang	GET	GET	11289	11289	service_profile.go:318	Profile.UpdateLanguage	desktop.go:2826			130773,600970	renderer:600970-600979	Hồ sơ và quyền riêng tư
-match	/api/social/profile/verification/status	GET	GET	12150	12150	service_profile.go:713	Profile.GetVerificationStatus				130766,602735		Hồ sơ và quyền riêng tư
-match	/api/social/reuse-avatar	GET	GET	12453	12453	service_profile.go:257	Profile.ReuseAvatar	contact_center.go:2183,social_service.go:1025			130792	startup@1272640	Hồ sơ và quyền riêng tư
-match	/api/suggestconvers/list	GET	GET	11233	11233	service_conv.go:233	Conv.ListSuggested	unread.go:678			130498,601493		Danh sách chat
-match	/api/sync_action/media	POST	POST	16213	16213	service_cloud.go:955	Cloud.SyncMediaAction	phone_transfer.go:1312			130989,598650		Lịch sử và đồng bộ
-unknown_verb	/api/syncmsg/confirm	POST		12111	12111	auth.go:1092	Auth.ConfirmSyncMsg	phone_transfer.go:1198			130903		Lịch sử và đồng bộ
-match	/api/transfer-sync-v2/request-sync	GET	GET	12888	12888	service_cloud.go:672	Cloud.RequestTransferSyncV2				130596,601836		Lịch sử và đồng bộ
-match	/api/transfer/card	POST	POST	15220	15220	service_catalog.go:310	Transfer.SendCard	account_tools.go:3132			130999,602835		Chuyển dữ liệu
-match	/api/transfer/conf	GET	GET	15309	15309	service_catalog.go:366	Transfer.GetConfig	account_tools.go:2855			131003,602888		Chuyển dữ liệu
-match	/api/transfer/create	POST	POST	15306	15306	service_catalog.go:324	Transfer.CreateAccount	account_tools.go:2962			131000,602898		Chuyển dữ liệu
-match	/api/transfer/delete	POST	POST	15308	15308	service_catalog.go:352	Transfer.DeleteAccount	account_tools.go:3099			131002,602918		Chuyển dữ liệu
-match	/api/transfer/list	GET	GET	15298	15298	service_catalog.go:380	Transfer.ListAccounts	account_tools.go:2862			131004,602880		Chuyển dữ liệu
-match	/api/transfer/update	POST	POST	15307	15307	service_catalog.go:338	Transfer.UpdateAccount	account_tools.go:3034			131001,602909		Chuyển dữ liệu
-match	/api/update/checkHasPassword	GET	GET	12019	12019	auth.go:1105	Auth.CheckHasPassword	session.go:586			130906,602436		Đăng nhập và phiên
-match	/api/update/password	GET	GET	11335	11335	auth.go:1138	Auth.UpdatePassword	session.go:597			130896,600875		Đăng nhập và phiên
-match	/api/update/setting/2FA	GET	GET	12066	12066	auth.go:1153	Auth.Update2FA	session.go:607			130877,598463		Đăng nhập và phiên
-match	/api/v1/emoji-status/friends	GET	GET	16301	16301	service_profile.go:1073	Profile.GetEmojiStatusFriends				449490,449492	startup@2370526	Hồ sơ và quyền riêng tư
-match	/api/v1/emoji-status/resource-config	GET	GET	16300	16300	service_profile.go:1059	Profile.GetEmojiStatusConfig				449489,449491	startup@2370161	Hồ sơ và quyền riêng tư
-match	/api/v2/login/logOut	POST	POST	12743	12743	auth.go:898	Auth.Logout	session.go:324			598516		Đăng nhập và phiên
-match	/api/voicecall/answer	GET	GET	11303	11303	service_call.go:386	Call.Answer		Call.AcceptMediaCall		130839,600493		Cuộc gọi
-match	/api/voicecall/answerack	GET	GET	11304	11304	service_call.go:390	Call.AnswerAck		Call.AcceptMediaCall,Call.DialMediaCall		130840,600502		Cuộc gọi
-match	/api/voicecall/cancel	GET	GET	11305	11305	service_call.go:394	Call.SendCancel		Call.AcceptMediaCall,Call.CancelCall,Call.DialMediaCall		130841,600510		Cuộc gọi
-match	/api/voicecall/conf	GET	GET	12006	12006	service_call.go:422	Call.GetInfo	calls.go:258	Call.AcceptMediaCall,Call.DialMediaCall		130860,600664		Cuộc gọi
-match	/api/voicecall/endcall	GET	GET	11306	11306	service_call.go:398	Call.SendFinish		Call.AcceptMediaCall,Call.DialMediaCall,Call.EndCall		130842,600518		Cuộc gọi
-match	/api/voicecall/group/adduser	GET	GET	12435	12435	service_call.go:446	Call.GroupCallInvite	calls.go:291			130850,600584		Cuộc gọi
-match	/api/voicecall/group/answer	GET	GET	12436	12436	service_call.go:450	Call.GroupCallReply	calls.go:285			130851,600592		Cuộc gọi
-match	/api/voicecall/group/broadcast	GET	GET	12098	12098	service_call.go:474	Call.GroupCallBroadcast	calls.go:303	Call.AcceptMediaCall,Call.DialMediaCall		130859,600656		Cuộc gọi
-match	/api/voicecall/group/cancel	GET	GET	12437	12437	service_call.go:454	Call.GroupCallCancel	calls.go:294	Call.AcceptMediaCall,Call.DialMediaCall		130852,600600		Cuộc gọi
-match	/api/voicecall/group/endcall	GET	GET	12438	12438	service_call.go:458	Call.GroupCallEnd	calls.go:297	Call.AcceptMediaCall,Call.DialMediaCall		130853,600608		Cuộc gọi
-match	/api/voicecall/group/finish	GET	GET	12446	12446	service_call.go:482	Call.GroupCallFinish	calls.go:300			130856,600632		Cuộc gọi
-match	/api/voicecall/group/join	GET	GET	12043	12043	service_call.go:426	Call.GroupCallJoin	calls.go:288			130863,600690		Cuộc gọi
-match	/api/voicecall/group/notify	GET	GET	12447	12447	service_call.go:486	Call.GroupCallNotify	calls.go:309			130857,600640		Cuộc gọi
-match	/api/voicecall/group/ping	GET	GET	12097	12097	service_call.go:470	Call.GroupCallPing	calls.go:312			130858,600648		Cuộc gọi
-match	/api/voicecall/group/request	GET	GET	12434	12434	service_call.go:442	Call.GroupCallStart		Call.DialMediaCall		130849,600575		Cuộc gọi
-match	/api/voicecall/group/requestcall	GET	GET	12433	12433	service_call.go:438	Call.GroupCallRequest		Call.DialMediaCall		130848,600566		Cuộc gọi
-match	/api/voicecall/group/ringring	GET	GET	12439	12439	service_call.go:462	Call.GroupCallRingRing	calls.go:282			130854,600616		Cuộc gọi
-match	/api/voicecall/group/sharescreen	GET	GET	12044	12044	service_call.go:430	Call.GroupCallShareScreen	calls.go:315			130864,600698		Cuộc gọi
-match	/api/voicecall/group/state	GET	GET	12445	12445	service_call.go:478	Call.GroupCallInfo	calls.go:306			130855,600624		Cuộc gọi
-match	/api/voicecall/holdreq	GET	GET	11307	11307	service_call.go:402	Call.HoldReq	calls.go:261			130843,600526		Cuộc gọi
-match	/api/voicecall/holdresp	GET	GET	11308	11308	service_call.go:406	Call.HoldResp	calls.go:264			130844,600534		Cuộc gọi
-match	/api/voicecall/logendcall	GET	GET	11311	11311	service_call.go:418	Call.LogEndCall	calls.go:279	Call.AcceptMediaCall,Call.DialMediaCall		130847,600558		Cuộc gọi
-match	/api/voicecall/request	GET	GET	11301	11301	service_call.go:372	Call.SendRequest		Call.DialMediaCall		130837,600467		Cuộc gọi
-unknown_verb	/api/voicecall/requestaudio2video	GET		12056	12056	service_call.go:434	Call.RequestAudioToVideo	calls.go:273			130861		Cuộc gọi
-match	/api/voicecall/requestcall	GET	GET	11300	11300	service_call.go:368	Call.GetServerInfo		Call.DialMediaCall		130836,600458		Cuộc gọi
-match	/api/voicecall/requestsharescreen	GET	GET	12064	12064	service_call.go:466	Call.RequestShareScreen	calls.go:276			130862,600672		Cuộc gọi
-match	/api/voicecall/ringring	GET	GET	11302	11302	service_call.go:376	Call.SendRingRing		Call.AcceptMediaCall,Call.NotifyIncomingRinging		130838,600485		Cuộc gọi
-match	/api/voicecall/unholdreq	GET	GET	11309	11309	service_call.go:410	Call.UnholdReq	calls.go:267			130845,600542		Cuộc gọi
-match	/api/voicecall/unholdresp	GET	GET	11310	11310	service_call.go:414	Call.UnholdResp	calls.go:270			130846,600550		Cuộc gọi
+match	/api/aifeatures/translate/v1/auto	POST	POST	13398	13398	service_cloud.go:1021	Translate.Auto			media_tools.go:970	530916	startup@2514532	Dịch và giọng nói
+match	/api/aifeatures/translate/v1/manual	POST	POST	13397	13397	service_cloud.go:1007	Translate.Manual	account_tools.go:325		media_tools.go:831	530915	startup@2514390	Dịch và giọng nói
+match	/api/aifeatures/translate/v1/setting	GET	GET	13395	13395	service_cloud.go:969	Translate.GetSetting			media_tools.go:689	530913,530914	startup@2514210	Dịch và giọng nói
+match	/api/aifeatures/translate/v1/setting	POST	POST	13396	13396	service_cloud.go:987	Translate.UpdateSetting			media_tools.go:764	530913,530914	startup@2514321	Dịch và giọng nói
+match	/api/aifeatures/translate/v1/suggest	POST	POST	13399	13399	service_cloud.go:1035	Translate.Suggest			media_tools.go:1128	530917	startup@2514462	Dịch và giọng nói
+match	/api/aifeatures/voice2text	POST	POST	13394	13394	service_cloud.go:1049	Translate.VoiceToText			media_tools.go:1258	754370,754371	startup@2205033	Dịch và giọng nói
+match	/api/alias/list	GET	GET	12200	12200	service_org.go:165	Alias.List	directory.go:1141			136480,653313		Danh bạ và kết bạn
+match	/api/alias/list/v2	GET	GET	12205	12205	service_org.go:191	Alias.ListV2Page		Alias.ListV2		136483,653332		Danh bạ và kết bạn
+match	/api/alias/remove	GET	GET	12202	12202	service_org.go:218	Alias.Remove	actions.go:2907,directory.go:1280,social_service.go:998			136482,653357		Danh bạ và kết bạn
+match	/api/alias/update	GET	GET	12201	12201	service_org.go:206	Alias.Update	actions.go:2912,directory.go:1257,social_service.go:1000			136481,653346		Danh bạ và kết bạn
+match	/api/archivedchat/list	GET	GET	12076	12076	service_conv.go:370	Conv.ListArchived	archived_chats.go:23			136527,654729		Danh sách chat
+match	/api/archivedchat/update	POST	POST	12077	12077	service_conv.go:390	Conv.UpdateArchived	archived_chats.go:175			136528,654737		Danh sách chat
+match	/api/autoreply/create	POST	POST	12049	12049	service_org.go:335	AutoReply.Create	auto_reply.go:848,biz_popovers.go:1931			136995,654419		Trả lời tự động
+match	/api/autoreply/delete	POST	POST	12051	12051	service_org.go:386	AutoReply.Delete	auto_reply.go:664,biz_popovers.go:1647			136997,654464		Trả lời tự động
+match	/api/autoreply/list	GET	GET	12048	12048	service_org.go:303	AutoReply.List	auto_reply.go:610,biz_popovers.go:948			136994,654389		Trả lời tự động
+match	/api/autoreply/update	POST	POST	12050	12050	service_org.go:368	AutoReply.Update	auto_reply.go:653,auto_reply.go:851,biz_popovers.go:1613,biz_popovers.go:1933			136996,654451		Trả lời tự động
+match	/api/backuppc2mb/upload	POST	POST	13538	13538	service_cloud.go:700	Cloud.UploadBackupPC2Mobile	phone_transfer.go:1315			137027,654847		Lịch sử và đồng bộ
+match	/api/banner/v1/info	GET	GET	16181	16181	service_cloud.go:1190	Setting.GetBannerInfo	desktop.go:2751			396546,396547	renderer:666417-666419	Cài đặt
+match	/api/board/list	GET	GET	12140	12140	service_board.go:60	Board.ListPage	shared_board.go:1886,shared_board.go:2934	Board.List		136716,653074		Bảng tin và công việc
+match	/api/board/listReminder	GET	GET	12425	12425	service_board.go:342	Board.ListReminders	shared_board.go:1875,shared_board.go:2925			136734,653654		Bảng tin và công việc
+match	/api/board/multi_unpin	GET	GET	12010	12010	service_board.go:177	Board.MultiUnpin	chooser.go:370,shared_board.go:2667			136728,653287		Bảng tin và công việc
+match	/api/board/oneone/create	POST	POST	12429	12429	service_board.go:266	Board.CreateOneOne	shared_board.go:2277			136730,653622		Bảng tin và công việc
+match	/api/board/oneone/list	GET	GET	12432	12432	service_board.go:328	Board.ListOneOne	shared_board.go:1869,shared_board.go:1993,shared_board.go:2919			136733,653641		Bảng tin và công việc
+match	/api/board/oneone/remove	POST	POST	12431	12431	service_board.go:294	Board.RemoveOneOne	shared_board.go:2112			136732,653632		Bảng tin và công việc
+match	/api/board/oneone/update	POST	POST	12430	12430	service_board.go:280	Board.UpdateOneOne	shared_board.go:2275			136731,653627		Bảng tin và công việc
+match	/api/board/personal/delete	GET	GET	12415	12415	service_board.go:439	Board.DeleteTodo	account_tasks.go:1115,todo_workspace.go:912			136983,654004		Bảng tin và công việc
+match	/api/board/personal/get	GET	GET	12417	12417	service_board.go:467	Board.GetTodo	account_tasks.go:943			136986,654034		Bảng tin và công việc
+match	/api/board/personal/list	GET	GET	12416	12416	service_board.go:453	Board.ListTodos	account_tasks.go:872,todo_workspace.go:704			136984,654014		Bảng tin và công việc
+match	/api/board/personal/todo/create	POST	POST	12413	12413	service_board.go:411	Board.CreateTodo	account_tasks.go:1545			136981,653992		Bảng tin và công việc
+match	/api/board/personal/todo/ding	GET	GET	12426	12426	service_board.go:495	Board.DingTodo	account_tasks.go:1085,todo_workspace.go:840			136987,654044		Bảng tin và công việc
+match	/api/board/personal/todo/dingack	GET	GET	12427	12427	service_board.go:509	Board.AckDingTodo	account_tasks.go:1051,todo_workspace.go:876			136988,654054		Bảng tin và công việc
+match	/api/board/personal/todo/status	GET	GET	12418	12418	service_board.go:481	Board.UpdateTodoStatus	account_tasks.go:1152,todo_workspace.go:790			136985,654024		Bảng tin và công việc
+match	/api/board/personal/todo/update	POST	POST	12414	12414	service_board.go:425	Board.UpdateTodo	account_tasks.go:1581			136982,653997		Bảng tin và công việc
+match	/api/board/personal/todo/verify	GET	GET	12603	12603	service_board.go:523	Board.VerifyTodo	account_tasks.go:640			136989,654064		Bảng tin và công việc
+match	/api/board/pin	GET	GET	12144	12144	service_board.go:117	Board.Pin				136725,653244		Bảng tin và công việc
+match	/api/board/pin/list	GET	GET	12001	12001	service_board.go:79	Board.ListPins	shared_board.go:2083,shared_board.go:2300,shared_board.go:2541,shared_board.go:2582,shared_board.go:2602,sync.go:1640			136717,653089		Bảng tin và công việc
+match	/api/board/pin/update	POST	POST	12002	12002	service_board.go:98	Board.UpdatePinOrder	chooser.go:326,shared_board.go:2655			136718,653101		Bảng tin và công việc
+match	/api/board/pinv2	GET	GET	12004	12004	service_board.go:131	Board.PinV2	shared_board.go:2088			136724,653234		Bảng tin và công việc
+match	/api/board/topic/create	POST	POST	12141	12141	service_board.go:191	Board.CreateTopic				136720,653126,653178		Bảng tin và công việc
+match	/api/board/topic/createv2	POST	POST	12007	12007	service_board.go:205	Board.CreateTopicV2	shared_board.go:1328,shared_board.go:2332	Board.PinTextMessage		136719,653124,653176		Bảng tin và công việc
+match	/api/board/topic/getReminder	GET	GET	12088	12088	service_board.go:360	Board.GetReminder	shared_board.go:1987			136737,654261		Bảng tin và công việc
+match	/api/board/topic/listResponseEvent	GET	GET	12086	12086	service_board.go:397	Board.ListEventResponses	shared_board.go:2393			136736,654251		Bảng tin và công việc
+match	/api/board/topic/remove	POST	POST	12143	12143	service_board.go:252	Board.RemoveTopic	shared_board.go:2115			136723,653218		Bảng tin và công việc
+match	/api/board/topic/update	POST	POST	12142	12142	service_board.go:219	Board.UpdateTopic				136722,653151,653208		Bảng tin và công việc
+match	/api/board/topic/updateEventResponse	POST	POST	12087	12087	service_board.go:380	Board.UpdateEventResponse	message_cards_rich.go:4049,right_panel.go:4484,shared_board.go:2067			136735,654202		Bảng tin và công việc
+match	/api/board/topic/updatev2	POST	POST	12008	12008	service_board.go:233	Board.UpdateTopicV2	shared_board.go:2330			136721,653149,653206		Bảng tin và công việc
+match	/api/board/unpin	GET	GET	12145	12145	service_board.go:149	Board.Unpin				136727,653272		Bảng tin và công việc
+match	/api/board/unpinv2	GET	GET	12005	12005	service_board.go:163	Board.UnpinV2	shared_board.go:2592,shared_board.go:2659	Board.UnpinMessageTopic		136726,653262		Bảng tin và công việc
+match	/api/cm/getoldv2	GET	GET	12507	12507	service_cloud.go:392	Cloud.GetOldV2		Cloud.FetchOldV2		136942,653680		Lịch sử và đồng bộ
+match	/api/cm/getpath	GET	GET	12504	12504	service_cloud.go:468	Cloud.GetPath	phone_transfer.go:1329			136945,653710,654175		Lịch sử và đồng bộ
+match	/api/cm/getrecentv2	GET	GET	12506	12506	service_cloud.go:378	Cloud.GetRecentV2		Cloud.FetchRecentV2		136943,653680		Lịch sử và đồng bộ
+match	/api/cm/mget	GET	GET	12503	12503	service_cloud.go:483	Cloud.MultiGet	phone_transfer.go:1336			136946,654185		Lịch sử và đồng bộ
+unknown_verb	/api/cm/pc/dl	POST		12509	12509	service_cloud.go:497	Cloud.DownloadPC	phone_transfer.go:1308			136947		Lịch sử và đồng bộ
+match	/api/cm/rgetv2	GET	GET	12508	12508	service_cloud.go:406	Cloud.RangeGetV2	all_search.go:989,chooser.go:185,shared_board.go:2489	Cloud.FetchRangeV2		136944,653703		Lịch sử và đồng bộ
+match	/api/conv/addUnreadMark	POST	POST	12013	12013	service_conv.go:134	Conv.AddUnreadMark	sync.go:2712,unread.go:170			136512,651210		Danh sách chat
+match	/api/conv/autodelete/getConvers	GET	GET	12022	12022	service_conv.go:325	Conv.GetAutoDelete	account_tools.go:143			136523,654367		Danh sách chat
+match	/api/conv/autodelete/updateConvers	POST	POST	12023	12023	service_conv.go:355	Conv.UpdateAutoDelete	account_tools.go:120,actions.go:2821			136524,654377		Danh sách chat
+match	/api/conv/blocksharing/getConvers	GET	GET	12178	12178	service_conv.go:485	Conv.GetBlockSharing	account_tools.go:144,account_tools.go:286,community.go:1200,right_panel.go:1752			768989,768991	startup@2169188	Danh sách chat
+match	/api/conv/blocksharing/updateConvers	POST	POST	12179	12179	service_conv.go:513	Conv.UpdateBlockSharing	account_tools.go:135,actions.go:2866,group_admin.go:746			768990,768992	startup@2169485	Danh sách chat
+match	/api/conv/cm/grOfl	GET	GET	12300	12300	service_conv.go:404	Conv.GetGroupOfflineCM	cloud_checkpoint.go:301			136529,654764		Danh sách chat
+match	/api/conv/getUnreadMark	GET	GET	12011	12011	service_conv.go:116	Conv.GetUnreadMarks	unread.go:591			136511,651204		Danh sách chat
+match	/api/conv/removeUnreadMark	POST	POST	12014	12014	service_conv.go:152	Conv.RemoveUnreadMark	sync.go:2714,unread.go:184			136513,651216		Danh sách chat
+match	/api/convlabel/get	GET	GET	12161	12161	service_org.go:51	Label.Get	labels_sync.go:727			136754,653302		Phân loại hội thoại
+match	/api/convlabel/manage/add	POST	POST	12163	12163	service_org.go:115	Label.Create	labels_sync.go:850			384499,384503	startup@2050751	Phân loại hội thoại
+match	/api/convlabel/manage/delete	POST	POST	12165	12165	service_org.go:136	Label.Delete	labels_sync.go:1038			384501,384505	startup@2050751	Phân loại hội thoại
+match	/api/convlabel/manage/reorder	POST	POST	12166	12166	service_org.go:151	Label.Reorder	labels_sync.go:1002			384502,384506	startup@2050751	Phân loại hội thoại
+match	/api/convlabel/manage/update	POST	POST	12164	12164	service_org.go:124	Label.Assign	labels_sync.go:881,labels_sync.go:918,labels_sync.go:958			384500,384504	startup@2050751	Phân loại hội thoại
+match	/api/convlabel/update	POST	POST	12160	12160	service_org.go:74	Label.Update	labels_sync.go:1072			136729,136753,653295		Phân loại hội thoại
+match	/api/devices/linked	GET	GET	15302	15302	auth.go:944	Auth.ListActiveDevices	session.go:557			654788		Đăng nhập và phiên
+match	/api/e2ee/pc/group/contact	POST	POST	16106	16106	service_e2ee.go:106	E2EE.GroupSendContact	e2ee_router.go:584			136569	renderer:537861,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/deleteConv	POST	POST	16110	16110	service_e2ee.go:122	E2EE.GroupDeleteConversation	e2ee_router.go:612	Group.DeleteConversationAt,Message.DeleteConversationAt		136558,653879		Danh sách chat
+match	/api/e2ee/pc/group/deleteMsg	POST	POST	16109	16109	service_e2ee.go:118	E2EE.GroupDelete	e2ee_router.go:605	Group.DeleteMsg		136557,653823		Tin nhắn mã hóa
+match	/api/e2ee/pc/group/file	POST	POST	16105	16105	service_e2ee.go:102	E2EE.GroupSendFile	e2ee_router.go:577			136568	renderer:537464,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/forward	POST	POST	16112	16112	service_e2ee.go:130	E2EE.GroupForward	e2ee_router.go:626			136570	renderer:537823,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/gif	POST	POST	16113	16113	service_e2ee.go:134	E2EE.GroupSendGIF	e2ee_router.go:633			136565	renderer:537082,651647	Sticker và GIF
+match	/api/e2ee/pc/group/link	POST	POST	16102	16102	service_e2ee.go:90	E2EE.GroupSendLink	e2ee_router.go:556			136564	renderer:536953,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/mention	POST	POST	16111	16111	service_e2ee.go:126	E2EE.GroupMention	e2ee_router.go:619			136561	renderer:536538,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/multiUndoMsg	POST	POST	16108	16108	service_e2ee.go:114	E2EE.GroupMultiUndo	e2ee_router.go:598			136560,653973		Tin nhắn mã hóa
+match	/api/e2ee/pc/group/photo	POST	POST	16104	16104	service_e2ee.go:98	E2EE.GroupSendPhoto	e2ee_router.go:570			136567	renderer:537464,651647,renderer:537977,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/quote	POST	POST	16103	16103	service_e2ee.go:94	E2EE.GroupQuote	e2ee_router.go:563			136563	renderer:536841,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/sms	POST	POST	16100	16100	service_e2ee.go:82	E2EE.GroupSendMessage	e2ee_router.go:542			136562	renderer:536673,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/group/sticker	POST	POST	16101	16101	service_e2ee.go:86	E2EE.GroupSendSticker	e2ee_router.go:549			136566	renderer:537213,651647	Sticker và GIF
+match	/api/e2ee/pc/group/undoMsg	POST	POST	16107	16107	service_e2ee.go:110	E2EE.GroupUndo	e2ee_router.go:591			136559,653923		Tin nhắn mã hóa
+match	/api/e2ee/pc/message/contact	POST	POST	16006	16006	service_e2ee.go:46	E2EE.SendContact	e2ee_router.go:479			136549	renderer:537861,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/message/delete	POST	POST	16009	16009	service_e2ee.go:58	E2EE.Delete	e2ee_router.go:500	Message.Delete		136538,653795		Tin nhắn mã hóa
+match	/api/e2ee/pc/message/deleteconver	POST	POST	16010	16010	service_e2ee.go:62	E2EE.DeleteConversation	e2ee_router.go:507	Group.DeleteConversationAt,Message.DeleteConversationAt		136539,653851		Danh sách chat
+match	/api/e2ee/pc/message/file	POST	POST	16005	16005	service_e2ee.go:42	E2EE.SendFile	e2ee_router.go:472			136548	renderer:537464,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/message/forward	POST	POST	16012	16012	service_e2ee.go:70	E2EE.Forward	e2ee_router.go:521			136550	renderer:537823,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/message/gif	POST	POST	16011	16011	service_e2ee.go:66	E2EE.SendGIF	e2ee_router.go:514			136545	renderer:537082,651647	Sticker và GIF
+match	/api/e2ee/pc/message/link	POST	POST	16002	16002	service_e2ee.go:30	E2EE.SendLink	e2ee_router.go:451			136544	renderer:536953,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/message/multi_undo	POST	POST	16008	16008	service_e2ee.go:54	E2EE.MultiUndo	e2ee_router.go:493			136541,653976		Tin nhắn mã hóa
+match	/api/e2ee/pc/message/photo	POST	POST	16004	16004	service_e2ee.go:38	E2EE.SendPhoto	e2ee_router.go:465			136547	renderer:537464,651647,renderer:537977,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/message/quote	POST	POST	16003	16003	service_e2ee.go:34	E2EE.Quote	e2ee_router.go:458			136543	renderer:536841,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/message/sms	POST	POST	16000	16000	service_e2ee.go:22	E2EE.SendMessage	e2ee_router.go:437			136542	renderer:536673,651647	Tin nhắn mã hóa
+match	/api/e2ee/pc/message/sticker	POST	POST	16001	16001	service_e2ee.go:26	E2EE.SendSticker	e2ee_router.go:444			136546	renderer:537213,651647	Sticker và GIF
+match	/api/e2ee/pc/message/undo	POST	POST	16007	16007	service_e2ee.go:50	E2EE.Undo	e2ee_router.go:486			136540,653934		Tin nhắn mã hóa
+match	/api/e2ee/pc/t/group/delivered	POST	POST	16203	16203	service_e2ee.go:138	E2EE.GroupMarkDelivered	e2ee_router.go:640			136555,651112		Tin nhắn mã hóa
+match	/api/e2ee/pc/t/group/seen	POST	POST	16204	16204	service_e2ee.go:142	E2EE.GroupMarkSeen	e2ee_router.go:647			136556,651187		Tin nhắn mã hóa
+match	/api/e2ee/pc/t/message/delivered	POST	POST	16200	16200	service_e2ee.go:74	E2EE.MarkDelivered	e2ee_router.go:528			136536,651107		Tin nhắn mã hóa
+match	/api/e2ee/pc/t/message/seen	POST	POST	16201	16201	service_e2ee.go:78	E2EE.MarkSeen	e2ee_router.go:535			136537,651139		Tin nhắn mã hóa
+match	/api/enterprise/loginEmailPassword	POST	POST	11177	11177	auth.go:849	Auth.LoginEnterprise	session.go:637			650334		Đăng nhập và phiên
+match	/api/enterprise/profiles	POST	POST	12193	12193	service_profile.go:974	Profile.GetEnterpriseProfiles				136801,654610		Hồ sơ và quyền riêng tư
+match	/api/feedback	POST	POST	11172	11172	service_cloud.go:1119	Setting.SendFeedback	desktop.go:2828			136900,651344		Cài đặt
+match	/api/friend/accept	POST	POST	11427	11427	service_friend.go:201	Friend.Accept	community.go:180,contact_center.go:689,social.go:2182,timeline.go:3230			136632,651254		Danh bạ và kết bạn
+match	/api/friend/block	POST	POST	11422	11422	service_friend.go:391	Friend.Block	contact_center.go:1082,social_service.go:914			136640,651327		Danh bạ và kết bạn
+match	/api/friend/blocklistv2	GET	GET	11429	11429	service_friend.go:424	Friend.ListBlockedV2	community.go:246,contact_center.go:1025,settings_modal.go:1363			136642,651373		Danh bạ và kết bạn
+match	/api/friend/closefr/update	POST	POST	11421	11421	service_friend.go:286	Friend.UpdateCloseFriend	contact_center.go:1344,social_service.go:935			136646,651417		Danh bạ và kết bạn
+match	/api/friend/context/multiget	POST	POST	11442	11442	service_friend.go:124	Friend.MultiGetContexts	contact_center.go:2319			136629,650570		Danh bạ và kết bạn
+match	/api/friend/feed/block	POST	POST	12204	12204	service_friend.go:442	Friend.BlockFeed	contact_center.go:2239			136649,654755		Danh bạ và kết bạn
+match	/api/friend/group/related	POST	POST	11439	11439	service_friend.go:301	Friend.GetRelatedGroups	contact_center.go:1639,profiles.go:1778,right_panel.go:1411,right_panel.go:1875,social_service.go:1072,social_service.go:964			136636,651274		Danh bạ và kết bạn
+match	/api/friend/last-read-contact-tab	GET	GET	12230	12230	service_friend.go:377	Friend.GetLastReadContactTab	contact_center.go:2206			136650,651303		Danh bạ và kết bạn
+match	/api/friend/mget-qr	POST	POST	12128	12128	service_friend.go:453	Friend.MultiGetQR	contact_center.go:2360			136647,654603		Danh bạ và kết bạn
+match	/api/friend/profile/get	GET	GET	11420	11420	service_friend.go:80	Friend.GetProfile	contact_center.go:238,links.go:750,social_service.go:882			136643,651389		Danh bạ và kết bạn
+match	/api/friend/profile/multiget	GET	GET	11440	11440	service_friend.go:109	Friend.MultiGetProfiles	contact_center.go:2259			136645,651405		Danh bạ và kết bạn
+match	/api/friend/read-contact-tab	POST	POST	12231	12231	service_friend.go:366	Friend.ReadContactTab	contact_center.go:806			136651,651299		Danh bạ và kết bạn
+match	/api/friend/recommends/remove	POST	POST	11432	11432	service_friend.go:329	Friend.RemoveRecommend	contact_center.go:742			136637,651279		Danh bạ và kết bạn
+match	/api/friend/recommendsv2/list	GET	GET	11437	11437	service_friend.go:315	Friend.ListRecommendsV2	community.go:240,contact_center.go:751			136638,651283		Danh bạ và kết bạn
+match	/api/friend/recommendsv2/read-requests	POST	POST	12232	12232	service_friend.go:355	Friend.ReadRequests	contact_center.go:805			136652,651308		Danh bạ và kết bạn
+match	/api/friend/recommendsv2/remove	POST	POST	11438	11438	service_friend.go:344	Friend.RemoveRecommendV2	community.go:177,contact_center.go:741			136639,651294		Danh bạ và kết bạn
+match	/api/friend/reject	POST	POST	11428	11428	service_friend.go:215	Friend.Reject	community.go:185,contact_center.go:713,social.go:2220			136633,651259		Danh bạ và kết bạn
+match	/api/friend/remove	POST	POST	11423	11423	service_friend.go:271	Friend.Remove	actions.go:2959,contact_center.go:3882,social_service.go:928			136631,651249		Danh bạ và kết bạn
+match	/api/friend/reqstatus	GET	GET	11430	11430	service_friend.go:240	Friend.GetRequestStatus	contact_center.go:266			136635,651269		Danh bạ và kết bạn
+match	/api/friend/requested/list	GET	GET	12203	12203	service_friend.go:254	Friend.ListSentRequests	community.go:243,contact_center.go:752			136648,651288		Danh bạ và kết bạn
+match	/api/friend/search/by-user-name	GET	GET	10004	10004	service_friend.go:142	Friend.SearchByUsername	contact_center.go:236,links.go:757,social_service.go:880			136644,651397		Danh bạ và kết bạn
+match	/api/friend/sendreq	POST	POST	11424	11424	service_friend.go:180	Friend.SendRequest	contact_center.go:40,right_panel.go:3501,social_service.go:900			136630,651243		Danh bạ và kết bạn
+match	/api/friend/unblock	POST	POST	11433	11433	service_friend.go:402	Friend.Unblock	community.go:189,contact_center.go:1101,settings_modal.go:2710,social_service.go:921			136641,651331		Danh bạ và kết bạn
+match	/api/friend/undo	POST	POST	11441	11441	service_friend.go:229	Friend.UndoRequest	community.go:187,contact_center.go:730,social_service.go:907,timeline.go:3265			136634,651263		Danh bạ và kết bạn
+match	/api/friendboard/create	GET	GET	12067	12067	service_board.go:578	Board.CreateFriendBoard	shared_board.go:1318	Board.PinDirectTextMessage		137002	startup@1143113	Bảng tin và công việc
+match	/api/friendboard/list	GET	GET	12065	12065	service_board.go:597	Board.ListFriendBoard	shared_board.go:2539,sync.go:1577			137003	startup@1143416	Bảng tin và công việc
+match	/api/friendboard/multi_unpin	GET	GET	12069	12069	service_board.go:633	Board.MultiUnpinFriendBoard	chooser.go:361,shared_board.go:2651	Board.UnpinDirectMessageTopic		137005	startup@1144068	Bảng tin và công việc
+match	/api/friendboard/reorder	GET	GET	12068	12068	service_board.go:615	Board.ReorderFriendBoard	chooser.go:321,shared_board.go:2648			137004	startup@1143749	Bảng tin và công việc
+match	/api/gid/decrypt	GET	GET	12054	12054	service_profile.go:1010	Profile.DecryptGID	phone_transfer.go:1535			136774,650510		Hồ sơ và quyền riêng tư
+match	/api/gid/encrypt	GET	GET	12053	12053	service_profile.go:992	Profile.EncryptGID				136773,650505		Hồ sơ và quyền riêng tư
+match	/api/group/admins/add	GET	GET	11814	11814	service_group.go:1513	Group.AddAdminsWithResult		Group.AddAdmins		136662,650589		Nhóm và cộng đồng
+match	/api/group/admins/remove	GET	GET	11815	11815	service_group.go:1542	Group.RemoveAdminsWithResult		Group.RemoveAdmins		136663,650595		Nhóm và cộng đồng
+match	/api/group/analyse	GET	GET	12407	12407	service_group.go:1815	Group.Analyse	group_admin.go:2154			136695,653451		Nhóm và cộng đồng
+match	/api/group/asyncfile/msg	POST	POST	13001	13001	service_file.go:565	File.SendAsyncFile	attachment.go:514			136594,653464		Tệp và đa phương tiện
+match	/api/group/asyncfile/upload	POST	POST	13000	13000	service_file.go:500	File.UploadAsyncChunk	attachment.go:499			136607,215278	renderer:215278,181979,183297	Tệp và đa phương tiện
+match	/api/group/blockedmems/add	GET	GET	11812	11812	service_group.go:1597	Group.AddBlockedMembersWithResult		Group.AddBlockedMembers		136665,650613		Nhóm và cộng đồng
+match	/api/group/blockedmems/list	GET	GET	11811	11811	service_group.go:1569	Group.ListBlockedMembers	community.go:460			136664,650601		Nhóm và cộng đồng
+match	/api/group/blockedmems/remove	GET	GET	11813	11813	service_group.go:1625	Group.RemoveBlockedMembersWithResult		Group.RemoveBlockedMembers		136666,650607		Nhóm và cộng đồng
+match	/api/group/change-owner	POST	POST	10063	10063	service_group.go:1487	Group.ChangeOwner	group_admin.go:1703			136704,654320		Nhóm và cộng đồng
+match	/api/group/contact	POST	POST	11827	11827	service_group.go:545	Group.SendContact	forward_wire.go:69,sync.go:2789			136683,651891		Tin nhắn
+match	/api/group/create/v2	GET	GET	12443	12443	service_group.go:1213	Group.Create	group_admin.go:1319,social_service.go:1137			136669,650735		Nhóm và cộng đồng
+match	/api/group/deleteconver	POST	POST	11835	11835	conversation_delete.go:42	Group.DeleteConversationAt	conversation_delete.go:25			136697,653865		Danh sách chat
+match	/api/group/deletemsg	POST	POST	11834	11834	service_group.go:727	Group.DeleteMsg	actions.go:3611,sync.go:2725			136696,653809		Tin nhắn
+match	/api/group/delivered	POST	POST	11166	11166	service_group.go:797	Group.MarkDelivered	outbound_activity.go:755			136670,651153		Tin nhắn
+match	/api/group/deliveredv2	POST	POST	12119	12119	service_group.go:816	Group.MarkDeliveredV2	outbound_activity.go:729			136671,651160		Tin nhắn
+match	/api/group/disperse	POST	POST	11832	11832	service_group.go:1465	Group.Disperse	group_admin.go:2360			136678,651466		Nhóm và cộng đồng
+match	/api/group/forward	POST	POST	11818	11818	service_file.go:756	File.SendVideo	attachment.go:434			136575,651990		Tệp và đa phương tiện
+match	/api/group/forward	POST	POST	11818	11818	service_file.go:878	File.SendVoice			media_tools.go:2191	136575,651990		Tệp và đa phương tiện
+match	/api/group/forward	POST	POST	11818	11818	service_group.go:593	Group.Forward	forward_wire.go:84			136575,651990		Tin nhắn
+match	/api/group/getStatusMsg	POST	POST	12017	12017	group_receipts.go:33	Group.GetMemberStatus	message_info_status.go:136	Group.GetStatus		136703,654298		Nhóm và cộng đồng
+match	/api/group/getgi/v2	GET	GET	11162	11162	service_group.go:1107	Group.GetInfoPage		Call.DialMediaCall,Group.GetInfo,Group.GetStatus		136659,650561		Nhóm và cộng đồng
+match	/api/group/getlg/e2ee	GET	GET	12146	12146	service_group.go:1074	Group.ListE2EE	e2ee_router.go:709			136705,650537		Nhóm và cộng đồng
+match	/api/group/getlg/v3	GET	GET	11161	11161	service_group.go:1046	Group.ListV3	directory.go:180			136656,650529		Nhóm và cộng đồng
+match	/api/group/getlg/v4	GET	GET	12027	12027	service_group.go:1060	Group.ListV4	directory.go:173			136657,650533		Nhóm và cộng đồng
+match	/api/group/getmg	POST	POST	12604	12604	service_group.go:1149	Group.GetMultiInfo	contact_center.go:1666,directory.go:252			136700,654141		Nhóm và cộng đồng
+match	/api/group/getmg-v2	POST	POST	12028	12028	service_group.go:1167	Group.GetMultiInfoV2	contact_center.go:1662,directory.go:248			136658,650541		Nhóm và cộng đồng
+match	/api/group/gif	POST	POST	11194	11194	service_group.go:515	Group.SendGIF	gif_picker.go:2201			136585,650962	renderer:651013-651025	Sticker và GIF
+match	/api/group/history	GET	GET	11240	11240	service_group.go:1025	Group.GetHistory	chooser.go:192,shared_board.go:2508			136694,653438		Nhóm và cộng đồng
+match	/api/group/inv-box/inv-info	GET	GET	12173	12173	service_group.go:2121	Group.GetInviteBoxInfo	community.go:198			136709,651620		Nhóm và cộng đồng
+match	/api/group/inv-box/join	GET	GET	12172	12172	service_group.go:2097	Group.JoinInviteBox	community.go:192,contact_center.go:4717			136708,651600		Nhóm và cộng đồng
+match	/api/group/inv-box/list	GET	GET	12170	12170	service_group.go:2052	Group.ListInviteBox	community.go:249,contact_center.go:3023			136706,651582		Nhóm và cộng đồng
+match	/api/group/inv-box/mdel-inv	GET	GET	12171	12171	service_group.go:2075	Group.DeleteInviteBox	community.go:194,contact_center.go:4756			136707,651610		Nhóm và cộng đồng
+match	/api/group/invite/multi	GET	GET	12605	12605	service_group.go:1369	Group.MultiInvite	group_admin.go:2403,social_service.go:1098			136701,654154		Nhóm và cộng đồng
+match	/api/group/invite/v2	POST	POST	12444	12444	service_group.go:1342	Group.InviteWithResult		Group.Invite		136677,651448		Nhóm và cộng đồng
+match	/api/group/kickout	POST	POST	11187	11187	service_group.go:1398	Group.KickWithResult		Group.Kick		136675,651436		Nhóm và cộng đồng
+match	/api/group/kickout/multi	GET	GET	12606	12606	service_group.go:1421	Group.MultiKick	group_admin.go:2466			136702,654164		Nhóm và cộng đồng
+match	/api/group/leave	POST	POST	11189	11189	service_group.go:1450	Group.Leave	group_admin.go:2260,group_leave.go:137			136667,651459		Nhóm và cộng đồng
+match	/api/group/link/detail	GET	GET	11821	11821	service_group.go:1833	Group.GetLinkDetail	community.go:1198,community.go:378,right_panel.go:1405,right_panel.go:1743			136686,651475		Tin nhắn
+match	/api/group/link/disable	GET	GET	11823	11823	service_group.go:1869	Group.DisableLink	group_admin.go:1970			136688,651497		Tin nhắn
+match	/api/group/link/ginfo	GET	GET	11824	11824	service_group.go:1946	Group.GetInfoByLinkPage		Group.GetInfoByLink,Group.GetInfoByLinkAll		136689,651508		Tin nhắn
+match	/api/group/link/join	GET	GET	11825	11825	service_group.go:2017	Group.JoinByLink	group_admin.go:2022,links.go:140,links.go:743			136690,651519		Tin nhắn
+match	/api/group/link/new	GET	GET	11822	11822	service_group.go:1851	Group.ResetLink	group_admin.go:1968,group_admin.go:1980			136687,651486		Tin nhắn
+match	/api/group/mention	POST	POST	11198	11198	service_group.go:409	Group.Mention	sync.go:2844			136682,651874		Tin nhắn
+match	/api/group/mforward	POST	POST	12442	12442	service_group.go:639	Group.MultiForward	forward_wire.go:57	Group.Forward		136577,652018		Nhóm và cộng đồng
+match	/api/group/multi_undomsg	POST	POST	12116	12116	service_group.go:690	Group.MultiUndo	sync.go:2749			136699,653949		Nhóm và cộng đồng
+match	/api/group/pending-mems/list	GET	GET	10064	10064	service_group.go:1645	Group.ListPendingMembers	community.go:515,group_admin.go:758			136691,651530		Nhóm và cộng đồng
+match	/api/group/pending-mems/review	GET	GET	10065	10065	service_group.go:1678	Group.ReviewPendingMembersWithResult		Group.ReviewPendingMembers		136692,651541		Nhóm và cộng đồng
+match	/api/group/photo_original/send	POST	POST	11826	11826	service_file.go:315	File.SendPhotoOriginal	attachment.go:351,attachment.go:486	File.SendPhoto		136596,653556		Tệp và đa phương tiện
+match	/api/group/photo_original/upload	POST	POST	11820	11820	service_file.go:172	File.UploadPhotoOriginal	attachment.go:467			136604,215261	renderer:215261,181979,183297	Tệp và đa phương tiện
+match	/api/group/photo_url	POST	POST	11830	11830	service_file.go:459	File.SendPhotoURL	attachment.go:328			136580,652236		Tệp và đa phương tiện
+match	/api/group/quota/community	GET	GET	12181	12181	service_group.go:2180	Group.GetCommunityQuota	group_admin.go:2140			136711,651562		Nhóm và cộng đồng
+match	/api/group/quota/members-comm	GET	GET	12182	12182	service_group.go:2203	Group.GetCommunityMemberQuota	group_admin.go:1690,group_admin.go:2124,group_admin.go:2146			136712,651572		Nhóm và cộng đồng
+match	/api/group/quote	POST	POST	11197	11197	service_group.go:357	Group.Quote	sync.go:2842			136681,651816		Tin nhắn
+match	/api/group/react_delivered	POST	POST	12424	12424	service_group.go:938	Group.ReactDelivered	reaction_activity.go:266			136932,651228		Tin nhắn
+match	/api/group/react_seen	POST	POST	12449	12449	service_group.go:960	Group.ReactSeen	reaction_activity.go:228			136933,651730		Tin nhắn
+match	/api/group/reaction	POST	POST	12411	12411	service_group.go:916	Group.React	sync.go:2771			136935,651745		Tin nhắn
+match	/api/group/seen	POST	POST	11167	11167	service_group.go:834	Group.MarkSeen	outbound_activity.go:753			136672,651166		Tin nhắn
+match	/api/group/seenv2	POST	POST	12124	12124	service_group.go:853	Group.MarkSeenV2	outbound_activity.go:727			136673,651173		Tin nhắn
+match	/api/group/sendlink	POST	POST	11193	11193	service_group.go:456	Group.SendLink	catalog.go:884,links.go:154			136680,651848		Nhóm và cộng đồng
+match	/api/group/sendmsg	POST	POST	11163	11163	service_group.go:276	Group.SendText	sync.go:2846			136679,651701		Nhóm và cộng đồng
+match	/api/group/sendpt	POST	POST	11164	11164	service_file.go:396	File.SendPhotoDirect	attachment.go:306,attachment.go:492,paste.go:256			136578,652124		Tệp và đa phương tiện
+match	/api/group/setting/update	GET	GET	11816	11816	service_group.go:1274	Group.UpdateSetting	group_admin.go:731			136661,650583		Nhóm và cộng đồng
+unknown_verb	/api/group/sharefile	POST		11190	11190	service_file.go:608	File.ShareFile	attachment.go:386			136591		Tệp và đa phương tiện
+match	/api/group/sharefile_full	POST	POST	11191	11191	service_file.go:581	File.SendFile	attachment.go:527			136589,652180		Tệp và đa phương tiện
+match	/api/group/sharefile_full	POST	POST	11191	11191	service_file.go:604	File.SendFile	attachment.go:527			136589,652180		Tệp và đa phương tiện
+match	/api/group/sticker	POST	POST	11165	11165	service_group.go:487	Group.SendSticker	stickers.go:7834			136684,652062		Sticker và GIF
+match	/api/group/topic/remove	POST	POST	11829	11829	service_group.go:2224	Group.RemoveTopic				136685,651471		Nhóm và cộng đồng
+match	/api/group/typing	POST	POST	11196	11196	service_group.go:871	Group.Typing	outbound_activity.go:538,sync.go:2685			136693,652086,652101		Tin nhắn
+match	/api/group/undomsg	POST	POST	11192	11192	service_group.go:665	Group.Undo	sync.go:2776			136698,653897		Tin nhắn
+match	/api/group/upavatar	POST	POST	11195	11195	service_group.go:1302	Group.UpdateAvatar	account_tools.go:79			136593,652315		Nhóm và cộng đồng
+match	/api/group/updateinfo	POST	POST	11188	11188	service_group.go:1248	Group.UpdateInfo	social_service.go:1114			136674,651427		Nhóm và cộng đồng
+match	/api/group/upgrade/community	GET	GET	12180	12180	service_group.go:2155	Group.UpgradeCommunity	group_admin.go:2191			136710,651552		Nhóm và cộng đồng
+match	/api/group/upload/photo	POST	POST	12652	12652	service_file.go:164	File.UploadPhoto		File.SendPhoto		136621,215254	renderer:215254,181979,183297	Tệp và đa phương tiện
+match	/api/group/userctx/multiget	POST	POST	12607	12607	service_group.go:1181	Group.GetUserContexts	group_admin.go:2153			136660,650565		Nhóm và cộng đồng
+match	/api/group/video/file/upload	POST	POST	12061	12061	service_file.go:668	File.UploadVideo		File.SendVideo		136609,215287	renderer:215287,181979,183297	Tệp và đa phương tiện
+match	/api/group/video/thumb/upload	POST	POST	12062	12062	service_file.go:783	File.UploadVideoThumb		File.SendVideo		136611,215296	renderer:215296,181979,183297	Tệp và đa phương tiện
+match	/api/group/voice/upload	POST	POST	12063	12063	service_file.go:800	File.UploadVoice			File.SendVoice	136613,215305	renderer:215305,181979,183297	Tệp và đa phương tiện
+match	/api/group/zcloud-upload/photo	POST	POST	12672	12672	service_file.go:168	File.UploadPhotoZCloud				136626,215245	renderer:215245,181979,183297	Tệp và đa phương tiện
+match	/api/hiddenconvers/add-remove	POST	POST	10049	10049	service_conv.go:280	Conv.AddRemoveHidden	hidden_chats.go:810			136519,654219		Danh sách chat
+match	/api/hiddenconvers/get-all	GET	GET	10048	10048	service_conv.go:247	Conv.ListHidden	hidden_chats.go:321			136518,654209		Danh sách chat
+match	/api/hiddenconvers/reset	GET	GET	10051	10051	service_conv.go:314	Conv.ResetHidden	hidden_chats.go:898			136521,654243		Danh sách chat
+match	/api/hiddenconvers/update-pin	GET	GET	10050	10050	service_conv.go:303	Conv.UpdateHiddenPIN	hidden_chats.go:877			136520,654234		Danh sách chat
+match	/api/lan/friends	GET	GET	12260	12260	service_friend.go:481	Friend.ListLANFriends				136968,653393		Danh bạ và kết bạn
+match	/api/lan/leave	GET	GET	12262	12262	service_friend.go:509	Friend.LeaveLAN				136970,653402		Danh bạ và kết bạn
+match	/api/lan/samemacs	POST	POST	12261	12261	service_friend.go:534	Friend.SameMACsNearby				136971,653397		Danh bạ và kết bạn
+match	/api/lan/status	GET	GET	12264	12264	service_friend.go:467	Friend.GetLANStatus				136967,653407		Danh bạ và kết bạn
+match	/api/lan/submit	POST	POST	12263	12263	service_friend.go:495	Friend.SubmitLAN				136969,653411		Danh bạ và kết bạn
+match	/api/login/actlistv2	GET	GET	11346	11346	auth.go:1075	Auth.RequestLoginPopupV2	session.go:648			136920,652862		Đăng nhập và phiên
+match	/api/login/completeRemoveData	GET	GET	11179	11179	auth.go:1179	Auth.CompleteRemoveData	session.go:337			136926,654594		Đăng nhập và phiên
+match	/api/login/getActiveCodeByZalo	GET	GET	11337	11337	auth.go:1296	Auth.GetActiveCodeZalo	session.go:688			136911,652748		Đăng nhập và phiên
+match	/api/login/getCaptcha	GET	GET	11325	11325	auth.go:770	Auth.GetCaptcha	session.go:615			136890,650255		Đăng nhập và phiên
+match	/api/login/getLoginInfo	GET	GET	11134	11134	auth.go:608	Auth.getLoginInfo		Auth.GetLoginInfo,Auth.LoginQR,Auth.RefreshSession		136898,650399		Đăng nhập và phiên
+match	/api/login/getServerInfo	GET	GET	11323	11323	auth.go:284	Auth.GetServerInfo	phone_sync_mode.go:95,session.go:533	Auth.LoginQR,Auth.RefreshSession		136893,650352		Đăng nhập và phiên
+match	/api/login/hasNewMsg	GET	GET	12382	12382	auth.go:1086	Auth.HasNewMsg	session.go:549			136924,654194		Đăng nhập và phiên
+match	/api/login/logOut	GET	GET	11135	11135	auth.go:931	Auth.LogoutV1	session.go:327			136899,650426		Đăng nhập và phiên
+match	/api/login/loginByPasswv2	POST	POST	11176	11176	auth.go:820	Auth.LoginPassword	session.go:626			136891,650278	renderer:650278-650302	Đăng nhập và phiên
+match	/api/login/reqqr	GET	GET	11133	11133	auth.go:179	Auth.LoginQR	login.go:201			136889,650225		Đăng nhập và phiên
+match	/api/login/setting	GET	GET	11329	11329	service_cloud.go:1176	Setting.GetSeasonalSetting	desktop.go:2744			136902,652257		Cài đặt
+match	/api/media/oneone/list	GET	GET	12220	12220	service_file.go:995	File.ListOneOneMedia		File.ListConversationMedia		136768,650655		Tệp và đa phương tiện
+match	/api/media/oneone/preview	POST	POST	12221	12221	service_file.go:1010	File.PreviewOneOneMedia	library.go:728			136768,650676		Tệp và đa phương tiện
+match	/api/media/oneone/remove	POST	POST	12222	12222	service_file.go:1028	File.RemoveOneOneMedia	library_remove.go:93			136768,650691		Tệp và đa phương tiện
+match	/api/mediastore/list	GET	GET	11841	11841	service_file.go:933	File.ListMediaStore		File.ListConversationMedia		136763,650656		Tệp và đa phương tiện
+match	/api/mediastore/preview	POST	POST	11843	11843	service_file.go:962	File.PreviewMediaStore	library.go:730			136763,650677		Tệp và đa phương tiện
+match	/api/mediastore/remove	POST	POST	11842	11842	service_file.go:980	File.RemoveMediaStore	library_remove.go:95			136763,650692		Tệp và đa phương tiện
+match	/api/message/asyncfile/msg	POST	POST	11777	11777	service_file.go:565	File.SendAsyncFile	attachment.go:514			136595,653465		Tệp và đa phương tiện
+match	/api/message/asyncfile/upload	POST	POST	11776	11776	service_file.go:500	File.UploadAsyncChunk	attachment.go:499			136608,215279	renderer:215279,181979,183297	Tệp và đa phương tiện
+match	/api/message/cancel_pull_mobile_msg	GET	GET	12700	12700	service_cloud.go:525	Cloud.CancelPullMobileMsg	phone_transfer.go:1244			136600,653750		Lịch sử và đồng bộ
+match	/api/message/contact	POST	POST	11774	11774	service_message.go:684	Message.SendContact	forward_wire.go:66,sync.go:2787			136498,651895		Tin nhắn
+match	/api/message/delete	POST	POST	11779	11779	service_message.go:903	Message.Delete	sync.go:2723			136501,653781		Tin nhắn
+match	/api/message/delete_snapshot_mobile_msg	GET	GET	12003	12003	service_cloud.go:539	Cloud.DeleteMobileSnapshot	phone_transfer.go:1259			136601,653771		Lịch sử và đồng bộ
+match	/api/message/deleteconver	POST	POST	11778	11778	conversation_delete.go:36	Message.DeleteConversationAt	conversation_delete.go:22			136502,653837		Danh sách chat
+match	/api/message/delivered	POST	POST	11153	11153	service_message.go:978	Message.MarkDelivered	outbound_activity.go:751			136488,651097		Tin nhắn
+match	/api/message/deliveredv2	POST	POST	12117	12117	service_message.go:997	Message.MarkDeliveredV2	outbound_activity.go:725			136489,651102		Tin nhắn
+match	/api/message/effect/get	GET	GET	11743	11743	service_sticker.go:362	Sticker.GetEffect	stickers.go:3820			136836,652261		Sticker và GIF
+match	/api/message/effects	GET	GET	11742	11742	service_sticker.go:348	Sticker.ListEffects	stickers.go:3558			136827,650756		Sticker và GIF
+match	/api/message/fetchImportant	GET	GET	12114	12114	service_message.go:1114	Message.FetchImportant				136493,652049		Tin nhắn
+match	/api/message/forward	POST	POST	11199	11199	service_file.go:753	File.SendVideo	attachment.go:434			136576,651994		Tệp và đa phương tiện
+match	/api/message/forward	POST	POST	11199	11199	service_file.go:875	File.SendVoice			media_tools.go:2191	136576,651994		Tệp và đa phương tiện
+match	/api/message/forward	POST	POST	11199	11199	service_message.go:774	Message.Forward	forward_wire.go:81			136576,651994		Tin nhắn
+match	/api/message/getStatusMsg	POST	POST	12016	12016	service_message.go:1090	Message.GetStatus	message_info_status.go:104,sync.go:2662,sync.go:2690			136506,654306		Tin nhắn
+match	/api/message/get_backupmsginfo	GET	GET	12096	12096	service_cloud.go:562	Cloud.GetBackupMsgInfoRetry		Cloud.GetBackupMsgInfo		136602,653775		Lịch sử và đồng bộ
+match	/api/message/get_crossdb	GET	GET	12412	12412	service_cloud.go:581	Cloud.GetCrossDB	phone_transfer.go:1266			136598,653722		Lịch sử và đồng bộ
+match	/api/message/gif	POST	POST	11292	11292	service_message.go:657	Message.SendGIF	gif_picker.go:2188			136583,650944	renderer:651014-651025	Sticker và GIF
+match	/api/message/giphy/cates	GET	GET	11294	11294	service_sticker.go:419	Sticker.GiphyCategories			gif_picker.go:764	136845,651034		Sticker và GIF
+unknown_verb	/api/message/giphy/dicts	GET		11298	11298	service_sticker.go:497	Sticker.GiphyDicts			gif_picker.go:770	136849		Sticker và GIF
+match	/api/message/giphy/gifs	GET	GET	11295	11295	service_sticker.go:451	Sticker.GiphyGIFs			gif_picker.go:695	136846,651047		Sticker và GIF
+match	/api/message/giphy/gifsbydict	GET	GET	11299	11299	service_sticker.go:513	Sticker.GiphyGIFsByDict			gif_picker.go:693	136850,651087		Sticker và GIF
+match	/api/message/giphy/search	GET	GET	11297	11297	service_sticker.go:483	Sticker.GiphySearch			gif_picker.go:691	136848,651074		Sticker và GIF
+match	/api/message/giphy/trending	GET	GET	11296	11296	service_sticker.go:467	Sticker.GiphyTrending			gif_picker.go:697	136847,651061		Sticker và GIF
+match	/api/message/guggy/default	GET	GET	11749	11749	service_sticker.go:391	Sticker.GuggyDefault				136842,652998		Sticker và GIF
+match	/api/message/guggy/search	GET	GET	11750	11750	service_sticker.go:405	Sticker.GuggySearch				136843,653009		Sticker và GIF
+match	/api/message/link	POST	POST	11286	11286	service_message.go:378	Message.SendLink	catalog.go:873,links.go:147			136497,651853		Tin nhắn
+match	/api/message/mforward	POST	POST	12440	12440	service_message.go:822	Message.MultiForward	forward_wire.go:55	Message.Forward		136582,652021		Tin nhắn
+match	/api/message/multi_undo	POST	POST	12115	12115	service_message.go:866	Message.MultiUndo	sync.go:2747			136504,653952		Tin nhắn
+match	/api/message/parselink	GET	GET	11285	11285	service_message.go:484	Message.ParseLink	links.go:109	Message.RenewLink		136573,650746		Tin nhắn
+match	/api/message/photo	POST	POST	11152	11152	service_file.go:393	File.SendPhotoDirect	attachment.go:306,attachment.go:492,paste.go:256			136579,652129		Tệp và đa phương tiện
+match	/api/message/photo_original/send	POST	POST	11773	11773	service_file.go:312	File.SendPhotoOriginal	attachment.go:351,attachment.go:486	File.SendPhoto		136597,653557		Tệp và đa phương tiện
+match	/api/message/photo_original/upload	POST	POST	11772	11772	service_file.go:172	File.UploadPhotoOriginal	attachment.go:467			136605,215263	renderer:215263,181979,183297	Tệp và đa phương tiện
+match	/api/message/photo_url	POST	POST	11775	11775	service_file.go:456	File.SendPhotoURL	attachment.go:328			136581,652240		Tệp và đa phương tiện
+match	/api/message/pull_mobile_msg	GET	GET	12000	12000	service_cloud.go:511	Cloud.PullMobileMsg	phone_transfer.go:1226			136599,653739		Lịch sử và đồng bộ
+match	/api/message/quote	POST	POST	11771	11771	service_message.go:334	Message.Quote	sync.go:2837			136500,651785		Tin nhắn
+match	/api/message/react_delivered	POST	POST	12423	12423	service_message.go:1176	Message.ReactDelivered	reaction_activity.go:268			136931,651222		Tin nhắn
+match	/api/message/react_seen	POST	POST	12448	12448	service_message.go:1198	Message.ReactSeen	reaction_activity.go:226			136934,651732		Tin nhắn
+match	/api/message/reaction	POST	POST	12410	12410	service_message.go:1157	Message.React	sync.go:2769			136936,651748		Tin nhắn
+match	/api/message/renewlink	POST	POST	12094	12094	service_message.go:572	Message.RenewMediaLink				136584,651907		Tin nhắn
+match	/api/message/scanurl	POST	POST	12400	12400	service_message.go:596	Message.ScanURL	links.go:123			136603,654072		Tin nhắn
+match	/api/message/seen	POST	POST	11150	11150	service_message.go:1015	Message.MarkSeen	outbound_activity.go:749			136490,651118		Tin nhắn
+match	/api/message/seenv2	POST	POST	12118	12118	service_message.go:1054	Message.MarkSeenV2	outbound_activity.go:723			136491,651125		Tin nhắn
+unknown_verb	/api/message/sharefile	POST		11145	11145	service_file.go:608	File.ShareFile	attachment.go:386			136590		Tệp và đa phương tiện
+match	/api/message/sharefile_full	POST	POST	11146	11146	service_file.go:578	File.SendFile	attachment.go:527			136588,652174		Tệp và đa phương tiện
+match	/api/message/sharefile_full	POST	POST	11146	11146	service_file.go:604	File.SendFile	attachment.go:527			136588,652174		Tệp và đa phương tiện
+match	/api/message/sms	POST	POST	11151	11151	service_message.go:274	Message.SendText	sync.go:2839			136496,651704		Tin nhắn
+match	/api/message/sticker	POST	POST	11154	11154	service_message.go:632	Message.SendSticker	stickers.go:7826			136499,652066		Sticker và GIF
+match	/api/message/sticker/ai/list	GET	GET	12190	12190	service_sticker.go:283	Sticker.ListAIStickers	stickers.go:3550			136839	startup@1870243	Sticker và GIF
+match	/api/message/sticker/category/detail	GET	GET	11156	11156	service_sticker.go:59	Sticker.GetCategoryDetail	stickers.go:3704,stickers.go:3764			136830,650784		Sticker và GIF
+match	/api/message/sticker/category/list	GET	GET	11155	11155	service_sticker.go:25	Sticker.ListCategories	stickers.go:3507			136828,650765		Sticker và GIF
+match	/api/message/sticker/category/list/v2	GET	GET	12020	12020	service_sticker.go:40	Sticker.ListCategoriesV2	stickers.go:3492			136829,650774		Sticker và GIF
+match	/api/message/sticker/category/sticker_detail	GET	GET	11284	11284	service_sticker.go:154	Sticker.GetCategoryStickerDetail	stickers.go:3698,stickers.go:3747			136832,650804		Sticker và GIF
+match	/api/message/sticker/personalized/list	GET	GET	11745	11745	service_sticker.go:300	Sticker.ListPersonalized	stickers.go:3546,stickers.go:4954,stickers.go:7339,stickers.go:7460			136840,652930		Sticker và GIF
+match	/api/message/sticker/personalized/update	GET	GET	11746	11746	service_sticker.go:334	Sticker.UpdatePersonalized	stickers.go:3841			136841,652940		Sticker và GIF
+match	/api/message/sticker/recommended	GET	GET	11748	11748	service_sticker.go:222	Sticker.ListRecommended	stickers.go:3554			136838,652922		Sticker và GIF
+match	/api/message/sticker/search	GET	GET	11747	11747	service_sticker.go:208	Sticker.Search	stickers.go:3205			136837,652912		Sticker và GIF
+match	/api/message/sticker/sticker_detail	GET	GET	11279	11279	service_sticker.go:106	Sticker.GetDetail	stickers.go:2531,stickers.go:3176,stickers.go:7323,stickers.go:7769			136831,650794		Sticker và GIF
+match	/api/message/sticker/suggest/keywords	GET	GET	11740	11740	service_sticker.go:236	Sticker.SuggestKeywords	sticker_suggestion.go:91,stickers.go:3233			136833,650814		Sticker và GIF
+match	/api/message/sticker/suggest/stickers	GET	GET	11741	11741	service_sticker.go:251	Sticker.SuggestStickers	sticker_suggestion.go:117,stickers.go:3215	Sticker.GetSuggestion		136834,650825		Sticker và GIF
+match	/api/message/sticker/suggestion	GET	GET	11751	11751	service_sticker.go:269	Sticker.GetSuggestion	stickers.go:3236			136844,653428		Sticker và GIF
+match	/api/message/sticker/tenor/mapping	GET	GET	12015	12015	service_sticker.go:377	Sticker.TenorMapping				136835,650835		Sticker và GIF
+match	/api/message/typing	POST	POST	11144	11144	service_message.go:1072	Message.Typing	outbound_activity.go:536,sync.go:2683			136494,652089,652103		Tin nhắn
+match	/api/message/undo	POST	POST	11281	11281	service_message.go:844	Message.Undo	sync.go:2774			136503,653908		Tin nhắn
+match	/api/message/upload/photo	POST	POST	12651	12651	service_file.go:164	File.UploadPhoto		File.SendPhoto		136621,215256	renderer:215256,181979,183297	Tệp và đa phương tiện
+match	/api/message/upthumb	POST	POST	11293	11293	service_file.go:485	File.UploadThumb				136574,650843		Tệp và đa phương tiện
+match	/api/message/video/file/upload	POST	POST	12058	12058	service_file.go:668	File.UploadVideo		File.SendVideo		136610,215288	renderer:215288,181979,183297	Tệp và đa phương tiện
+match	/api/message/video/thumb/upload	POST	POST	12059	12059	service_file.go:783	File.UploadVideoThumb		File.SendVideo		136612,215297	renderer:215297,181979,183297	Tệp và đa phương tiện
+match	/api/message/voice/upload	POST	POST	12060	12060	service_file.go:800	File.UploadVoice			File.SendVoice	136614,215306	renderer:215306,181979,183297	Tệp và đa phương tiện
+match	/api/message/zcloud-upload/photo	POST	POST	12671	12671	service_file.go:168	File.UploadPhotoZCloud				136626,215247	renderer:215247,181979,183297	Tệp và đa phương tiện
+match	/api/pinconvers/list	GET	GET	12120	12120	service_conv.go:166	Conv.ListPinned	sync.go:2865			136514,653046		Danh sách chat
+match	/api/pinconvers/update	POST	POST	12121	12121	service_conv.go:187	Conv.UpdatePinned				136515,653054		Danh sách chat
+match	/api/pinconvers/updatev2	POST	POST	12122	12122	service_conv.go:215	Conv.UpdatePinnedInTab		Conv.UpdatePinnedV2		136516,653059		Danh sách chat
+match	/api/poll/create	POST	POST	12080	12080	service_board.go:668	Poll.Create	polls.go:752			136741,652950		Bình chọn
+match	/api/poll/detail	GET	GET	12081	12081	service_board.go:683	Poll.GetDetail	polls.go:791			136742,652957		Bình chọn
+match	/api/poll/end	POST	POST	12089	12089	service_board.go:772	Poll.End	polls.go:1113			136746,652990		Bình chọn
+match	/api/poll/option/add	GET	GET	12083	12083	service_board.go:724	Poll.AddOptions	polls.go:1036			136743,652967		Bình chọn
+match	/api/poll/share	POST	POST	12085	12085	service_board.go:757	Poll.Share	polls.go:1083			136745,652985		Bình chọn
+match	/api/poll/vote	GET	GET	12084	12084	service_board.go:742	Poll.Vote	polls.go:1038			136744,652977		Bình chọn
+match	/api/preloadconvers/get-last-msgs	GET	GET	10053	10053	service_conv.go:43	Conv.GetLastMsgs	offline_reload.go:183,profiles.go:301			136522,654271		Lịch sử và đồng bộ
+match	/api/preloadconvers/get-last-seen	GET	GET	12009	12009	service_conv.go:81	Conv.GetLastSeen	unread.go:527			136505,654281		Lịch sử và đồng bộ
+match	/api/prodcatalog/catalog/create	POST	POST	12073	12073	service_catalog.go:80	Catalog.CreateCatalog	catalog.go:2552,catalog.go:419			136958,654557		Danh mục sản phẩm
+match	/api/prodcatalog/catalog/delete	POST	POST	12079	12079	service_catalog.go:109	Catalog.DeleteCatalog	catalog.go:2231,catalog.go:474			136960,654573		Danh mục sản phẩm
+match	/api/prodcatalog/catalog/list	POST	POST	12038	12038	service_catalog.go:65	Catalog.ListCatalogs	catalog.go:1527,catalog.go:334			136962,654589		Danh mục sản phẩm
+match	/api/prodcatalog/catalog/register	POST	POST	12031	12031	service_catalog.go:123	Catalog.RegisterCatalog	catalog.go:2210,catalog.go:314			136961,654581		Danh mục sản phẩm
+match	/api/prodcatalog/catalog/update	POST	POST	12078	12078	service_catalog.go:95	Catalog.UpdateCatalog	catalog.go:2554,catalog.go:422			136959,654565		Danh mục sản phẩm
+match	/api/prodcatalog/product/create	POST	POST	12040	12040	service_catalog.go:203	Catalog.CreateProduct	catalog.go:997			136952,654509		Danh mục sản phẩm
+match	/api/prodcatalog/product/delete	POST	POST	12042	12042	service_catalog.go:254	Catalog.DeleteProduct	catalog.go:2253,catalog.go:663			136954,654525		Danh mục sản phẩm
+match	/api/prodcatalog/product/list	POST	POST	12039	12039	service_catalog.go:152	Catalog.ListProducts	catalog.go:1565,catalog.go:3048,catalog.go:489			136956,654541		Danh mục sản phẩm
+match	/api/prodcatalog/product/mdelete	POST	POST	12127	12127	service_catalog.go:269	Catalog.MultiDeleteProducts	catalog.go:2285,catalog.go:597			136955,654533		Danh mục sản phẩm
+match	/api/prodcatalog/product/update	POST	POST	12041	12041	service_catalog.go:239	Catalog.UpdateProduct	catalog.go:1000			136953,654517		Danh mục sản phẩm
+match	/api/prodcatalog/product/view	POST	POST	12057	12057	service_catalog.go:168	Catalog.ViewProduct	catalog.go:677,catalog.go:755			136957,654549		Danh mục sản phẩm
+match	/api/product/upload/photo	POST	POST	12036	12036	service_catalog.go:291	Catalog.UploadProductPhoto	catalog.go:1282			136606,215267	renderer:215267,181979,183297	Danh mục sản phẩm
+match	/api/profile/upavatar	POST	POST	11819	11819	service_profile.go:158	Profile.UploadAvatar	account_tools.go:81,social_service.go:1058			136592,652300		Hồ sơ và quyền riêng tư
+match	/api/quickmessage/create	GET	GET	12029	12029	service_org.go:252	QuickMsg.Create	account_tools.go:1696			136820,654488		Tin nhắn nhanh
+match	/api/quickmessage/delete	GET	GET	12032	12032	service_org.go:284	QuickMsg.Delete	account_tools.go:1855			136822,654502		Tin nhắn nhanh
+match	/api/quickmessage/list	GET	GET	12025	12025	service_org.go:234	QuickMsg.List	account_tools.go:1576			136819,654475		Tin nhắn nhanh
+match	/api/quickmessage/update	GET	GET	12026	12026	service_org.go:270	QuickMsg.Update	account_tools.go:1783			136821,654495		Tin nhắn nhanh
+match	/api/react/gLastSn	GET	GET	12450	12450	service_message.go:1248	Message.GetLastSeenReact	reaction_activity.go:305			136937,654291		Tin nhắn
+match	/api/recentsearch/list	GET	GET	12125	12125	service_cloud.go:1142	Setting.ListRecentSearchAt	all_search_sync.go:38	Setting.ListRecentSearch		136976,654337		Cài đặt
+match	/api/recentsearch/update	POST	POST	12126	12126	service_cloud.go:1162	Setting.UpdateRecentSearch	all_search.go:206,all_search.go:649,all_search_sync.go:157			136976,654345		Cài đặt
+match	/api/register/getActiveCodeBySms	GET	GET	11331	11331	auth.go:1242	Auth.GetActiveCodeSMS	session.go:684			136909,652714		Đăng nhập và phiên
+match	/api/register/getActiveCodeByVoice	GET	GET	11332	11332	auth.go:1271	Auth.GetActiveCodeVoice	session.go:686			136910,652732		Đăng nhập và phiên
+match	/api/register/signUpWithPwd	GET	GET	12018	12018	auth.go:1358	Auth.SignUpWithPassword	session.go:713			136917,652832		Đăng nhập và phiên
+match	/api/register/validateActiveCode	GET	GET	11333	11333	auth.go:1327	Auth.ValidateActiveCode	session.go:702			136912,652764		Đăng nhập và phiên
+match	/api/register/verifyPhone	GET	GET	11330	11330	auth.go:1212	Auth.VerifyPhone	session.go:659			136907,652681		Đăng nhập và phiên
+match	/api/report/abuse-v2	POST	POST	15295	15295	service_profile.go:1038	Profile.ReportAbuseV2	contact_center.go:2451			136778,654330		Hồ sơ và quyền riêng tư
+match	/api/setting/me	GET	GET	12113	12113	service_cloud.go:1063	Setting.GetMe	desktop.go:2635			136894,650372		Cài đặt
+match	/api/setting/rating	GET	GET	12110	12110	service_cloud.go:1099	Setting.Rating	desktop.go:2801			136921	renderer:653039-653040	Cài đặt
+match	/api/setting/update	GET	GET	12033	12033	service_cloud.go:1078	Setting.Update	desktop.go:2682			136895,650379		Cài đặt
+match	/api/social/avatar-list	GET	GET	12451	12451	service_profile.go:216	Profile.ListAvatars	contact_center.go:2166,social_service.go:1008			136809	startup@1348835	Hồ sơ và quyền riêng tư
+match	/api/social/del-avatars	GET	GET	12452	12452	service_profile.go:239	Profile.DeleteAvatars	contact_center.go:2187,social_service.go:1039			136810	startup@1349097	Hồ sơ và quyền riêng tư
+match	/api/social/ekyc/push-oa	POST	POST	12151	12151	service_profile.go:727	Profile.PushEkycOA				136786,654665		Hồ sơ và quyền riêng tư
+match	/api/social/friend/active-pcweb	GET	GET	12072	12072	service_profile.go:438	Profile.GetActivePCWeb	contact_center.go:1414			136804,654641		Hồ sơ và quyền riêng tư
+match	/api/social/friend/get-bizacc	POST	POST	12074	12074	service_profile.go:921	Profile.GetBizAccount				136800,654618		Hồ sơ và quyền riêng tư
+match	/api/social/friend/getclosedfriends	GET	GET	11141	11141	service_profile.go:520	Profile.GetCloseFriends	contact_center.go:1276			136776,650617,651412		Hồ sơ và quyền riêng tư
+match	/api/social/friend/getfriends	GET	GET	11137	11137	service_profile.go:467	Profile.GetFriends	profiles.go:95			136772,650490		Hồ sơ và quyền riêng tư
+match	/api/social/friend/getminiprofiles	POST	POST	12134	12134	service_profile.go:566	Profile.GetMiniProfiles	directory.go:1295,group_admin.go:1597,member_profiles.go:296,member_profiles.go:303,message_cards_rich.go:4119,message_info.go:465,sender_profiles.go:1340,sync.go:1417,sync.go:1476			136808,654677		Hồ sơ và quyền riêng tư
+match	/api/social/friend/getprofiles/v2	POST	POST	11140	11140	service_profile.go:546	Profile.GetProfilesV2	member_profiles.go:445,social_service.go:953	Profile.GetOAInfo		136779,650645		Hồ sơ và quyền riêng tư
+match	/api/social/friend/onlines	GET	GET	11290	11290	service_profile.go:424	Profile.GetOnlineFriends	contact_center.go:1404			136789,652875		Hồ sơ và quyền riêng tư
+match	/api/social/friend/phonebook	GET	GET	11862	11862	service_profile.go:601	Profile.GetPhonebook				136790,652880		Hồ sơ và quyền riêng tư
+match	/api/social/friend/phonebook/v2	GET	GET	12428	12428	service_profile.go:623	Profile.GetPhonebookV2				136791,652887		Hồ sơ và quyền riêng tư
+match	/api/social/friend/verify	POST	POST	11138	11138	service_profile.go:506	Profile.VerifyFriend	contact_center.go:2395			136771,650463		Hồ sơ và quyền riêng tư
+match	/api/social/group/members	POST	POST	12030	12030	service_profile.go:580	Profile.GetGroupMembers	group_admin.go:1578,member_profiles.go:425			136775,650546		Hồ sơ và quyền riêng tư
+match	/api/social/oa/block	POST	POST	12681	12681	service_profile.go:741	Profile.BlockOA	actions.go:202,contact_center.go:2433,social.go:408			136812,651336		Hồ sơ và quyền riêng tư
+match	/api/social/oa/convertid	GET	GET	11863	11863	service_profile.go:764	Profile.ConvertOAID				136793,653029		Hồ sơ và quyền riêng tư
+match	/api/social/oa/convertid	GET	GET	11863	11863	service_profile.go:802	Profile.ConvertOAIDs	links.go:764			136793,653029		Hồ sơ và quyền riêng tư
+match	/api/social/oa/unblock	POST	POST	12682	12682	service_profile.go:752	Profile.UnblockOA	actions.go:204,contact_center.go:2435,social.go:410			136813,651338		Hồ sơ và quyền riêng tư
+match	/api/social/profile/avatar	GET	GET	11860	11860	service_profile.go:176	Profile.GetAvatar	sender_profiles.go:285			136780,650700		Hồ sơ và quyền riêng tư
+match	/api/social/profile/avatar-url	POST	POST	12153	12153	service_profile.go:195	Profile.GetAvatarURL	sender_profiles.go:274			136781,654722		Hồ sơ và quyền riêng tư
+match	/api/social/profile/biz-off-remind	POST	POST	12131	12131	service_profile.go:963	Profile.OffBizRemind				136807,654656		Hồ sơ và quyền riêng tư
+match	/api/social/profile/biz-register-trial	POST	POST	12130	12130	service_profile.go:935	Profile.RegisterBizTrial				136806,654646		Hồ sơ và quyền riêng tư
+match	/api/social/profile/biz-register-trial-v2	POST	POST	12152	12152	service_profile.go:949	Profile.RegisterBizTrialV2				136787,654651		Hồ sơ và quyền riêng tư
+match	/api/social/profile/changefgtobg	POST	POST	12135	12135	service_profile.go:702	Profile.ChangeFgToBg	desktop.go:1288			136805,654637		Hồ sơ và quyền riêng tư
+match	/api/social/profile/deactive	GET	GET	11143	11143	service_profile.go:376	Profile.Deactive				136797,654106,654116		Hồ sơ và quyền riêng tư
+match	/api/social/profile/deactive	GET	GET	11143	11143	service_profile.go:396	Profile.DeactiveWithStatus		Profile.DeactiveV2		136797,654106,654116		Hồ sơ và quyền riêng tư
+match	/api/social/profile/extra	GET	GET	11864	11864	service_profile.go:304	Profile.GetExtraFor	friend_start.go:104			136794,653367		Hồ sơ và quyền riêng tư
+match	/api/social/profile/getmute	GET	GET	11280	11280	service_profile.go:663	Profile.GetMute	mute.go:552			136783,651350		Hồ sơ và quyền riêng tư
+match	/api/social/profile/getrank	GET	GET	12012	12012	service_profile.go:688	Profile.GetRankFor				136799,654352		Hồ sơ và quyền riêng tư
+match	/api/social/profile/lastOnline	GET	GET	12090	12090	service_profile.go:410	Profile.GetLastOnline	contact_center.go:2039,profiles.go:1570			136798,654126		Hồ sơ và quyền riêng tư
+match	/api/social/profile/me-v2	GET	GET	11139	11139	service_profile.go:66	Profile.GetMe	profiles.go:64,sender_profiles.go:782,social_service.go:937			136802,654626		Hồ sơ và quyền riêng tư
+match	/api/social/profile/mode	GET	GET	11865	11865	service_profile.go:282	Profile.SetMode	contact_center.go:2076			136795,653377		Hồ sơ và quyền riêng tư
+match	/api/social/profile/ping	GET	GET	11142	11142	service_profile.go:346	Profile.PingWithStatus		Profile.PingActive		136796,654096		Hồ sơ và quyền riêng tư
+match	/api/social/profile/reportabuse	POST	POST	31582	31582	service_profile.go:1024	Profile.ReportAbuse	contact_center.go:2452			136777,654326		Hồ sơ và quyền riêng tư
+match	/api/social/profile/setmute	POST	POST	11288	11288	service_profile.go:652	Profile.SetMute	mute.go:956			136782,651322		Hồ sơ và quyền riêng tư
+match	/api/social/profile/status	POST	POST	11291	11291	service_profile.go:271	Profile.SetStatus	social_service.go:989			136784,651422		Hồ sơ và quyền riêng tư
+match	/api/social/profile/update	POST	POST	12075	12075	service_profile.go:126	Profile.Update	contact_center.go:2155,social_service.go:982			136803,654632		Hồ sơ và quyền riêng tư
+match	/api/social/profile/updatelang	GET	GET	11289	11289	service_profile.go:318	Profile.UpdateLanguage	desktop.go:2817			136792,652895	renderer:652895-652904	Hồ sơ và quyền riêng tư
+match	/api/social/profile/verification/status	GET	GET	12150	12150	service_profile.go:713	Profile.GetVerificationStatus				136785,654660		Hồ sơ và quyền riêng tư
+match	/api/social/reuse-avatar	GET	GET	12453	12453	service_profile.go:257	Profile.ReuseAvatar	contact_center.go:2183,social_service.go:1025			136811	startup@1348582	Hồ sơ và quyền riêng tư
+match	/api/subtab/seen	POST	POST	16214	16214	chat_tab.go:149	Conv.MarkTabsSeen	chat_tabs.go:186			303593	startup@529099	Danh sách chat
+match	/api/suggestconvers/list	GET	GET	11233	11233	service_conv.go:233	Conv.ListSuggested	unread.go:678			136517,653418		Danh sách chat
+match	/api/sync_action/media	POST	POST	16213	16213	service_cloud.go:955	Cloud.SyncMediaAction	phone_transfer.go:1322			137008,650575		Lịch sử và đồng bộ
+unknown_verb	/api/syncmsg/confirm	POST		12111	12111	auth.go:1100	Auth.ConfirmSyncMsg	phone_transfer.go:1208			136922		Lịch sử và đồng bộ
+match	/api/transfer-sync-v2/request-sync	GET	GET	12888	12888	service_cloud.go:672	Cloud.RequestTransferSyncV2				136615,653761		Lịch sử và đồng bộ
+match	/api/transfer/card	POST	POST	15220	15220	service_catalog.go:310	Transfer.SendCard	account_tools.go:3132			137018,654760		Chuyển dữ liệu
+match	/api/transfer/conf	GET	GET	15309	15309	service_catalog.go:366	Transfer.GetConfig	account_tools.go:2855			137022,654813		Chuyển dữ liệu
+match	/api/transfer/create	POST	POST	15306	15306	service_catalog.go:324	Transfer.CreateAccount	account_tools.go:2962			137019,654823		Chuyển dữ liệu
+match	/api/transfer/delete	POST	POST	15308	15308	service_catalog.go:352	Transfer.DeleteAccount	account_tools.go:3099			137021,654843		Chuyển dữ liệu
+match	/api/transfer/list	GET	GET	15298	15298	service_catalog.go:380	Transfer.ListAccounts	account_tools.go:2862			137023,654805		Chuyển dữ liệu
+match	/api/transfer/update	POST	POST	15307	15307	service_catalog.go:338	Transfer.UpdateAccount	account_tools.go:3034			137020,654834		Chuyển dữ liệu
+match	/api/update/checkHasPassword	GET	GET	12019	12019	auth.go:1113	Auth.CheckHasPassword	session.go:586			136925,654361		Đăng nhập và phiên
+match	/api/update/password	GET	GET	11335	11335	auth.go:1146	Auth.UpdatePassword	session.go:597			136915,652800		Đăng nhập và phiên
+match	/api/update/setting/2FA	GET	GET	12066	12066	auth.go:1161	Auth.Update2FA	session.go:607			136896,650387		Đăng nhập và phiên
+match	/api/v1/emoji-status/friends	GET	GET	16301	16301	service_profile.go:1073	Profile.GetEmojiStatusFriends				485767,485769	startup@2622101	Hồ sơ và quyền riêng tư
+match	/api/v1/emoji-status/resource-config	GET	GET	16300	16300	service_profile.go:1059	Profile.GetEmojiStatusConfig				485766,485768	startup@2621736	Hồ sơ và quyền riêng tư
+match	/api/v2/login/logOut	POST	POST	12743	12743	auth.go:906	Auth.Logout	session.go:324			650441		Đăng nhập và phiên
+match	/api/voicecall/answer	GET	GET	11303	11303	service_call.go:386	Call.Answer		Call.AcceptMediaCall		136858,652418		Cuộc gọi
+match	/api/voicecall/answerack	GET	GET	11304	11304	service_call.go:390	Call.AnswerAck		Call.AcceptMediaCall,Call.DialMediaCall		136859,652427		Cuộc gọi
+match	/api/voicecall/cancel	GET	GET	11305	11305	service_call.go:394	Call.SendCancel		Call.AcceptMediaCall,Call.CancelCall,Call.DialMediaCall		136860,652435		Cuộc gọi
+match	/api/voicecall/conf	GET	GET	12006	12006	service_call.go:422	Call.GetInfo	calls.go:258	Call.AcceptMediaCall,Call.DialMediaCall		136879,652589		Cuộc gọi
+match	/api/voicecall/endcall	GET	GET	11306	11306	service_call.go:398	Call.SendFinish		Call.AcceptMediaCall,Call.DialMediaCall,Call.EndCall		136861,652443		Cuộc gọi
+match	/api/voicecall/group/adduser	GET	GET	12435	12435	service_call.go:446	Call.GroupCallInvite	calls.go:291			136869,652509		Cuộc gọi
+match	/api/voicecall/group/answer	GET	GET	12436	12436	service_call.go:450	Call.GroupCallReply	calls.go:285			136870,652517		Cuộc gọi
+match	/api/voicecall/group/broadcast	GET	GET	12098	12098	service_call.go:474	Call.GroupCallBroadcast	calls.go:303	Call.AcceptMediaCall,Call.DialMediaCall		136878,652581		Cuộc gọi
+match	/api/voicecall/group/cancel	GET	GET	12437	12437	service_call.go:454	Call.GroupCallCancel	calls.go:294	Call.AcceptMediaCall,Call.DialMediaCall		136871,652525		Cuộc gọi
+match	/api/voicecall/group/endcall	GET	GET	12438	12438	service_call.go:458	Call.GroupCallEnd	calls.go:297	Call.AcceptMediaCall,Call.DialMediaCall		136872,652533		Cuộc gọi
+match	/api/voicecall/group/finish	GET	GET	12446	12446	service_call.go:482	Call.GroupCallFinish	calls.go:300			136875,652557		Cuộc gọi
+match	/api/voicecall/group/join	GET	GET	12043	12043	service_call.go:426	Call.GroupCallJoin	calls.go:288			136882,652615		Cuộc gọi
+match	/api/voicecall/group/notify	GET	GET	12447	12447	service_call.go:486	Call.GroupCallNotify	calls.go:309			136876,652565		Cuộc gọi
+match	/api/voicecall/group/ping	GET	GET	12097	12097	service_call.go:470	Call.GroupCallPing	calls.go:312			136877,652573		Cuộc gọi
+match	/api/voicecall/group/request	GET	GET	12434	12434	service_call.go:442	Call.GroupCallStart		Call.DialMediaCall		136868,652500		Cuộc gọi
+match	/api/voicecall/group/requestcall	GET	GET	12433	12433	service_call.go:438	Call.GroupCallRequest		Call.DialMediaCall		136867,652491		Cuộc gọi
+match	/api/voicecall/group/ringring	GET	GET	12439	12439	service_call.go:462	Call.GroupCallRingRing	calls.go:282			136873,652541		Cuộc gọi
+match	/api/voicecall/group/sharescreen	GET	GET	12044	12044	service_call.go:430	Call.GroupCallShareScreen	calls.go:315			136883,652623		Cuộc gọi
+match	/api/voicecall/group/state	GET	GET	12445	12445	service_call.go:478	Call.GroupCallInfo	calls.go:306			136874,652549		Cuộc gọi
+match	/api/voicecall/holdreq	GET	GET	11307	11307	service_call.go:402	Call.HoldReq	calls.go:261			136862,652451		Cuộc gọi
+match	/api/voicecall/holdresp	GET	GET	11308	11308	service_call.go:406	Call.HoldResp	calls.go:264			136863,652459		Cuộc gọi
+match	/api/voicecall/logendcall	GET	GET	11311	11311	service_call.go:418	Call.LogEndCall	calls.go:279	Call.AcceptMediaCall,Call.DialMediaCall		136866,652483		Cuộc gọi
+match	/api/voicecall/request	GET	GET	11301	11301	service_call.go:372	Call.SendRequest		Call.DialMediaCall		136856,652392		Cuộc gọi
+unknown_verb	/api/voicecall/requestaudio2video	GET		12056	12056	service_call.go:434	Call.RequestAudioToVideo	calls.go:273			136880		Cuộc gọi
+match	/api/voicecall/requestcall	GET	GET	11300	11300	service_call.go:368	Call.GetServerInfo		Call.DialMediaCall		136855,652383		Cuộc gọi
+match	/api/voicecall/requestsharescreen	GET	GET	12064	12064	service_call.go:466	Call.RequestShareScreen	calls.go:276			136881,652597		Cuộc gọi
+match	/api/voicecall/ringring	GET	GET	11302	11302	service_call.go:376	Call.SendRingRing		Call.AcceptMediaCall,Call.NotifyIncomingRinging		136857,652410		Cuộc gọi
+match	/api/voicecall/unholdreq	GET	GET	11309	11309	service_call.go:410	Call.UnholdReq	calls.go:267			136864,652467		Cuộc gọi
+match	/api/voicecall/unholdresp	GET	GET	11310	11310	service_call.go:414	Call.UnholdResp	calls.go:270			136865,652475		Cuộc gọi
