@@ -11,6 +11,26 @@
 - `get-last-seen` đối chiếu mốc đã đọc trên các thiết bị. Ứng dụng chỉ dùng `lastMsgId` của hội thoại đã hỏi, bỏ qua sự kiện hội thoại con. Khi khôi phục tab, ứng dụng chờ thao tác của người dùng và tin mới nhất xuất hiện trong cửa sổ có tiêu điểm trước khi ghi nhận đã đọc.
 - Phiên đồng bộ điện thoại được ghi checkpoint không chứa khóa riêng. Nếu ứng dụng bị văng hoặc bị tắt giữa chừng, lần mở lại sẽ dọn phiên V1/V2 cũ trên máy chủ, báo rõ phiên bị gián đoạn và đưa nút thử lại. Nếu dữ liệu đã ghi xong nhưng ACK chưa gửi, ứng dụng giữ riêng trạng thái **Hoàn tất đồng bộ** để gửi lại ACK mà không tải trùng.
 
+## Đối chiếu việc lưu dữ liệu và thử lại trên PC 26.12.20
+
+- Khi một yêu cầu nhiều hội thoại hết thời gian chờ gói, bản PC lọc phần chưa nhận trong `takeUndeliveredScopes` và dùng `rePrepare` trong `shared-worker`. Cấu hình `sync_re_prepare_max_rounds` nằm trong `sync_2_pc`, mặc định 0, tối đa 3. Bản Go chỉ lùi mốc sau khi gói đã được kiểm tra và ghi thành công. Với một đoạn đã nhận liên tục, PC hạ mốc kết thúc xuống trước đoạn đó và trừ số dòng đã dùng khỏi giới hạn truy vấn nếu có. Nếu phiên thử lại nhiều hội thoại đã nhận thêm dữ liệu nhưng vẫn thiếu gói, ứng dụng có thể tách phần còn thiếu để yêu cầu từng hội thoại. Khi thiếu bằng chứng, bản Go có thể tải lại phần trùng. Khóa hội thoại và mã tin ngăn ghi lặp. Phiên bị gián đoạn được đóng bằng WS 591 với lý do lỗi, trước khi WS 590 yêu cầu phần còn thiếu với mã phiên mới.
+- Khi điện thoại tạm nghỉ, `pauseBatchWait` và `resumeBatchWait` cho phép giữ thời gian chờ đã dùng. Mặc định `sync_keep_batch_wait_across_idle` bật. Thời gian chờ gói và thời gian đợi đánh thức được tính riêng. Trạng thái hoạt động lặp lại sau khi tiếp tục không tự kéo dài thời gian chờ gói.
+- Mỗi gói được ghi cùng mốc tiến độ trong một giao dịch SQLite. Nếu hết hạn giữa chừng thì các gói đã ghi vẫn xem được. Chỉ hiển thị thành công sau khi hoàn tất nhập và nhận xác nhận. Giới hạn dọn bộ nhớ đệm trước đây có thể bật cả khi người dùng chưa chọn. Bản mới mặc định giữ lịch sử và không dọn tin đã nhập từ điện thoại khi giới hạn bộ nhớ đệm đang bật. Người dùng vẫn có thể xóa cuộc trò chuyện. Những tin đã bị dọn trước đó chỉ lấy lại được nếu nguồn còn dữ liệu.
+- Theo `full_disk_check` mặc định của bản PC, ổ dưới 100 GiB báo đầy khi còn dưới 1%, ổ lớn hơn hoặc bằng 100 GiB khi còn dưới 1 GiB. Nếu đến ngưỡng này ứng dụng dừng trước khi ghi gói kế tiếp. Ngưỡng được đối chiếu ở các dòng 189813–189830, 190039–190040 và 794361–794370 của renderer đã định dạng.
+- `TestV2RetryAfterHundredUnterminatedBatches` mô phỏng 100 gói thiếu cờ kết thúc bằng dữ liệu thử, kiểm tra mốc thời gian, gói gửi muộn, dữ liệu còn lại và xác nhận cuối. `TestPhoneLargeImportResidentSDL` chạy khi bật `TEST_GPU=1` và `ZALOGO_STRESS_PHONE=1`. Bài này dùng cửa sổ ẩn, kho tạm, 435.454 tin mẫu và 1.024 tin đến sau đó. Khi mở lại cần đủ 436.478 tin. Thời gian đo gồm đọc cài đặt, đọc một trang, cập nhật hộp thoại và vẽ bằng SDL. Không đo mạng hoặc thời gian đóng gói trên điện thoại.
+
+### Đo khi ghi nhiều tin
+
+Ba lượt độc lập ngày 28-12-2026 dùng `a695176`, Windows, `GOWORK=off`, `GOMAXPROCS=4`, SDL phần mềm 1.100 × 800 và kho tạm mới mỗi lượt. Cả ba lần mở lại đều có đủ 436.478 tin. Thời gian giao diện chỉ tính một lần đọc cài đặt, lấy một trang lịch sử, cập nhật hộp thoại và vẽ, không bao gồm thời gian chờ sự kiện. Mẫu bộ nhớ riêng và bộ nhớ thường trú được lấy mỗi 250 ms. Chúng là giá trị cao nhất quan sát được trong tiến trình thử.
+
+| Lượt | Thời gian ghi và xử lý | Mẫu giao diện | Phân vị 95 | Chậm nhất | Bộ nhớ riêng | Bộ nhớ thường trú |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 27,39 giây | 394 | 10,3 ms | 20,7 ms | 78,4 MiB | 52,9 MiB |
+| 2 | 13,89 giây | 218 | 12,1 ms | 25,3 ms | 75,0 MiB | 49,9 MiB |
+| 3 | 13,23 giây | 207 | 10,6 ms | 14,2 ms | 76,1 MiB | 51,0 MiB |
+
+Trong lần chạy chung với bộ kiểm thử toàn ứng dụng, có một mẫu giao diện mất 210 ms. Các phép đo này dùng dữ liệu tổng hợp và không thể khẳng định độ trễ khi đang dùng tài khoản thật, tải tệp, giải mã gói hay xử lý nhiều sự kiện mạng cùng lúc.
+
 ## Đọc trạng thái đồng bộ điện thoại
 
 Mở **Cài đặt → Đồng bộ và sao lưu** để chọn **Tự động**, **V1** hoặc **V2**. Máy chủ có thể thay đổi thời hạn theo cấu hình tài khoản. Với V2, **mã 5** cho biết được bỏ qua bước xác nhận. **0 byte** nghĩa là PC chưa nhận được nội dung tệp. Chỉ từ hai thông tin đó chưa thể kết luận điện thoại đang đóng gói hay đã ngừng. Giao thức không báo phần trăm của bước này.
@@ -34,7 +54,7 @@ Khi chẩn đoán, hãy phân biệt ba trường hợp.
 - Đã có thông tin gói nhưng bước `download_chunk` trả HTTP 404. Máy chủ không tìm thấy tệp. V1 thử lại tối đa hai lần, mỗi lần cách 5 giây. Hết lượt cần yêu cầu gói mới. Lỗi này chưa đủ để xác định tệp bị thiếu vì nguyên nhân nào.
 - Đã nhận tệp và ghi lịch sử nhưng xác nhận cuối thất bại. Chọn **Hoàn tất đồng bộ** để gửi lại xác nhận, không nhập trùng tin.
 
-Khi chạy thử có chủ đích, có thể đặt `ZALOGO_SYNC_TRACE=1` cho riêng tiến trình trước khi mở app. Nhật ký nằm trong `%LOCALAPPDATA%\ZaloGo\sync-check-<PID>.log`, ghi tối đa 1.024 dòng trong 30 phút. Nó chỉ nhận các tên lệnh đã định, mã số, giai đoạn và bộ đếm. Không ghi nội dung hội thoại, cookie, đường dẫn tải hoặc mã phiên. Mặc định ứng dụng tắt chế độ này.
+Khi chạy thử có chủ đích, có thể đặt `ZALOGO_SYNC_TRACE=1` cho riêng tiến trình trước khi mở app. Nhật ký nằm trong `%LOCALAPPDATA%\ZaloGo\sync-check-<PID>.log`, ghi tối đa 4.096 dòng trong 30 phút và giảm tần suất ghi các bước lặp lại. Nó chỉ nhận các tên lệnh đã định, mã số, giai đoạn và bộ đếm. Không ghi nội dung hội thoại, cookie, đường dẫn tải hoặc mã phiên. Mặc định ứng dụng tắt chế độ này.
 
 ## Kiểm tra hiệu năng F5 trên Windows
 
@@ -81,7 +101,7 @@ Mẫu bộ nhớ thường trú và CPU lấy mỗi 75 ms, số lần thu gom t�
 | Hiện tượng | Nguyên nhân tìm được | Thay đổi trong bản này |
 | --- | --- | --- |
 | Điện thoại yêu cầu đồng bộ sau đăng nhập nhưng PC im lặng | Core không chuyển tiếp thời điểm của từng sự kiện. App không dùng yêu cầu `transfer_after_login` để khởi động hoặc hiển thị đồng bộ. | Core giữ thời điểm sự kiện. App kiểm tra đúng máy, chọn yêu cầu mới nhất còn hạn 10 phút và truyền khóa tạm vào yêu cầu V1 hoặc V2. Khi không lưu lịch sử, app giải thích điều kiện còn thiếu. |
-| Không thấy cách chọn V1 hoặc V2 | Nút đồng bộ đi thẳng vào chế độ tự chọn. | Vào **Cài đặt → Đồng bộ và sao lưu → Đồng bộ ngay** để chọn **Tự động**, **Đồng bộ V2** hoặc **Đồng bộ V1**. App kiểm tra quyền sử dụng từng giao thức theo cấu hình máy chủ. Có thể đổi phiên bản sau khi thất bại. |
+| Không thấy cách chọn V1 hoặc V2 | Nút đồng bộ đi thẳng vào chế độ tự chọn. | Vào **Cài đặt → Đồng bộ và sao lưu → Đồng bộ tin nhắn** để chọn **Tự động**, **Đồng bộ V2** hoặc **Đồng bộ V1**. App kiểm tra quyền sử dụng từng giao thức theo cấu hình máy chủ. Có thể đổi phiên bản sau khi thất bại. |
 | Khởi động lại mất dấu chưa đọc và mở nhóm không báo đã xem | Mốc đã nhận có thể mới hơn mốc đã xem. Một số sự kiện xóa dấu chỉ áp dụng cho hội thoại con. | Lưu số chưa đọc theo từng tài khoản. Đối chiếu các hội thoại chưa đọc trước, sau đó kiểm tra thêm tối đa 200 hội thoại gần đây. Chỉ gửi xác nhận khi tin khớp đã hiển thị và cài đặt riêng tư cho phép. |
 | Tin gửi sau bị báo đã xem | Thời điểm nhận biên nhận có thể muộn hơn thời điểm gửi tin tiếp theo. Thành viên nhóm có thể đọc đến các tin khác nhau. | Ưu tiên mã tin gốc, chỉ dùng thời gian khi thiếu mã tin. Lưu mốc riêng từng thành viên và loại biên nhận từ chính tài khoản. |
 | Bấm nhanh làm tách cửa sổ chat | Nhấp đúp vào dòng hội thoại từng kích hoạt cửa sổ riêng. | Nhấp đúp vẫn chọn hội thoại. Dùng **Mở cửa sổ riêng** hoặc **Ctrl+Shift+O** để tách. Cửa sổ chính hiện hai nút chuyển cửa sổ và không xác nhận đã xem khi tin nhắn nằm ở cửa sổ riêng. |

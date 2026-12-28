@@ -230,14 +230,14 @@ exact	all_search.go:2201	drawRecentSearchPane	text	Tìm gần đây	STR_RECENT_S
 exact	all_search.go:2212	drawRecentSearchPane	text	Không có tìm kiếm nào gần đây	STR_RECENT_SEARCH_EMPTY	""
 typography	all_search.go:2668	drawGlobalSearchResultsPane	text	Tìm số điện thoại	STR_LOOK_UP_PHONE	""
 review	app_lock.go:151	screenLockState.start	title	Zalo		""
-exact	app_lock.go:728	screenLockState.draw	text	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
-exact	app_lock.go:732	screenLockState.draw	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
-exact	app_lock.go:742	screenLockState.draw	text	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
-exact	app_lock.go:745	screenLockState.draw	text	Bạn có muốn đăng xuất khỏi Zalo?	STR_LOGOUT_CONFIRM	""
-exact	app_lock.go:754	screenLockState.draw	text	Xóa lịch sử trò chuyện khi đăng xuất	STR_LOGOUT_DEL_HISTORY	""
-review	app_lock.go:756	screenLockState.draw	text	Toàn bộ lịch sử đã lưu trên máy này sẽ bị xóa.		""
-exact	app_lock.go:761	screenLockState.draw	text	Không	STR_CANCEL_DISCARD,STR_CONFIRM_NO,STR_CONTACT_TAB_CANCEL_TEXT_RECALL_REQ,STR_LOGOUT_NO,STR_NO,STR_RMD_COMPOSE_CANCEL_CONFIRM_NO	EMO_81_NO_EMOJI,STR_BUTTON_POPUP_HIDDEN_4
-exact	app_lock.go:763	screenLockState.draw	text	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
+exact	app_lock.go:745	screenLockState.draw	text	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
+exact	app_lock.go:749	screenLockState.draw	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
+exact	app_lock.go:759	screenLockState.draw	text	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
+exact	app_lock.go:762	screenLockState.draw	text	Bạn có muốn đăng xuất khỏi Zalo?	STR_LOGOUT_CONFIRM	""
+exact	app_lock.go:771	screenLockState.draw	text	Xóa lịch sử trò chuyện khi đăng xuất	STR_LOGOUT_DEL_HISTORY	""
+review	app_lock.go:773	screenLockState.draw	text	Toàn bộ lịch sử đã lưu trên máy này sẽ bị xóa.		""
+exact	app_lock.go:778	screenLockState.draw	text	Không	STR_CANCEL_DISCARD,STR_CONFIRM_NO,STR_CONTACT_TAB_CANCEL_TEXT_RECALL_REQ,STR_LOGOUT_NO,STR_NO,STR_RMD_COMPOSE_CANCEL_CONFIRM_NO	EMO_81_NO_EMOJI,STR_BUTTON_POPUP_HIDDEN_4
+exact	app_lock.go:780	screenLockState.draw	text	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
 exact	auto_reply.go:570	populateAutoReplyRows	action	Chưa có tin trả lời tự động nào.	STR_AR_EMPTY_LIST_1	""
 review	auto_reply.go:593	populateAutoReplyRows	sheet	Tin nhắn trả lời tự động		""
 review	auto_reply.go:594	populateAutoReplyRows	action	Xem nội dung		""
@@ -626,11 +626,11 @@ exact	crop.go:338	chatCrop.toolbarButtons	label	Chia sẻ	STR_FORWARD,STR_FORWAR
 review	crop.go:338	chatCrop.toolbarButtons	tooltip	Chuyển tiếp ảnh tới người hoặc nhóm		""
 exact	crop.go:345	chatCrop.toolbarButtons	label	Xong		STR_FINISH
 review	crop.go:345	chatCrop.toolbarButtons	tooltip	Thêm vào tin nhắn		""
-review	desktop.go:2878	osIntegrationSettings	sheet	Tích hợp hệ thống		""
-review	desktop.go:2892	osIntegrationSettings	action	Đóng cửa sổ xuống khay hệ thống		""
-review	desktop.go:2900	osIntegrationSettings	action	Thông báo hệ điều hành		""
-exact	desktop.go:2913	osIntegrationSettings	action	Khởi động Zalo khi mở máy	STR_START_ZALO_WITH_OS	""
-exact	desktop.go:2946	osIntegrationSettings	action	Khóa màn hình Zalo		SET_SETTINGS_LOCK_ZALO
+review	desktop.go:2886	osIntegrationSettings	sheet	Tích hợp hệ thống		""
+review	desktop.go:2900	osIntegrationSettings	action	Đóng cửa sổ xuống khay hệ thống		""
+review	desktop.go:2908	osIntegrationSettings	action	Thông báo hệ điều hành		""
+exact	desktop.go:2921	osIntegrationSettings	action	Khởi động Zalo khi mở máy	STR_START_ZALO_WITH_OS	""
+exact	desktop.go:2954	osIntegrationSettings	action	Khóa màn hình Zalo		SET_SETTINGS_LOCK_ZALO
 review	emoji_panel.go:775	emojiPanel.switchModeWithGIFQuery	title	Nhãn dán		""
 exact	emoji_panel.go:776	emojiPanel.switchModeWithGIFQuery	hint	Tìm kiếm sticker	STR_SEARCH_STICKER	""
 exact	emoji_panel.go:786	emojiPanel.switchModeWithGIFQuery	title	GIF	STR_GIF_NO_BRACKET	STR_GIF_TAB
@@ -990,22 +990,22 @@ review	outbound_activity.go:519	sharingSettings	action	Chỉ áp dụng trên m�
 exact	outbox.go:909	network.pendingMenu	action	Gửi lại	STR_CONFIRM_SYNC_DB_MSG_STEP2_MB_GUIDE_RETRY,STR_RESEND,STR_RESEND_MSG,STR_REUPLOAD_MSG	""
 exact	outbox.go:925	network.pendingMenu	danger	Xóa	STR_CONFIRM_DELETE_STICKER_SET,STR_CONFIRM_YES,STR_DELETE,STR_DELETE_MSG,STR_REMOVE,STR_SEARCH_IN_CONV_CLEAR	STR_REJECT_FRIEND_REQUEST
 review	outbox.go:933	network.pendingMenu	action	Xem lý do lỗi		""
-exact	phone_transfer.go:2006	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-review	phone_transfer.go:2007	phoneTransferMenu	action	Chưa khả dụng		""
-exact	phone_transfer.go:2012	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-review	phone_transfer.go:2013	phoneTransferMenu	action	Không thể khởi tạo đồng bộ tin nhắn		""
-review	phone_transfer.go:2101	openPhoneTransferStatusSheet	action	Đang kiểm tra lần đồng bộ trước		""
-review	phone_transfer.go:2103	openPhoneTransferStatusSheet	action	Chưa kiểm tra được phiên cũ		""
-exact	phone_transfer.go:2104	openPhoneTransferStatusSheet	action	Kiểm tra lại	STR_DB_MIGRATION_PRE_CONDITION_SOLID_BTN_NORMAL	""
-exact	phone_transfer.go:2111	openPhoneTransferStatusSheet	action	Thu gọn	STR_COLLAPSE,STR_SYNC_DB_MINIMIZE_POPUP_SYNC_BUTTON,STR_VIEWLESS	""
-review	phone_transfer.go:2124	openPhoneTransferStatusSheet	action	Đã cập nhật tin nhắn, đang chờ hoàn tất		""
-review	phone_transfer.go:2125	openPhoneTransferStatusSheet	action	Hoàn tất đồng bộ		""
-review	phone_transfer.go:2162	openPhoneTransferStatusSheet	action	Đồng bộ từ điện thoại		""
-exact	phone_transfer.go:2163	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
-review	phone_transfer.go:2215	openPhoneTransferStatusSheet	action	Chọn phiên bản		""
-exact	phone_transfer.go:2217	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
-exact	phone_transfer.go:2224	openPhoneTransferStatusSheet	action	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-exact	phone_transfer.go:2228	openPhoneTransferStatusSheet	action	Sao lưu tin nhắn	STR_BACKUP_METHOD_SETTING_TITLE	""
+exact	phone_transfer.go:2040	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+review	phone_transfer.go:2041	phoneTransferMenu	action	Chưa khả dụng		""
+exact	phone_transfer.go:2046	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+review	phone_transfer.go:2047	phoneTransferMenu	action	Không thể khởi tạo đồng bộ tin nhắn		""
+review	phone_transfer.go:2135	openPhoneTransferStatusSheet	action	Đang kiểm tra lần đồng bộ trước		""
+review	phone_transfer.go:2137	openPhoneTransferStatusSheet	action	Chưa kiểm tra được phiên cũ		""
+exact	phone_transfer.go:2138	openPhoneTransferStatusSheet	action	Kiểm tra lại	STR_DB_MIGRATION_PRE_CONDITION_SOLID_BTN_NORMAL	""
+exact	phone_transfer.go:2145	openPhoneTransferStatusSheet	action	Thu gọn	STR_COLLAPSE,STR_SYNC_DB_MINIMIZE_POPUP_SYNC_BUTTON,STR_VIEWLESS	""
+review	phone_transfer.go:2158	openPhoneTransferStatusSheet	action	Đã cập nhật tin nhắn, đang chờ hoàn tất		""
+review	phone_transfer.go:2159	openPhoneTransferStatusSheet	action	Hoàn tất đồng bộ		""
+review	phone_transfer.go:2196	openPhoneTransferStatusSheet	action	Đồng bộ từ điện thoại		""
+exact	phone_transfer.go:2197	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
+review	phone_transfer.go:2249	openPhoneTransferStatusSheet	action	Chọn phiên bản		""
+exact	phone_transfer.go:2251	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
+exact	phone_transfer.go:2258	openPhoneTransferStatusSheet	action	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+exact	phone_transfer.go:2262	openPhoneTransferStatusSheet	action	Sao lưu tin nhắn	STR_BACKUP_METHOD_SETTING_TITLE	""
 review	photo_viewer.go:1475	photoViewer.runOCR	confirm	Trích xuất văn bản (OCR)		""
 review	photo_viewer.go:1478	photoViewer.runOCR	confirm	Trích xuất văn bản (OCR)		""
 review	photo_viewer.go:1493	photoViewer.runOCR	confirm	Trích xuất văn bản (OCR)		""
@@ -1344,35 +1344,35 @@ exact	social_ui.go:2195	socialDialog.drawAvatarCrop	text	Hủy	STR_AI_TRANS_CONS
 exact	social_ui.go:2202	socialDialog.drawAvatarCrop	text	Cập nhật	STR_BUTTON_ACCEPT_EDIT_POPUP_CREATE_CATALOG,STR_UPDATE	""
 review	social_ui.go:2258	socialDialog.drawMultiInviteResult	text	Đang thử mời lại…		""
 exact	social_ui.go:2269	socialDialog.drawMultiInviteResult	text	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
-exact	stickers.go:5624	stickerPanel.buildVisualModel	title	Gần đây	STR_GIF_RECENT,STR_RECENT,STR_STICKER_RECENT	STR_FILE_RECENT
-exact	stickers.go:5631	stickerPanel.buildVisualModel	title	Gần đây	STR_GIF_RECENT,STR_RECENT,STR_STICKER_RECENT	STR_FILE_RECENT
-review	stickers.go:5645	stickerPanel.buildVisualModel	title	Gợi ý cho bạn		""
-review	stickers.go:5652	stickerPanel.buildVisualModel	title	Gợi ý cho bạn		""
-review	stickers.go:6424	stickerPanel.draw	text	Không tải được nhãn dán		""
-review	stickers.go:6426	stickerPanel.draw	text	Đang tải nhãn dán…		""
-review	stickers.go:6432	stickerPanel.draw	text	Tải thêm sticker từ Sticker Store		""
-review	stickers.go:6615	stickerPanel.drawToolView	text	STICKER STORE		""
-exact	stickers.go:6616	stickerPanel.drawToolView	text	Quản lý Sticker	STR_STICKER_MANAGER	""
-review	stickers.go:6664	stickerPanel.drawToolView	text	NEW		""
-exact	stickers.go:6687	stickerPanel.drawToolView	text	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
-review	stickers.go:6716	stickerPanel.drawToolView	text	Chưa có bộ nhãn dán		""
-review	stickers.go:6783	stickerPanel.drawToolView	text	Chưa có bộ nhãn dán đã tải		""
-exact	stickers.go:6892	stickerPanel.click	confirm	Xóa bộ sticker	STR_REMOVE_STICKER_SET	""
-review	stickers.go:7258	openStickerPackPreview	sheet	Bộ nhãn dán		""
-review	stickers.go:7595	stickerPackPreviewPanel.draw	text	Đang tải bộ nhãn dán…		""
-review	stickers.go:7598	stickerPackPreviewPanel.draw	text	Chưa tải được nhãn dán		""
-review	stickers.go:7627	stickerPackPreviewPanel.draw	text	Đã thêm		""
-review	stickers.go:7630	stickerPackPreviewPanel.draw	text	Đang thêm…		""
-review	stickers.go:7637	stickerPackPreviewPanel.draw	text	Thêm bộ sticker		""
-typography	timeline.go:3138	blockPeerFromBanner	confirm	Chặn người này?	STR_BLOCK_USER	""
-review	timeline.go:3255	undoStrangerReqFromBanner	confirm	Hủy lời mời kết bạn?		""
-exact	timeline.go:3361	drawStrangerBannerCard	action	Chặn người này	STR_BLOCK_USER	""
-exact	timeline.go:3362	drawStrangerBannerCard	danger	Báo xấu	STR_REPORT_USER	""
-exact	timeline.go:3442	drawE2EEBannerCard	confirm	Mã hóa đầu cuối	STR_E2EE_GL_M2_2,STR_E2EE_GROUP_INIT_CHECKBOX_TITLE	""
-review	timeline.go:3692	drawExpandedPinDropdown	text	Xem bảng tin nhóm		""
-review	timeline.go:3986	groupView.drawChat	text	Không đọc được tin nhắn		""
+exact	stickers.go:5664	stickerPanel.buildVisualModel	title	Gần đây	STR_GIF_RECENT,STR_RECENT,STR_STICKER_RECENT	STR_FILE_RECENT
+exact	stickers.go:5671	stickerPanel.buildVisualModel	title	Gần đây	STR_GIF_RECENT,STR_RECENT,STR_STICKER_RECENT	STR_FILE_RECENT
+review	stickers.go:5685	stickerPanel.buildVisualModel	title	Gợi ý cho bạn		""
+review	stickers.go:5692	stickerPanel.buildVisualModel	title	Gợi ý cho bạn		""
+review	stickers.go:6446	stickerPanel.draw	text	Không tải được nhãn dán		""
+review	stickers.go:6448	stickerPanel.draw	text	Đang tải nhãn dán…		""
+review	stickers.go:6454	stickerPanel.draw	text	Tải thêm sticker từ Sticker Store		""
+review	stickers.go:6637	stickerPanel.drawToolView	text	STICKER STORE		""
+exact	stickers.go:6638	stickerPanel.drawToolView	text	Quản lý Sticker	STR_STICKER_MANAGER	""
+review	stickers.go:6686	stickerPanel.drawToolView	text	NEW		""
+exact	stickers.go:6709	stickerPanel.drawToolView	text	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
+review	stickers.go:6738	stickerPanel.drawToolView	text	Chưa có bộ nhãn dán		""
+review	stickers.go:6805	stickerPanel.drawToolView	text	Chưa có bộ nhãn dán đã tải		""
+exact	stickers.go:6914	stickerPanel.click	confirm	Xóa bộ sticker	STR_REMOVE_STICKER_SET	""
+review	stickers.go:7280	openStickerPackPreview	sheet	Bộ nhãn dán		""
+review	stickers.go:7603	stickerPackPreviewPanel.draw	text	Đang tải bộ nhãn dán…		""
+review	stickers.go:7606	stickerPackPreviewPanel.draw	text	Chưa tải được nhãn dán		""
+review	stickers.go:7635	stickerPackPreviewPanel.draw	text	Đã thêm		""
+review	stickers.go:7638	stickerPackPreviewPanel.draw	text	Đang thêm…		""
+review	stickers.go:7645	stickerPackPreviewPanel.draw	text	Thêm bộ sticker		""
+typography	timeline.go:3311	blockPeerFromBanner	confirm	Chặn người này?	STR_BLOCK_USER	""
+review	timeline.go:3428	undoStrangerReqFromBanner	confirm	Hủy lời mời kết bạn?		""
+exact	timeline.go:3534	drawStrangerBannerCard	action	Chặn người này	STR_BLOCK_USER	""
+exact	timeline.go:3535	drawStrangerBannerCard	danger	Báo xấu	STR_REPORT_USER	""
+exact	timeline.go:3615	drawE2EEBannerCard	confirm	Mã hóa đầu cuối	STR_E2EE_GL_M2_2,STR_E2EE_GROUP_INIT_CHECKBOX_TITLE	""
+review	timeline.go:3865	drawExpandedPinDropdown	text	Xem bảng tin nhóm		""
+review	timeline.go:4159	groupView.drawChat	text	Không đọc được tin nhắn		""
 review	todo_workspace.go:899	todoWorkspaceState.deleteTaskConfirmed	confirm	Xóa công việc?		""
 review	transfer_history.go:118	addHistoricalPhoneRow	sheet	Lần đồng bộ trước		""
 review	transfer_history.go:121	addHistoricalPhoneRow	action	Dữ liệu đã lưu trên máy		""
 review	transfer_trace.go:73	addTransferTraceButton	action	Sao chép chẩn đoán		""
-review	transfer_ui.go:209	addTransferCounters	action	Bước xảy ra lỗi		""
+review	transfer_ui.go:228	addTransferCounters	action	Bước xảy ra lỗi		""

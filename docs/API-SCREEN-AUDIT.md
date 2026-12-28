@@ -1,6 +1,6 @@
 # Kiểm tra từng màn hình với Zalo PC
 
-Rà soát ngày 28/12/2026 trên Windows. Bản tham chiếu là Zalo PC **26.12.20**, client 700. Đã đóng gói thử `9a6108c` và kiểm tra thêm xử lý đóng phiên ở `4a07b35` với core công khai `5e42865`, không dùng `go.work`. Bảng dưới phân biệt việc tìm thấy một lệnh, kiểm tra luồng bằng dữ liệu mẫu và quan sát trên tài khoản thật.
+Rà soát ngày 28/12/2026 trên Windows. Bản tham chiếu là Zalo PC **26.12.20**, client 700. Kiểm thử với core công khai `fe1618d`, tắt `go.work`. Bảng dưới phân biệt việc tìm thấy một lệnh, kiểm tra luồng bằng dữ liệu mẫu và quan sát trên tài khoản thật.
 
 ## Từ màn hình tới máy chủ
 
@@ -11,7 +11,7 @@ Rà soát ngày 28/12/2026 trên Windows. Bản tham chiếu là Zalo PC **26.12
 | Nơi gọi trong ứng dụng | 350 lời gọi có điểm tham chiếu trực tiếp, 34 qua hàm trung gian của core, 15 có ứng viên qua interface, 35 chưa nối được tới UI bằng phân tích tĩnh. Mỗi dòng ghi vị trí trong Go và JS. |
 | Chiều ngược lại | [35 đường dẫn riêng trong renderer](API-RENDERER-ONLY.tsv) gồm các phiên bản khác của API nhóm, đăng nhập, cập nhật phiên, tệp và hồ sơ. Cần kiểm tra điều kiện sử dụng từng nhánh trước khi kết luận thiếu tính năng. |
 | Chữ trên màn hình | [1.377 vị trí với 874 nhãn khác nhau](UI-LABELS.tsv). 693 khớp nguyên văn, 19 khác kiểu chữ hoặc dấu câu, 665 cần xem theo ngữ cảnh. Các câu ghép động, dữ liệu tài khoản và mức độ giống nhau về bố cục không đo được bằng phép so này. |
-| Kiểm thử đóng gói | Lượt `9a6108c` có 860 bài kiểm thử ứng dụng đạt và 9 bài bỏ qua. Lượt kiểm tra riêng sau khi sửa khôi phục có 80 bài đạt. Đã chạy kiểm thử nội bộ, kiểm tra tĩnh, tạo và kiểm tra gói Windows và Linux. |
+| Kiểm thử đóng gói | Lượt tích hợp có 890 bài đạt, gồm bài tải lớn bằng SDL, và 9 bài bỏ qua. Lượt kiểm tra riêng sau khi sửa phạm vi tải lại có 86 bài đạt. Hai lượt có bài trùng nhau. |
 | Tài khoản thật | Đã kiểm tra trạng thái đăng nhập ở hai ứng dụng. Bản Go đọc được hồ sơ, nhóm, bản xem trước, mốc đã xem và một trang lịch sử nhóm khớp bản xem trước. Từ điển và gợi ý sticker trả dữ liệu. Kiểm tra riêng cấu hình phiên bản 694/700 cho kết quả giống nhau về cờ và thời gian chờ trên tài khoản thử. |
 | Giới hạn | Chưa thực hiện xóa, rời nhóm, gửi tin hoặc gọi cho người khác trên tài khoản thật. Cần thiết bị nhận để đánh giá hình ảnh, âm thanh và nhiều màn hình vật lý. |
 
@@ -43,12 +43,16 @@ Sáu phương thức HTTP chưa xác nhận thuộc `/api/cm/pc/dl`, `/api/group
 | Xem một tin rồi nhận tin mới | Mốc đã xem của tin trước không đánh dấu tin sau. Chỉ gửi biên nhận khi cửa sổ thực sự có tiêu điểm và hiển thị tin cuối. | `TestReadOnlyAfterFocusedPresentation`, `outbound_activity.go`, `internal/inbox` |
 | Xóa cuộc trò chuyện | Xác nhận đúng tin cuối, giữ mốc xóa qua lần khởi động và lượt đồng bộ sau. Tin mới hơn vẫn hiển thị. | `TestDeleteConversationThroughConfirmationAndTransport`, `TestDeleteHistorySurvivesRestartAndDelayedPages`, `TestPhoneImportDoesNotRestoreClearedConversation` |
 | Rời nhóm, tham gia lại | Chỉ bỏ nhóm sau khi thành công, dọn cả cửa sổ riêng. Bỏ qua sự kiện cũ khi đã vào lại. Kiểm tra quyền tại lúc thực hiện. | `TestGroupLeaveFromPanelAndRestart`, `group_policy.go` |
+| Thanh tiêu đề và cửa sổ riêng | Vùng kéo tránh các nút thu nhỏ, phóng to, đóng và khóa. Bấm ô nhập hoặc sticker ở mép trái chỉ tác động cửa sổ riêng. Thanh tiêu đề chat Windows 32 px theo CSS 26.12.20. | `window_caption_test.go`, renderer dòng 135818–135829, 253307–253339, 917043–917136 |
+| Cuộn lịch sử | Tính theo pixel, giữ tin đang đọc khi có tin mới, tách con trỏ lịch sử giữa cửa sổ chính và cửa sổ riêng. | `wheel_scroll_test.go`, renderer dòng 22644–22657, 23704–23722 |
+| Sticker động | Phát tối đa năm vòng trong dải gợi ý, phát lại khi rê chuột hoặc chọn bằng bàn phím. Ngừng hẹn khung hình khi ẩn. | `sticker_suggestion_motion_test.go`, renderer dòng 31200–31226, 445510–445514, 445556–445568 |
 | Gõ nội dung | So cụm từ với từ điển, tôn trọng cấu hình, bỏ kết quả cũ, cuộn gợi ý. Gợi ý thành viên khi nhập @ tách khỏi đề xuất tự động. | `TestStickerSuggestionsRespectAccountTimingAndLimit`, `TestStickerSuggestionNarrowScrollAndSettings`, `TestComposerStickerSuggestionsSDL` |
 | Chia sẻ | Hộp chọn người nhận thuộc cửa sổ gửi, lọc người nhận không đủ điều kiện và giới hạn ghi chú theo byte UTF-8. Mở cửa sổ chat riêng là thao tác khác. | `forward_wire.go`, `multiwin_test.go` |
 | Tìm kiếm, danh bạ | Tôn trọng PIN của hội thoại ẩn, phân trang lời mời, phân biệt lời mời hết hạn và đang chờ. | `TestContactsPCInvitationPageStatusAndExpiry`, `all_search.go` |
 | Kho ảnh và tệp | Phân biệt kho cục bộ và máy chủ, xóa đúng hàng trong kho, không xóa tin nhắn tương ứng. | `TestLibraryServerMediaStoreAPIs`, `library.go` |
 | Bình chọn, nhắc hẹn, công việc | Tôn trọng ẩn danh và ẩn kết quả. Không tự bỏ phiếu khi thêm lựa chọn. Kiểm tra lại quyền ghim khi gửi. | `polls.go`, `shared_board.go`, `account_tasks.go` |
 | Chụp và gọi | Trả tiêu điểm cho cửa sổ nguồn sau khi chụp, xử lý hủy, phục hồi trạng thái mic khi nhả phím hoặc mất tiêu điểm. | `TestScreenshotPopoutReturnsOnlyToSourceWindow`, `TestScreenshotProtectedWindowsRestoredOnReadFailure`, `calls.go` |
+| Gián đoạn khi đang nhập | Kiểm tra thử lại gói V2 thiếu cờ kết thúc, dữ liệu trên đĩa sau khi mở lại, cách lưu khi máy sắp đầy và giao diện khi giao dịch ghi chưa xong. | `transfer_reprepare_test.go`, `transfer_storage_test.go`, `transfer_responsiveness_test.go` |
 | Đồng bộ V1, V2 và khôi phục | Ghi riêng kết quả mỗi bản, phân biệt đang chờ với đã tải và đã ghi, thử lại khi gặp lỗi tải tạm thời. | `TestV1PackageRetryMatchesDownloadPhase`, `TestV2BypassSurvivesActivityAndRestart`, `TestPhoneHistorySurvivesProtocolSwitchWithoutLiveSession` |
 
 ## Tạo lại bảng đối chiếu
