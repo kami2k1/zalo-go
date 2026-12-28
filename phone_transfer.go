@@ -2365,18 +2365,24 @@ func startPhoneTransferWithHint(mgr *PhoneTransferManager, mode TransferMode, so
 		finish := func() {
 			// Each imported chunk and its checkpoint commit together. A
 			// timeout or missing final ACK must not hide those durable rows.
+			showResult := func(refreshErr error) {
+				if refreshErr != nil {
+					notice("Đã lưu tin nhắn nhưng chưa cập nhật được danh sách hội thoại. Hãy thử tải lại.")
+				} else if err == nil {
+					notice("Đồng bộ tin nhắn thành công")
+				} else if !errors.Is(err, ErrTransferCancelled) && !errors.Is(err, context.Canceled) && snap.State != TransferCancelled {
+					notice(snap.StatusLabel)
+				}
+				if sheet != nil && sheet == transferStatusSheetRef {
+					openPhoneTransferStatusSheet(mgr)
+				}
+				wakeUI()
+			}
 			if err == nil || snap.ImportedMessages > 0 || snap.RecallsApplied > 0 {
-				n.refreshTransferredHistory()
+				n.refreshTransferredHistoryWithDone(showResult)
+				return
 			}
-			if err == nil {
-				notice("Đồng bộ tin nhắn thành công")
-			} else if !errors.Is(err, ErrTransferCancelled) && !errors.Is(err, context.Canceled) && snap.State != TransferCancelled {
-				notice(snap.StatusLabel)
-			}
-			if sheet != nil && sheet == transferStatusSheetRef {
-				openPhoneTransferStatusSheet(mgr)
-			}
-			wakeUI()
+			showResult(nil)
 		}
 		if n != nil && n.bgSyncActions != nil {
 			n.postTransferCompletion(finish)
