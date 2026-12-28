@@ -215,6 +215,20 @@ def desktop_calls(path, startup=None):
             if name != "_get" and not re.search(name + r'\([^)]*\)\{return \w+\.default\._get\(', lazy):
                 continue
             bind(match[1], "GET", transport[2], "startup@" + str(match.start()))
+    # The subtab path is interpolated into a URL. Match the same request
+    # variable and method without crossing a different route or transport.
+    for match in re.finditer(r'\basync\s+sendConversationBoxSeen\(\w+\)\s*\{\s*try\s*\{', lazy):
+        body = lazy[match.end():match.end()+750].split(";", 1)[0].split("}catch", 1)[0]
+        urls = list(ROUTE.finditer(body))
+        if len(urls) != 1 or urls[0][1] != "/api/subtab/seen":
+            continue
+        url = re.search(r'(\w+)\s*=\s*`\$\{\w+\}\$\{\s*$', body[:urls[0].start()])
+        send = CALL.search(body)
+        if not url or not send or send.start() < urls[0].end():
+            continue
+        args = re.match(r'\s*(\w+),\s*\w+,\s*\{[^{}]*\},\s*(\d{5})\s*[,)]', body[send.end():])
+        if args and args[1] == url[1]:
+            bind(urls[0][1], send[1].upper(), args[2], "startup@" + str(match.start()))
     return ids, methods, evidence, linked, locations
 
 
@@ -270,6 +284,26 @@ def write_other_routes(path, routes, ids, methods, evidence, linked):
                 writer.writerow([route, join(methods[route] | by_route[route]), join(ids[route]), join(evidence[route])])
 
 
+def write_bundle_routes(path, root, routes):
+    """Count files with the exact path, including lazy and worker chunks."""
+    if not root.is_dir():
+        raise ValueError("expected a directory of PC JS bundles")
+    counts = Counter()
+    files = sorted(root.rglob("*.js"))
+    if not files:
+        raise ValueError("no JavaScript files found in bundle directory")
+    literal = re.compile(r"/api/[\w./-]+")
+    for js in files:
+        hits = set(literal.findall(js.read_text(encoding="utf-8")))
+        counts.update(hits.intersection(routes))
+    with path.open("w", newline="", encoding="utf-8") as out:
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+        writer.writerow(["status", "route", "js_match_count"])
+        for route in sorted(routes):
+            writer.writerow(["PRESENT" if counts[route] else "MISSING", route, counts[route]])
+    return len(files), len(counts)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--core", type=Path, required=True)
@@ -278,6 +312,8 @@ def main():
     ap.add_argument("--out", type=Path, default=APP / "docs/API-CONTRACTS.tsv")
     ap.add_argument("--go-index", type=Path, help="Cached JSON from go run ./tools/apirefs")
     ap.add_argument("--other-routes", type=Path, help="Also list renderer literals with no exact Go route")
+    ap.add_argument("--bundle", type=Path, help="Directory of all JS chunks, including workers")
+    ap.add_argument("--route-check", type=Path, default=APP / "docs/API-ROUTE-CROSSCHECK.tsv")
     args = ap.parse_args()
     ids, methods, evidence, linked, locations = desktop_calls(args.renderer, args.startup)
     index = (args.go_index.read_bytes() if args.go_index else
@@ -299,6 +335,9 @@ def main():
                      file + ":" + str(line), name, join(refs.get("Direct") or []),
                      join(refs.get("Via") or []), join(refs.get("Possible") or []),
                      join(evidence.get(route, [])), join(locations[route, cmd]), screen(route, name)])
+    if args.bundle:
+        files, present = write_bundle_routes(args.route_check, args.bundle, routes)
+        print(f"{present}/{len(routes)} Go paths found across {files} JS files")
     if args.other_routes:
         write_other_routes(args.other_routes, routes, ids, methods, evidence, linked)
     with args.out.open("w", newline="", encoding="utf-8") as out:

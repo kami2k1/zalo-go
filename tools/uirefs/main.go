@@ -82,6 +82,12 @@ func read(file string, raw any) ([]ref, error) {
 		}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			switch x := n.(type) {
+			case *ast.ReturnStmt:
+				if label == "conversationTabLabels" {
+					for _, v := range x.Results {
+						add(label, "tab", v)
+					}
+				}
 			case *ast.CallExpr:
 				id := name(x.Fun)
 				if id == "remove" {

@@ -35,6 +35,30 @@ class AuditTests(unittest.TestCase):
                 self.assertEqual([r["route"] for r in csv.DictReader(src, delimiter="\t")],
                                  ["/api/demo/only-table", "/api/demo/unused"])
 
+    def test_subtab_method_binds_its_own_url(self):
+        with tempfile.TemporaryDirectory() as temp:
+            renderer, startup = Path(temp) / "a.js", Path(temp) / "b.js"
+            renderer.write_text('p="/api/subtab/seen";', encoding="utf-8")
+            for url_name, extra, match in [("addr", "", True), ("other", "", False),
+                                            ("addr", ";}catch(x){", False),
+                                            ("addr", ',p="/api/demo"', False)]:
+                startup.write_text('async sendConversationBoxSeen(x){try{const addr=`${host}${"/api/subtab/seen"}`'
+                                   + extra + ',r=await fake._post(' + url_name + ',body,{retry:0},12345,0);}',
+                                   encoding="utf-8")
+                _, _, _, linked, _ = audit.desktop_calls(renderer, startup)
+                self.assertEqual(linked["/api/subtab/seen", "12345"], {"POST"} if match else set())
+
+    def test_bundle_counts_distinct_files_not_substrings(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "lazy").mkdir()
+            (root / "main.js").write_text('"/api/demo";"/api/demo?x"', encoding="utf-8")
+            (root / "lazy" / "worker.js").write_text('"/api/demo2";"/api/demo/sub";', encoding="utf-8")
+            out = root / "routes.tsv"
+            self.assertEqual(audit.write_bundle_routes(out, root, {"/api/demo", "/api/other"}), (2, 1))
+            self.assertEqual(out.read_text(encoding="utf-8").splitlines()[1:],
+                             ["PRESENT\t/api/demo\t1", "MISSING\t/api/other\t0"])
+
     def test_go_call_ignores_tests_and_comments(self):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / "service.go"

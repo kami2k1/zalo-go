@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ast
 import csv
+import io
 import json
 import re
 import subprocess
@@ -53,6 +54,17 @@ def classify(refs, labels, used):
                text, ",".join(present), ",".join(sorted(set(keys) - set(present))))
 
 
+def write_labels(out, rows):
+    # A quoted empty last field keeps a complete TSV row without committing
+    # trailing whitespace. The column remains empty for existing CSV readers.
+    buf = io.StringIO(newline="")
+    tsv = csv.writer(buf, delimiter="\t", lineterminator="\n")
+    tsv.writerow(["classification", "go", "function", "role", "go_label",
+                  "keys_in_renderer_or_startup", "other_locale_keys"])
+    tsv.writerows(rows)
+    out.write(buf.getvalue().replace("\t\n", '\t""\n'))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--language", type=Path, required=True)
@@ -68,10 +80,7 @@ def main():
     refs = json.loads(subprocess.check_output(["go", "run", "./tools/uirefs"], cwd=ROOT))
     rows = list(classify(refs, labels, used))
     with args.out.open("w", newline="", encoding="utf-8") as out:
-        tsv = csv.writer(out, delimiter="\t", lineterminator="\n")
-        tsv.writerow(["classification", "go", "function", "role", "go_label",
-                      "keys_in_renderer_or_startup", "other_locale_keys"])
-        tsv.writerows(rows)
+        write_labels(out, rows)
     print(f"{len(labels)} translations, {len(rows)} literal UI locations, {len(set(r[4] for r in rows))} unique labels")
     print(Counter(row[0] for row in rows))
 

@@ -29,3 +29,15 @@ func buildIndex(){add("key", "internal", false)}`)
 		t.Fatalf("%+v %v", rows, err)
 	}
 }
+
+func TestTabLabelsIncludeBothLayouts(t *testing.T) {
+	rows, err := read("tabs.go", `package main
+func conversationTabLabels() (string,string) {
+	if split { return "Ưu tiên", "Khác" }
+	return "Tất cả", "Chưa đọc"
+}
+func networkLabels() (string,string) { return "debug", "ignored" }`)
+	if err != nil || len(rows) != 4 || rows[0].Kind != "tab" || rows[3].Text != "Chưa đọc" {
+		t.Fatalf("%+v %v", rows, err)
+	}
+}
