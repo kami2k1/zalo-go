@@ -14,6 +14,7 @@ type transferTraceEntry struct {
 }
 
 func (m *PhoneTransferManager) traceLocked(op, code string) {
+	phoneDiagnosticEvent(op, code)
 	const limit = 24
 	last := len(m.transferTrace) - 1
 	if last >= 0 && m.transferTrace[last].op == op && m.transferTrace[last].code == code {
@@ -56,6 +57,9 @@ func (m *PhoneTransferManager) transferReport() string {
 		fmt.Fprintf(&b, "wait_limit_ms=%d\n", s.WaitDeadlineMS-s.WaitStartedMS)
 	}
 	fmt.Fprintf(&b, "bytes=%d chunks=%d imported=%d", s.ReceivedBytes, s.ReceivedChunks, s.ImportedMessages)
+	if s.FailureStep != "" {
+		fmt.Fprintf(&b, "\nstep=%s", s.FailureStep)
+	}
 	if s.ErrorCode != TransferErrNone {
 		fmt.Fprintf(&b, "\nerror=%s", s.ErrorCode)
 	}

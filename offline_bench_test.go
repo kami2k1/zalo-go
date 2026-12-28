@@ -38,6 +38,17 @@ func BenchmarkOfflineReloadSDL(b *testing.B) {
 	benchmarkOfflineReload(b, true)
 }
 
+// Model a long-lived process with an additional 32 MiB of live data.
+// This is an explicit stress condition, not an estimate of real account size.
+func BenchmarkOfflineReloadResidentSDL(b *testing.B) {
+	resident := make([]byte, 32<<20)
+	for i := 0; i < len(resident); i += 4096 {
+		resident[i] = 1
+	}
+	BenchmarkOfflineReloadSDL(b)
+	runtime.KeepAlive(resident)
+}
+
 func benchmarkOfflineReload(b *testing.B, render bool) {
 	const groupsN, pages, size = 25, 10, 50
 	const count = groupsN * pages * size

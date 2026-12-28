@@ -57,6 +57,7 @@ func transferMillis(t time.Time) int64 {
 func (m *PhoneTransferManager) resetTransferTraceLocked() {
 	m.transferTrace = nil
 	m.requestErrorCode = 0
+	m.downloadRetry, m.downloadStatus = 0, 0
 	m.interruptedAtMS, m.disposePending = 0, false
 	m.resetTransferSignalsLocked()
 }

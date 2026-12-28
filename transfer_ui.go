@@ -89,6 +89,13 @@ func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, t
 	case TransferCancelling:
 		detail = "Đang dừng quá trình hiện tại"
 	}
+	if s.State == TransferReceiving && s.DownloadRetry > 0 {
+		title = fmt.Sprintf("Đang chờ tải lại gói · Lần %d/2", s.DownloadRetry)
+		detail = "Tự thử lại sau 5 giây"
+		if s.DownloadStatus > 0 {
+			detail = fmt.Sprintf("HTTP %d · Tự thử lại sau 5 giây", s.DownloadStatus)
+		}
+	}
 	var counts []string
 	if s.Mode == ModePCBackupUpload {
 		if s.TotalChunks > 0 {
@@ -106,7 +113,7 @@ func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, t
 			counts = append(counts, fmt.Sprintf("Đã cập nhật %d tin nhắn", s.ImportedMessages))
 		}
 	}
-	if len(counts) > 0 {
+	if len(counts) > 0 && s.DownloadRetry == 0 {
 		detail = strings.Join(counts, " · ")
 	}
 	if s.ProgressPercent > 0 {
@@ -181,6 +188,10 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 	} else if s.ReceivedBytes == 0 && s.ReceivedChunks == 0 && s.ImportedMessages == 0 {
 		count = "Chưa nhận được gói dữ liệu nào"
 		switch {
+		case s.DownloadRetry > 0:
+			count = "Đã có thông tin gói · Đang chờ tải lại"
+		case s.FailureStep == "download_chunk · HTTP 404":
+			count = "Máy chủ không tìm thấy gói tải xuống"
 		case s.LastControlEvent == "transfer_sync2/upload_batch" && s.ErrorCode == TransferErrPayloadInvalid:
 			count = "Đã nhận upload_batch nhưng dữ liệu không hợp lệ"
 		case s.LastControlEvent == "transfer_sync2/upload_batch" && s.LastControlCode != "":
@@ -194,6 +205,9 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 		}
 	}
 	d.add("Backup_24_Line", line, count, nil)
+	if s.State == TransferFailed && s.FailureStep != "" {
+		d.add("Info_24_Line", "Bước xảy ra lỗi", s.FailureStep, nil)
+	}
 	if s.WaitStartedMS > 0 && s.WaitDeadlineMS > s.WaitStartedMS {
 		window := s.WaitDeadlineMS - s.WaitStartedMS
 		if s.State == TransferWaitingConfirm || s.State == TransferReceiving {

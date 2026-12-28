@@ -43,6 +43,8 @@ func TestLivePhoneSyncFlagsReadOnly(t *testing.T) {
 	t.Logf("server sync flags: legacy_known=%t legacy_enabled=%t legacy_off=%t legacy_manual=%t legacy_first_login=%t v2_known=%t v2_enabled=%t v2_setting=%t v2_auto=%t",
 		flags.LegacyEnabledSet, flags.LegacyEnabled, flags.LegacyOffFeature, flags.LegacyManualEnabled, flags.LegacyFirstLoginEnabled,
 		flags.V2EnabledSet, flags.V2Enabled, flags.V2SettingEnabled, flags.V2AutoSyncEnabled)
+	t.Logf("V2 manual wait confirm_ms=%d batch_ms=%d idle_ms=%d max_pause_ms=%d batch_size=%d conversation_batch=%d", flags.V2ManualConfirmMS, flags.V2ManualBatchMS, flags.V2ManualWakeMS, flags.V2PausedMS, flags.V2TransferBatchSize, flags.V2ConversationBatchSize)
+	t.Logf("V2 manual ranges conversations=%d days=%d messages=%d days=%d", flags.V2ManualQuery.ConversationLimit, flags.V2ManualQuery.ConversationDays, flags.V2ManualQuery.MessagesPerConversation, flags.V2ManualQuery.MessageDays)
 	for _, source := range []phoneSyncSource{phoneSyncBanner, phoneSyncFirstLogin, phoneSyncSettings, phoneSyncManual} {
 		mode, err := configuredPhoneTransferMode(flags, source)
 		t.Logf("source=%d selected_mode=%q available=%t", source, mode, err == nil)
@@ -70,10 +72,10 @@ func TestLivePhoneSyncClientVersionComparisonReadOnly(t *testing.T) {
 	if saved.SelfID.IsEmpty() {
 		t.Fatal("saved session unavailable")
 	}
-	// The installed official 26.12.10 app reports client_version=699. Use an
+	// The 26.12.20 desktop renderer reports client_version=700. Use an
 	// in-memory copy for the comparison; do not migrate the saved session here.
 	cfg.SessionFile = ""
-	for _, version := range []int{saved.ZPWVersion, 699} {
+	for _, version := range []int{saved.ZPWVersion, 700} {
 		c, err := zalo.NewClient(cfg)
 		if err != nil {
 			t.Fatal("cannot create in-memory feature probe")
@@ -89,16 +91,15 @@ func TestLivePhoneSyncClientVersionComparisonReadOnly(t *testing.T) {
 		response, requestErr := c.Auth.GetServerInfo(ctx)
 		flags := c.PhoneSyncConfig()
 		logSyncFeaturePresence(t, "server-info", version, response)
-		loginResponse, loginErr := c.Auth.GetLoginInfo(ctx)
-		logSyncFeaturePresence(t, "login-info", version, loginResponse)
-		loginFlags := c.PhoneSyncConfig()
+		// Do not refresh login credentials or open another listener.
 		cancel()
 		_ = c.Close()
 		if requestErr != nil {
 			t.Fatalf("read-only feature comparison failed: version=%d category=%s", version, classifyAuthError(requestErr).Kind)
 		}
 		t.Logf("client_version=%d legacy_enabled=%t legacy_off=%t v2_enabled=%t v2_setting=%t", version, flags.LegacyEnabled, flags.LegacyOffFeature, flags.V2Enabled, flags.V2SettingEnabled)
-		t.Logf("after_login_info version=%d success=%t legacy_enabled=%t v2_enabled=%t v2_setting=%t", version, loginErr == nil, loginFlags.LegacyEnabled, loginFlags.V2Enabled, loginFlags.V2SettingEnabled)
+
+		t.Logf("version=%d connect_ms=%d receive_ms=%d wake_ms=%d batch_size=%d", version, flags.V2ManualConfirmMS, flags.V2ManualBatchMS, flags.V2ManualWakeMS, flags.V2TransferBatchSize)
 	}
 }
 

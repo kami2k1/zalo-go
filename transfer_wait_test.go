@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -507,5 +508,61 @@ func TestV2TransferErrorSupportsStringCodes(t *testing.T) {
 		default:
 			t.Fatal("missing mobile error for " + field)
 		}
+	}
+}
+
+func TestPhoneHistorySurvivesProtocolSwitchWithoutLiveSession(t *testing.T) {
+	testSocialState(t)
+	_, store, api, m, _ := openTestTransferSetup(t, "10001")
+	v2 := TransferCheckpoint{AccountID: "10001", Mode: ModePhoneTransferV2, SessionID: "private-session", PublicKey: "private-ephemeral", State: TransferFailed, LastErrorCode: TransferErrReceiveTimeout, LastSignal: "transfer_sync2/transfer_status", LastSignalCode: "5", LastSignalMS: 10000, BypassConfirmed: true, Confirmed: true, UpdatedAtMS: 14000}
+	m.finishRecovery(&v2, nil, false)
+	m.mu.Lock()
+	m.mode = ModePhoneTransferV1
+	m.state = TransferFailed
+	m.sessionID = "different"
+	m.errCode = TransferErrNetwork
+	m.errDetail = "download chunk 0 failed: https://private.invalid/?private-token"
+	v1 := m.buildCheckpointLocked()
+	m.mu.Unlock()
+	if v1.LastError != "download_chunk" || v1.PhoneResults[1] == nil {
+		t.Fatal("lost download stage or prior V2 result")
+	}
+	data, _ := json.Marshal(v1)
+	if strings.Contains(string(data), "private-") || strings.Contains(string(data), "https://") {
+		t.Fatal("error or old session leaked")
+	}
+	if err := store.WriteTransferCheckpoint(transferStatePrefKey, v1); err != nil {
+		t.Fatal(err)
+	}
+	restored := NewPhoneTransferManager(PhoneTransferConfig{SelfID: "10001", API: api, Store: store, StagingDir: t.TempDir(), Codec: DefaultTransferCodec{}, PCName: "TEST-PC", IMEI: "test-imei"})
+	if _, err := restored.RecoverOrphanedState(); err != nil {
+		t.Fatal(err)
+	}
+	openPhoneProtocolSheet(restored, phoneSyncSettings)
+	if sheet == nil || len(sheet.rows) != 5 || !strings.Contains(sheet.rows[3].title, "V1") || !strings.Contains(sheet.rows[4].title, "V2") {
+		t.Fatal("missing independent entries for both versions")
+	}
+	v1row, v2row := sheet.rows[3], sheet.rows[4]
+	v1row.pick()
+	if len(sheet.rows) < 3 || sheet.rows[2].detail != "download_chunk" {
+		t.Fatal("missing failure step")
+	}
+	v2row.pick()
+	if len(sheet.rows) < 3 || !strings.Contains(sheet.rows[2].detail, "mã 5") {
+		t.Fatal("lost earlier bypass status")
+	}
+	if api.callCount("WS:590")+api.callCount("WS:591")+api.callCount("WS:592") != 0 || restored.Snapshot().CanRetryAck {
+		t.Fatal("viewing diagnostics contacted mobile or armed an ACK")
+	}
+}
+
+func TestArchiveStatusReaderNeverInitializesMissingAccount(t *testing.T) {
+	root := t.TempDir()
+	if _, err := archiveIdentity(root, "10001", false); err == nil {
+		t.Fatal("missing identity initialized")
+	}
+	files, err := os.ReadDir(root)
+	if err != nil || len(files) != 0 {
+		t.Fatal("the read-only path wrote account files")
 	}
 }

@@ -402,7 +402,8 @@ type TransferImportReport struct {
 // TransferCheckpoint is durably persisted in the account's encrypted preferences
 // atomically alongside imported messages, enabling safe crash/error recovery.
 type TransferCheckpoint struct {
-	recoveryAttempted bool // transient, suppress repeat notices for a previously closed session
+	PhoneResults      [2]*phoneResultRecord `json:"phoneResults,omitempty"`
+	recoveryAttempted bool                  // transient, suppress repeat notices for a previously closed session
 	ReceivedBytes     int64
 	PriorChunks       int
 	LastSignal        string
@@ -455,9 +456,11 @@ type BackupUploadCheckpoint struct {
 
 // TransferSnapshot is an immutable UI/caller view of the state machine.
 type TransferSnapshot struct {
-	RecoveryPending bool
-	InterruptedAtMS int64
-	DisposePending  bool
+	DownloadRetry, DownloadStatus int
+	FailureStep                   string `json:"failureStep,omitempty"`
+	RecoveryPending               bool
+	InterruptedAtMS               int64
+	DisposePending                bool
 
 	Mode              TransferMode      `json:"mode"`
 	Domain            StorageDomain     `json:"domain"`
@@ -1600,7 +1603,7 @@ type PhoneTransferManager struct {
 	recoveryPending bool
 	recoveryChecked bool
 	recoveryFailed  bool
-	lastPhoneResult savedPhoneResult
+	phoneResults    [2]*phoneResultRecord
 	recoveryNotice  string
 	interruptedAtMS int64
 	disposePending  bool
@@ -1632,55 +1635,56 @@ type PhoneTransferManager struct {
 	uiRequestedMode      TransferMode
 
 	// Active runtime session state
-	mode                  TransferMode
-	domain                StorageDomain
-	state                 TransferState
-	sessionID             string
-	backupID              string
-	pubKeyEncoded         string
-	privKey               *rsa.PrivateKey
-	sessionAESKey         []byte
-	sync2IK               ZProtoKeyPair
-	sync2EK               ZProtoKeyPair
-	sync2SessionRec       []byte
-	sync2DBType           string
-	sync2USSIdx           int
-	sync2Engine           *ZProtoSyncEngine
-	mobileStatus          int
-	mobileIdle            bool
-	mobileConfirmed       bool
-	bypassConfirmed       bool
-	waitLimit             time.Time
-	waitBatch             time.Duration
-	waitPaused            time.Duration
-	waitChanged           chan struct{}
-	lastControlEvent      string
-	lastControlAt         time.Time
-	lastControlCode       string
-	waitStarted           time.Time
-	waitDeadline          time.Time
-	requestStarted        time.Time
-	crossDBPending        bool
-	transferTrace         []transferTraceEntry
-	requestErrorCode      int
-	bannerDismissed       bool
-	lastWakeAt            time.Time
-	wakePending           bool
-	waitIdleSeen          bool
-	totalChunks           int
-	receivedBytes         int64
-	chunkBytes, chunkSize int64
-	previousChunks        int
-	seenChunks            map[int]string // chunkIndex -> verified checksum
-	duplicateChunks       int
-	uploadedChunks        int
-	importedMessages      int
-	deduplicatedMsgs      int
-	recallsApplied        int
-	importedCommitted     bool
-	ackSent               bool
-	errCode               TransferErrorCode
-	errDetail             string
+	mode                          TransferMode
+	domain                        StorageDomain
+	state                         TransferState
+	sessionID                     string
+	backupID                      string
+	pubKeyEncoded                 string
+	privKey                       *rsa.PrivateKey
+	sessionAESKey                 []byte
+	sync2IK                       ZProtoKeyPair
+	sync2EK                       ZProtoKeyPair
+	sync2SessionRec               []byte
+	sync2DBType                   string
+	sync2USSIdx                   int
+	sync2Engine                   *ZProtoSyncEngine
+	mobileStatus                  int
+	mobileIdle                    bool
+	mobileConfirmed               bool
+	bypassConfirmed               bool
+	waitLimit                     time.Time
+	waitBatch                     time.Duration
+	waitPaused                    time.Duration
+	waitChanged                   chan struct{}
+	lastControlEvent              string
+	lastControlAt                 time.Time
+	lastControlCode               string
+	waitStarted                   time.Time
+	waitDeadline                  time.Time
+	requestStarted                time.Time
+	crossDBPending                bool
+	transferTrace                 []transferTraceEntry
+	requestErrorCode              int
+	downloadRetry, downloadStatus int
+	bannerDismissed               bool
+	lastWakeAt                    time.Time
+	wakePending                   bool
+	waitIdleSeen                  bool
+	totalChunks                   int
+	receivedBytes                 int64
+	chunkBytes, chunkSize         int64
+	previousChunks                int
+	seenChunks                    map[int]string // chunkIndex -> verified checksum
+	duplicateChunks               int
+	uploadedChunks                int
+	importedMessages              int
+	deduplicatedMsgs              int
+	recallsApplied                int
+	importedCommitted             bool
+	ackSent                       bool
+	errCode                       TransferErrorCode
+	errDetail                     string
 
 	activeCancel     context.CancelFunc
 	workerActive     bool // includes preparation, terminal callbacks, and deferred cleanup
@@ -2517,11 +2521,13 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 		WaitDeadlineMS:    transferMillis(m.waitDeadline),
 		CrossDBPending:    m.crossDBPending,
 		StatusLabel:       m.transferLabelLocked(),
-		ErrorCode:         m.errCode,
-		ErrorDetail:       m.errDetail,
-		CanStart:          !active && !m.workerActive && !m.cancelInProgress && !m.disposePending && m.state != TransferAckPending,
-		CanCancel:         active,
-		CanRetryAck:       !m.workerActive && !m.cancelInProgress && m.state == TransferAckPending && m.importedCommitted && !m.ackSent,
+		DownloadRetry:     m.downloadRetry, DownloadStatus: m.downloadStatus,
+		ErrorCode:   m.errCode,
+		ErrorDetail: m.errDetail,
+		FailureStep: transferFailureStep(m.errDetail),
+		CanStart:    !active && !m.workerActive && !m.cancelInProgress && !m.disposePending && m.state != TransferAckPending,
+		CanCancel:   active,
+		CanRetryAck: !m.workerActive && !m.cancelInProgress && m.state == TransferAckPending && m.importedCommitted && !m.ackSent,
 	}
 }
 
@@ -2637,6 +2643,7 @@ func (m *PhoneTransferManager) emitSnapshot() {
 	uiCb := m.uiListener
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
+	phoneDiagnosticSnapshot(snap)
 	if cb != nil {
 		cb(snap)
 	}
@@ -4572,9 +4579,9 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		m.transition(TransferReceiving)
 		cipherBytes := desc.InlineCipher
 		if len(cipherBytes) == 0 {
-			cipherBytes, err = m.downloadWithProgress(ctx, desc.URL)
+			cipherBytes, err = m.downloadPhonePackage(ctx, mode, desc.ChunkIndex, desc.URL)
 			if err != nil {
-				return &TransferError{Code: TransferErrNetwork, Message: fmt.Sprintf("download chunk %d failed", desc.ChunkIndex), Err: err}
+				return err
 			}
 		}
 		if len(cipherBytes) == 0 || len(cipherBytes) > MaxTransferPackageBytes {
@@ -5573,7 +5580,9 @@ func (m *PhoneTransferManager) buildCheckpointLocked() TransferCheckpoint {
 		AckSent:           m.ackSent,
 		UpdatedAtMS:       time.Now().UnixMilli(),
 		LastErrorCode:     m.errCode,
-		LastError:         m.errDetail,
+		// Never persist wrapped network errors containing signed download URLs.
+		LastError:    transferFailureStep(m.errDetail),
+		PhoneResults: m.phoneResults,
 	}
 }
 
@@ -5617,6 +5626,9 @@ func (m *PhoneTransferManager) finishTransferWorker() TransferSnapshot {
 	m.mu.Lock()
 	m.activeCancel = nil
 	m.workerActive = false
+	if phoneResultSlot(m.mode) >= 0 {
+		m.rememberPhoneResultLocked(m.buildCheckpointLocked())
+	}
 	snap := m.snapshotLocked()
 	m.mu.Unlock()
 	m.emitSnapshot()

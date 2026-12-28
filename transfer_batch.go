@@ -18,13 +18,20 @@ func (m *PhoneTransferManager) handleV2Batch(data json.RawMessage) {
 		FromDevice json.RawMessage `json:"fromDevice"`
 		BatchType  json.RawMessage `json:"batchType"`
 	}
-	if json.Unmarshal(data, &control) != nil || !isSyncFromMobileDevice(control.FromDevice) {
+	phoneDiagnosticEvent("batch_received", "")
+	if json.Unmarshal(data, &control) != nil {
+		phoneDiagnosticEvent("batch_invalid_envelope", "")
+		return
+	}
+	if !isSyncFromMobileDevice(control.FromDevice) {
+		phoneDiagnosticEvent("batch_other_device", "")
 		return
 	}
 	// The shared worker routes typed upload batches to their own syncId.
 	// A descriptor from an interrupted run must not confirm a newer session.
 	// The untyped legacy envelope has no such field.
 	if len(control.BatchType) != 0 && control.SyncID == "" {
+		phoneDiagnosticEvent("batch_no_session", "")
 		return
 	}
 	var meta struct {
@@ -39,6 +46,7 @@ func (m *PhoneTransferManager) handleV2Batch(data json.RawMessage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.matchesV2ControlLocked(control.SyncID) {
+		phoneDiagnosticEvent("batch_wrong_session", "")
 		return
 	}
 	invalid := func(reason string) {

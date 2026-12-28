@@ -216,20 +216,24 @@ END;`)
 	return err
 }
 
-func openArchive(root string, self model.ID) (*archive, error) {
+// archiveIdentity opens the account's existing protection context. A reader
+// must never initialize a missing account, key, database or schema.
+func archiveIdentity(root string, self model.ID, create bool) (*archive, error) {
 	if self.IsEmpty() || self == "0" {
 		return nil, errors.New("missing account")
 	}
 	account := sha256.Sum256([]byte("ZaloGo-v1/" + self.String()))
 	dir := filepath.Join(root, fmt.Sprintf("history-%x", account[:16]))
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
+	if create {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
 	}
 	keyPath := filepath.Join(dir, "history.key")
 	dbPath := filepath.Join(dir, "history.db")
 	key, err := os.ReadFile(keyPath)
 	codec := sessionProtection()
-	if errors.Is(err, os.ErrNotExist) {
+	if create && errors.Is(err, os.ErrNotExist) {
 		if _, e := os.Stat(dbPath); !errors.Is(e, os.ErrNotExist) {
 			return nil, errors.New("missing key for existing history")
 		}
@@ -279,6 +283,15 @@ func openArchive(root string, self model.ID) (*archive, error) {
 	if err != nil {
 		return nil, err
 	}
+	return &archive{owner: self, dir: dir, aead: aead, index: sha256.Sum256(key)}, nil
+}
+
+func openArchive(root string, self model.ID) (*archive, error) {
+	a, err := archiveIdentity(root, self, true)
+	if err != nil {
+		return nil, err
+	}
+	dbPath := filepath.Join(a.dir, "history.db")
 	f, err := os.OpenFile(dbPath, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, err
@@ -315,23 +328,16 @@ func openArchive(root string, self model.ID) (*archive, error) {
 		db.Close()
 		return nil, err
 	}
-	a := &archive{
-		owner:         self,
-		dir:           dir,
-		db:            db,
-		readDB:        readDB,
-		aead:          aead,
-		index:         sha256.Sum256(key),
-		queue:         make(chan record, 512),
-		wake:          make(chan struct{}, 1),
-		flushReq:      make(chan chan error),
-		done:          make(chan struct{}),
-		cursorMirror:  make(map[string]wsCursorRecord),
-		historyWindow: archiveHistoryCoalesce,
-		prefWindow:    archivePrefCoalesce,
-		pruneLimit:    archiveLimit,
-		pruneEvery:    archivePruneBatch,
-	}
+	a.db, a.readDB = db, readDB
+	a.queue = make(chan record, 512)
+	a.wake = make(chan struct{}, 1)
+	a.flushReq = make(chan chan error)
+	a.done = make(chan struct{})
+	a.cursorMirror = make(map[string]wsCursorRecord)
+	a.historyWindow = archiveHistoryCoalesce
+	a.prefWindow = archivePrefCoalesce
+	a.pruneLimit = archiveLimit
+	a.pruneEvery = archivePruneBatch
 	if err := a.verifyOrBindOwner(self); err != nil {
 		clear(a.index[:])
 		readDB.Close()

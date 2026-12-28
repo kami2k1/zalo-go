@@ -112,8 +112,11 @@ func main() {
 		return
 	}
 	runtime.LockOSThread()
-	debug.SetMemoryLimit(32 << 20)
-	debug.SetGCPercent(100)
+	// A fixed 32 MiB ceiling can sit below the live heap after login.
+	// Let the collector scale with retained data and honor operator overrides.
+	if _, set := os.LookupEnv("GOGC"); !set {
+		debug.SetGCPercent(60)
+	}
 	preview, bench, load, sampleMode, demo := opts.preview, opts.bench, opts.load, opts.sampleMode, opts.demo
 	live = opts.live
 	remember = opts.remember
@@ -129,6 +132,9 @@ func main() {
 		if lock != nil {
 			defer lock.Close()
 		}
+	}
+	if live {
+		startPhoneDiagnostics()
 	}
 	if opts.protocolURI != "" {
 		_ = desktopOS.enqueueProtocolURI(opts.protocolURI)

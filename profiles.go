@@ -11,7 +11,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,7 +129,6 @@ func loadProfile(ctx context.Context, c *zalo.Client, s *inbox.Store, out chan<-
 			s.SetFriendDetails(f.UID, cardName, phone, sanitizeProfileURL(f.Cover))
 		}
 		if len(friends) < 100 || prev == len(seen) {
-			debug.FreeOSMemory()
 			return
 		}
 		select {

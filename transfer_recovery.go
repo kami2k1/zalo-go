@@ -22,7 +22,7 @@ func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 		state = TransferAckPending
 	}
 	s := TransferSnapshot{
-		Mode: cp.Mode, State: state, ErrorCode: cp.LastErrorCode,
+		Mode: cp.Mode, State: state, ErrorCode: cp.LastErrorCode, FailureStep: transferFailureStep(cp.LastError),
 		StatusLabel:     transferStatusLabel(state, cp.LastErrorCode),
 		MobileConfirmed: m.mobileConfirmed, BypassConfirmed: m.bypassConfirmed, MobileStatus: m.mobileStatus,
 		LastControlEvent: m.lastControlEvent, LastControlCode: m.lastControlCode, LastControlAtMS: transferMillis(m.lastControlAt),
@@ -33,27 +33,21 @@ func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 
 func (m *PhoneTransferManager) addSavedPhoneResult(d *deskSheet, source phoneSyncSource) {
 	m.mu.Lock()
-	last := m.lastPhoneResult
+	records := m.phoneResults
 	current := m.snapshotLocked()
 	m.mu.Unlock()
-	if current.State == TransferCompleted || current.State == TransferFailed || current.State == TransferCancelled {
-		if current.Mode == ModePhoneTransferV1 || current.Mode == ModePhoneTransferV2 {
-			// If this is the live interrupted result, use the full recovery sheet.
-			d.add("Info_24_Line", "Lần đồng bộ gần nhất", current.StatusLabel, func() { openPhoneTransferStatusSheet(m) })
-			return
+	if (current.State == TransferCompleted || current.State == TransferFailed || current.State == TransferCancelled) && phoneResultSlot(current.Mode) >= 0 {
+		d.add("Info_24_Line", "Lần đồng bộ gần nhất · "+transferProtocol(current.Mode), current.StatusLabel, func() { openPhoneTransferStatusSheet(m) })
+		records[phoneResultSlot(current.Mode)] = nil
+	}
+	if records[0] == nil || records[1] != nil && records[1].UpdatedMS > records[0].UpdatedMS {
+		records[0], records[1] = records[1], records[0]
+	}
+	for _, r := range records {
+		if r != nil {
+			addHistoricalPhoneRow(d, m, source, r)
 		}
 	}
-	if last.updated <= 0 {
-		return
-	}
-	s := last.snapshot
-	title := "Lần trước · " + time.UnixMilli(last.updated).Format("02/01 15:04:05")
-	d.add("Info_24_Line", title, s.StatusLabel, func() {
-		detail := newSheet("Lần đồng bộ trước", func() { openPhoneProtocolSheet(m, source) })
-		detail.add("Info_24_Line", title, s.StatusLabel, nil)
-		addTransferCounters(detail, s)
-		detail.add("Info_24_Line", "Dữ liệu đã lưu trên máy", "Trạng thái tại lần ghi gần nhất của PC", nil)
-	})
 }
 
 // Reserve recovery before dispatching it. A second click, settings action or
@@ -80,8 +74,8 @@ func (m *PhoneTransferManager) finishRecovery(cp *TransferCheckpoint, err error,
 	m.recoveryPending = false
 	m.recoveryChecked = true
 	m.recoveryFailed = err != nil
-	if err == nil && cp != nil && (cp.Mode == ModePhoneTransferV1 || cp.Mode == ModePhoneTransferV2) {
-		m.lastPhoneResult = savedPhoneResultFrom(*cp)
+	if err == nil && cp != nil {
+		m.loadPhoneResultsLocked(*cp)
 	}
 	m.uiDirty = true
 	if alert {
