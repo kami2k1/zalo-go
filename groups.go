@@ -89,11 +89,31 @@ func (g *groupView) refresh() {
 	if g.rev == g.store.Revision() && g.summary != "" {
 		return
 	}
+	// Snapshot can reorder rows when a new message arrives. Preserve the
+	// conversation identity that is currently open instead of reusing its old
+	// numeric slot. Without this, an incoming message can make the visible chat
+	// jump to another conversation until the user opens it again.
+	var selectedID model.ID
+	if selected >= 0 && selected < len(g.rows) {
+		selectedID = g.rows[selected].ID
+	}
 	anchor := -1
 	if offset > 0 && offset/rowH < len(g.visible()) {
 		anchor = g.visible()[offset/rowH]
 	}
 	g.rows, g.order, g.rev = g.store.Snapshot(g.rows, g.order)
+	if selectedID != "" {
+		newSelected := -1
+		for i := range g.rows {
+			if g.rows[i].ID == selectedID {
+				newSelected = i
+				break
+			}
+		}
+		if newSelected >= 0 {
+			selected = newSelected
+		}
+	}
 	for i := len(people); i < len(g.rows); i++ {
 		name := "Nhóm chưa tải tên"
 		preview := ""

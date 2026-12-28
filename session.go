@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,18 +19,6 @@ import (
 
 	zalo "github.com/kami2k1/zalo-api"
 )
-
-func appDir() (string, error) {
-	dir := os.Getenv("LOCALAPPDATA")
-	if runtime.GOOS != "windows" || dir == "" {
-		var err error
-		dir, err = os.UserConfigDir()
-		if err != nil {
-			return "", err
-		}
-	}
-	return filepath.Join(dir, "ZaloGo"), nil
-}
 
 func clientConfig(remember bool) (zalo.Config, error) {
 	cfg := zalo.Config{DeviceName: "Zalo Go", HandlerWorkers: 1, SkipOldMessages: false, Output: io.Discard, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}

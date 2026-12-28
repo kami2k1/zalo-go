@@ -41,6 +41,27 @@ type launchOptions struct {
 	remember    bool
 	hidden      bool
 	protocolURI string
+	profile     string
+	dataDir     string
+}
+
+func launchFlagValue(args []string, name string) (string, error) {
+	for i, arg := range args {
+		if arg == name {
+			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" || strings.HasPrefix(args[i+1], "--") {
+				return "", fmt.Errorf("%s cần một giá trị", name)
+			}
+			return args[i+1], nil
+		}
+		if strings.HasPrefix(arg, name+"=") {
+			v := strings.TrimSpace(strings.TrimPrefix(arg, name+"="))
+			if v == "" {
+				return "", fmt.Errorf("%s cần một giá trị", name)
+			}
+			return v, nil
+		}
+	}
+	return "", nil
 }
 
 func parseLaunchArgs(args []string) (launchOptions, error) {
@@ -50,6 +71,19 @@ func parseLaunchArgs(args []string) (launchOptions, error) {
 		return o, nil
 	}
 	o.protocolURI = extractProtocolURI(args)
+	var err error
+	o.profile, err = launchFlagValue(args, "--profile")
+	if err != nil {
+		return o, err
+	}
+	o.profile, err = cleanProfileName(o.profile)
+	if err != nil {
+		return o, err
+	}
+	o.dataDir, err = launchFlagValue(args, "--data-dir")
+	if err != nil {
+		return o, err
+	}
 	first := ""
 	if len(args) > 0 {
 		first = args[0]
@@ -104,7 +138,7 @@ func handleSingleInstanceIPC(msg string) {
 func main() {
 	opts, err := parseLaunchArgs(os.Args[1:])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Usage: zalo-go [login|sample|demo|load|fixture|bench|preview] [--gpu]")
+		fmt.Fprintln(os.Stderr, "Usage: zalo-go [login|sample|demo|load|fixture|bench|preview] [--profile NAME] [--data-dir PATH]")
 		os.Exit(2)
 	}
 	if opts.version {
@@ -120,6 +154,8 @@ func main() {
 	preview, bench, load, sampleMode, demo := opts.preview, opts.bench, opts.load, opts.sampleMode, opts.demo
 	live = opts.live
 	remember = opts.remember
+	launchProfile = opts.profile
+	launchDataDir = opts.dataDir
 	if shouldUseSingleInstance(opts) {
 		fwd := strings.TrimSpace(opts.protocolURI)
 		if fwd == "" {

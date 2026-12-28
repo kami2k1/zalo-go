@@ -2189,7 +2189,7 @@ func (s *settingsModalState) drawTabSecurity(x, y, w, clipTop, clipBot int) int 
 
 func (s *settingsModalState) drawSecurityPasswordSubpage(x, y, w, clipTop, clipBot int) int {
 	p := theme
-	s.drawCardBox(x, y, w, 258)
+	s.drawCardBox(x, y, w, 326)
 	str(x+16, y+22, 13, "Mật khẩu hiện tại", p.fg, 0)
 	s.drawTextBox(rr(x+16, y+34, w-32, 34), "pwdCurrent", s.pwdCurrent, "Nhập mật khẩu hiện tại", true)
 	str(x+16, y+86, 13, "Mật khẩu mới", p.fg, 0)
@@ -2948,16 +2948,27 @@ func (s *settingsModalState) drawTabStorage(x, y, w, clipTop, clipBot int) int {
 		})
 	}
 
-	fill(x+16, y+208, w-32, 1, p.lightLine)
-	str(x+16, y+232, 14, "Dọn bộ nhớ đệm", p.fg, 0)
-	cleanR := rr(x+w-146, y+217, 130, 30)
+	moveR := rr(x+w-146, y+205, 130, 30)
+	moveBg := p.btnTonal
+	if s.isHover("sto:moveDir", moveR) {
+		moveBg = p.btnTonalHover
+	}
+	box(int(moveR.X), int(moveR.Y), int(moveR.W), int(moveR.H), 4, moveBg)
+	center(int(moveR.X+moveR.W/2), int(moveR.Y+moveR.H/2), 13, "Đổi thư mục", p.btnTonalFG, 1)
+	if y+238 > clipTop && y < clipBot {
+		s.addHit(moveR, "sto:moveDir", func() { openProfileDataLocationForm() })
+	}
+
+	fill(x+16, y+246, w-32, 1, p.lightLine)
+	str(x+16, y+270, 14, "Dọn bộ nhớ đệm", p.fg, 0)
+	cleanR := rr(x+w-146, y+255, 130, 30)
 	cleanBg := p.btnTonal
 	if s.isHover("sto:compact", cleanR) {
 		cleanBg = p.btnTonalHover
 	}
 	box(int(cleanR.X), int(cleanR.Y), int(cleanR.W), int(cleanR.H), 4, cleanBg)
 	center(int(cleanR.X+cleanR.W/2), int(cleanR.Y+cleanR.H/2), 13, "Dọn bộ nhớ đệm", p.btnTonalFG, 1)
-	if y+258 > clipTop && y < clipBot {
+	if y+314 > clipTop && y < clipBot {
 		s.addHit(cleanR, "sto:compact", func() {
 			if online == nil || online.archive == nil {
 				s.statusMsg = "Chưa có dữ liệu trên máy để dọn"
@@ -2980,7 +2991,7 @@ func (s *settingsModalState) drawTabStorage(x, y, w, clipTop, clipBot int) int {
 			}()
 		})
 	}
-	y += 276
+	y += 344
 
 	// Per-conversation Data & Export
 	y = s.drawCardHeader(x, y, w, "Dữ liệu trò chuyện", "Quản lý và xuất dữ liệu tin nhắn đã lưu trên máy.")
