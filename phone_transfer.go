@@ -409,6 +409,10 @@ type TransferCheckpoint struct {
 	LastSignal        string
 	LastSignalCode    string
 	LastSignalMS      int64
+	WaitStartedMS     int64 `json:"waitStartedMs,omitempty"`
+	WaitDeadlineMS    int64 `json:"waitDeadlineMs,omitempty"`
+	RequestErrorCode  int   `json:"requestErrorCode,omitempty"`
+	RequestStartedMS  int64 `json:"requestStartedMs,omitempty"`
 	Confirmed         bool
 	BypassConfirmed   bool
 	DisposePending    bool
@@ -461,6 +465,7 @@ type TransferSnapshot struct {
 	RecoveryPending               bool
 	InterruptedAtMS               int64
 	DisposePending                bool
+	DisposeExpired                bool
 
 	Mode              TransferMode      `json:"mode"`
 	Domain            StorageDomain     `json:"domain"`
@@ -1607,6 +1612,8 @@ type PhoneTransferManager struct {
 	recoveryNotice  string
 	interruptedAtMS int64
 	disposePending  bool
+	disposeExpired  bool
+	disposeReason   int // kept only during this process, like PC closedIds
 
 	mu                   sync.Mutex
 	selfID               model.ID
@@ -2011,7 +2018,7 @@ func phoneTransferMenu() {
 		online.recoverPhoneTransfer(mgr)
 		snap = mgr.Snapshot()
 	}
-	if snap.RecoveryPending || (isActiveTransferState(snap.State) || snap.CanRetryAck || snap.State == TransferCompleted || snap.State == TransferFailed) {
+	if snap.RecoveryPending || snap.DisposePending || (isActiveTransferState(snap.State) || snap.CanRetryAck || snap.State == TransferCompleted || snap.State == TransferFailed) {
 		openPhoneTransferStatusSheet(mgr)
 		return
 	}
@@ -2036,10 +2043,17 @@ func confirmPhoneTransferStop(mgr *PhoneTransferManager) {
 		bgBase := n.backgroundSyncContext()
 		go func() {
 			cancelCtx, stop := context.WithTimeout(bgBase, 10*time.Second)
-			_, _ = mgr.Cancel(cancelCtx, "user_cancel")
+			result, _ := mgr.Cancel(cancelCtx, "user_cancel")
 			stop()
 			mgr.SetBannerDismissed(true)
 			applyDone := func() {
+				if result.DisposePending {
+					notice("Đã dừng trên máy tính. Chưa xác nhận đóng phiên với máy chủ.")
+					if sheet != nil && sheet == transferStatusSheetRef {
+						openPhoneTransferStatusSheet(mgr)
+					}
+					return
+				}
 				notice(doneMsg)
 				if sheet != nil && sheet == transferStatusSheetRef {
 					dismissSheet()
@@ -2152,7 +2166,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 			dismissSheet()
 		})
 
-	case snap.State == TransferFailed:
+	case snap.State == TransferFailed || snap.DisposePending:
 		// Render friendly Vietnamese error ONCE — NEVER duplicate across both d.status and row detail!
 		errHeadline := "Đồng bộ không thành công"
 		retryAction := "Thử lại"
@@ -2167,7 +2181,9 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 			}
 			startBackgroundPhoneTransferFrom(mgr, requested, src)
 		}
-		if snap.Mode == ModePCBackupUpload {
+		if snap.State == TransferCancelled {
+			errHeadline = "Đã dừng trên máy tính"
+		} else if snap.Mode == ModePCBackupUpload {
 			errHeadline = "Sao lưu không thành công"
 			retryDetail = "Thử tạo lại bản sao lưu tin nhắn"
 			retryFn = func() { showBackupConfirmation(mgr) }
@@ -2178,13 +2194,15 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 		}
 		d.add("Warning_Circle_24_Line", errHeadline, snap.StatusLabel, nil)
 		addTransferCounters(d, snap)
-		if snap.ErrorCode == TransferErrInterrupted || snap.ErrorCode == TransferErrSessionClose {
+		if snap.DisposePending || snap.DisposeExpired || snap.ErrorCode == TransferErrInterrupted || snap.ErrorCode == TransferErrSessionClose {
 			title := "Lần đồng bộ trước"
 			if snap.InterruptedAtMS > 0 {
 				title += " · " + time.UnixMilli(snap.InterruptedAtMS).Format("02/01 15:04:05")
 			}
 			if snap.DisposePending {
 				d.add("icon-outline-sync", title, "Chưa xác nhận đóng phiên cũ · Kiểm tra lại", func() { online.recoverPhoneTransfer(mgr) })
+			} else if snap.DisposeExpired {
+				d.add("Info_24_Line", title, "Bản ghi đã hết hạn, không gửi lại lệnh đóng", nil)
 			} else {
 				d.add("Info_24_Line", title, "Máy chủ đã xác nhận đóng phiên cũ", nil)
 			}
@@ -2498,7 +2516,7 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 		AccountID:       m.selfID,
 		SessionID:       m.sessionID,
 		BackupID:        m.backupID,
-		InterruptedAtMS: m.interruptedAtMS, DisposePending: m.disposePending,
+		InterruptedAtMS: m.interruptedAtMS, DisposePending: m.disposePending, DisposeExpired: m.disposeExpired,
 		ProgressPercent: progress,
 		ReceivedBytes:   m.receivedBytes + m.chunkBytes,
 		ChunkBytes:      m.chunkBytes, ChunkSize: m.chunkSize,
@@ -2552,7 +2570,7 @@ func transferFriendlyError(code TransferErrorCode) string {
 	case TransferErrMobileLogout:
 		return "Tài khoản trên điện thoại đã đăng xuất trong quá trình đồng bộ"
 	case TransferErrPartial:
-		return "Đã đóng phiên V2. Hãy đồng bộ lại để tải phần còn thiếu."
+		return "Lần đồng bộ chưa hoàn tất. Hãy đồng bộ lại để tải phần còn thiếu."
 	case TransferErrServerRejected:
 		return "Máy chủ từ chối yêu cầu V2 (WS 590)"
 	case TransferErrSessionClose:
@@ -3740,6 +3758,9 @@ func (m *PhoneTransferManager) Cancel(ctx context.Context, reason string) (resul
 		reason = "user_cancel"
 	}
 	m.setStateLocked(TransferCancelled, TransferErrCancelled, reason)
+	if serverErr != nil && mode == ModePhoneTransferV2 && sessionID != "" && !m.importedCommitted {
+		m.markDisposePendingLocked(SyncDisposeUserCancel)
+	}
 	cp := m.buildCheckpointLocked()
 	m.mu.Unlock()
 	if m.store != nil {
@@ -3779,27 +3800,36 @@ func (m *PhoneTransferManager) recoverSavedTransfer(parent context.Context) (*Tr
 		return nil, &TransferError{Code: TransferErrAccountMismatch, Message: "saved transfer checkpoint belongs to another account", Err: ErrTransferAccountMismatch}
 	}
 	interrupted := isActiveTransferState(cp.State) && !cp.ImportedCommitted && !cp.AckSent
-	if (interrupted || cp.DisposePending) && (cp.Mode == ModePhoneTransferV1 || cp.Mode == ModePhoneTransferV2) {
-		ctx, cancel := context.WithTimeout(parent, 3*time.Second)
-		err := m.disposeOldTransfer(ctx, cp)
-		cancel()
-		cp.DisposePending = err != nil
-		cp.State = TransferFailed
-		if cp.LastErrorCode != TransferErrSessionClose {
+	if (interrupted || cp.DisposePending) && !cp.ImportedCommitted && !cp.AckSent && (cp.Mode == ModePhoneTransferV1 || cp.Mode == ModePhoneTransferV2) {
+		expired := staleV2Cleanup(cp, time.Now())
+		if expired {
+			cp.DisposePending = false
+		} else {
+			ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+			err := m.disposeOldTransfer(ctx, cp)
+			cancel()
+			cp.DisposePending = err != nil
+		}
+		// Preserve an actual timeout, download failure or cancellation when
+		// retrying a lost WS 591. Only unfinished runs are crash recoveries.
+		if interrupted || cp.LastErrorCode == TransferErrNone {
+			cp.State = TransferFailed
 			cp.LastErrorCode = TransferErrInterrupted
 			cp.LastError = "ứng dụng đã đóng giữa phiên đồng bộ"
-		} else if !cp.DisposePending {
+		} else if cp.LastErrorCode == TransferErrSessionClose && !cp.DisposePending {
 			cp.LastErrorCode = TransferErrPartial
-			cp.LastError = "đã đóng phiên đồng bộ chưa hoàn tất"
+			cp.LastError = "đã dừng đồng bộ chưa hoàn tất"
 		}
 		cp.recoveryAttempted = true
 		m.mu.Lock()
 		m.restoreTransferProgressLocked(cp)
 		m.uiRequestedMode = cp.Mode
 		m.interruptedAtMS = cp.UpdatedAtMS
-		m.disposePending = cp.DisposePending
-		m.setStateLocked(TransferFailed, cp.LastErrorCode, cp.LastError)
-		if cp.DisposePending {
+		m.disposePending, m.disposeExpired = cp.DisposePending, expired
+		m.setStateLocked(cp.State, cp.LastErrorCode, cp.LastError)
+		if expired {
+			m.traceLocked("old_session_expired", "")
+		} else if cp.DisposePending {
 			m.traceLocked("old_session_cleanup_failed", "")
 		} else {
 			m.traceLocked("old_session_closed", "")
@@ -5571,6 +5601,7 @@ func (m *PhoneTransferManager) buildCheckpointLocked() TransferCheckpoint {
 		TotalChunks:   m.totalChunks,
 		ReceivedBytes: m.receivedBytes + m.chunkBytes, PriorChunks: m.previousChunks,
 		LastSignal: m.lastControlEvent, LastSignalCode: m.lastControlCode, LastSignalMS: transferMillis(m.lastControlAt),
+		RequestStartedMS: transferMillis(m.requestStarted), WaitStartedMS: transferMillis(m.waitStarted), WaitDeadlineMS: transferMillis(m.waitDeadline), RequestErrorCode: m.requestErrorCode,
 		Confirmed: m.mobileConfirmed, BypassConfirmed: m.bypassConfirmed, DisposePending: m.disposePending,
 		ReceivedChunks:    seen,
 		ImportedMessages:  m.importedMessages,
@@ -5680,7 +5711,10 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 	cp := m.buildCheckpointLocked()
 	m.mu.Unlock()
 
-	if !alreadyCancelled && m.api != nil && (code == TransferErrCancelled || code == TransferErrConfirmTimeout || code == TransferErrReceiveTimeout || code == TransferErrV1Format || code == TransferErrChecksumMismatch || code == TransferErrAccountMismatch || code == TransferErrChunkConflict || code == TransferErrDecryptFailed || code == TransferErrImportRollback || code == TransferErrPayloadInvalid) {
+	// Once a V2 session is confirmed, failure to fetch its file also
+	// requires disposal. A rejected WS 590 has no accepted session.
+	downloadFailed := mode == ModePhoneTransferV2 && code == TransferErrNetwork && strings.HasPrefix(cp.LastError, "download_chunk")
+	if !alreadyCancelled && m.api != nil && (downloadFailed || code == TransferErrCancelled || code == TransferErrConfirmTimeout || code == TransferErrReceiveTimeout || code == TransferErrV1Format || code == TransferErrChecksumMismatch || code == TransferErrAccountMismatch || code == TransferErrChunkConflict || code == TransferErrDecryptFailed || code == TransferErrImportRollback || code == TransferErrPayloadInvalid) {
 		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		switch mode {
@@ -5696,13 +5730,20 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 			if code == TransferErrCancelled {
 				reason = SyncDisposeUserCancel
 			}
-			_ = m.disposeV2(abortCtx, sessionID, reason, "abort")
+			if closeErr := m.disposeV2(abortCtx, sessionID, reason, "abort"); closeErr != nil && sessionID != "" && !cp.ImportedCommitted {
+				m.mu.Lock()
+				m.markDisposePendingLocked(reason)
+				cp = m.buildCheckpointLocked()
+				m.mu.Unlock()
+			}
 		}
 	}
 	if sessionID != "" {
 		m.cleanupSessionStaging(sessionID)
 	}
-	if m.store != nil && mode != ModePCBackupUpload {
+	// Cancel owns the last write when the worker observed a concurrent
+	// cancellation. Its close result must not be overwritten by this worker.
+	if !alreadyCancelled && m.store != nil && mode != ModePCBackupUpload {
 		_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
 	}
 	m.emitSnapshot()

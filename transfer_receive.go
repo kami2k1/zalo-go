@@ -58,7 +58,7 @@ func (m *PhoneTransferManager) resetTransferTraceLocked() {
 	m.transferTrace = nil
 	m.requestErrorCode = 0
 	m.downloadRetry, m.downloadStatus = 0, 0
-	m.interruptedAtMS, m.disposePending = 0, false
+	m.interruptedAtMS, m.disposePending, m.disposeExpired, m.disposeReason = 0, false, false, SyncDisposeUserCancel
 	m.resetTransferSignalsLocked()
 }
 

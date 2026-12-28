@@ -56,7 +56,7 @@ func (m *PhoneTransferManager) transferReport() string {
 	if s.WaitDeadlineMS > s.WaitStartedMS && s.WaitStartedMS > 0 {
 		fmt.Fprintf(&b, "wait_limit_ms=%d\n", s.WaitDeadlineMS-s.WaitStartedMS)
 	}
-	fmt.Fprintf(&b, "bytes=%d chunks=%d imported=%d", s.ReceivedBytes, s.ReceivedChunks, s.ImportedMessages)
+	fmt.Fprintf(&b, "bytes=%d chunks=%d imported=%d committed=%t ack=%t", s.ReceivedBytes, s.ReceivedChunks, s.ImportedMessages, s.ImportedCommitted, s.AckSent)
 	if s.FailureStep != "" {
 		fmt.Fprintf(&b, "\nstep=%s", s.FailureStep)
 	}

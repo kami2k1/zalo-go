@@ -695,8 +695,8 @@ func testV2IntermediateSession(t *testing.T, reject bool) {
 			if disposals == 1 {
 				return nil, fmt.Errorf("connection interrupted")
 			}
-			if payload["data"].(map[string]any)["reason"] != SyncDisposeOutDated {
-				t.Fatal("expected cleanup of outdated session")
+			if payload["data"].(map[string]any)["reason"] != SyncDisposeSyncSuccess {
+				t.Fatal("expected the same-process retry to preserve the intermediate close reason")
 			}
 			return json.RawMessage(`{"err":0}`), nil
 		}

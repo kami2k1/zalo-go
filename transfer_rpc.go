@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
 	zalo "github.com/kami2k1/zalo-api"
 )
@@ -54,8 +53,7 @@ func (m *PhoneTransferManager) closeIntermediateSession(ctx context.Context, ses
 			return cancelled
 		}
 		// Do not advance the cursor or advertise a final ACK for a partial import.
-		m.disposePending = true
-		m.interruptedAtMS = time.Now().UnixMilli()
+		m.markDisposePendingLocked(SyncDisposeSyncSuccess)
 		m.mu.Unlock()
 		return &TransferError{Code: TransferErrSessionClose, Message: "intermediate session disposal failed", Err: err}
 	}
@@ -63,6 +61,9 @@ func (m *PhoneTransferManager) closeIntermediateSession(ctx context.Context, ses
 }
 
 func (m *PhoneTransferManager) transferLabelLocked() string {
+	if m.state == TransferFailed && m.errCode == TransferErrNetwork && transferFailureStep(m.errDetail) == "download_chunk · HTTP 404" {
+		return "Không tìm thấy tệp đồng bộ trên máy chủ. Hãy yêu cầu gói mới."
+	}
 	label := transferStatusLabel(m.state, m.errCode)
 	if m.state == TransferFailed && m.errCode == TransferErrServerRejected && m.requestErrorCode != 0 {
 		return fmt.Sprintf("%s · mã %d", label, m.requestErrorCode)

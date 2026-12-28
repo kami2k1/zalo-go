@@ -228,7 +228,7 @@ func TestLiveSavedTransferStatusReadOnly(t *testing.T) {
 		return
 	}
 	if cp.State == TransferFailed {
-		t.Logf("failure_class=%s step=%s", transferFriendlyError(cp.LastErrorCode), transferFailureStep(cp.LastError))
+		t.Logf("failure_class=%s step=%s", savedPhoneResultFrom(cp).snapshot.StatusLabel, transferFailureStep(cp.LastError))
 	}
 	signal, err := strconv.Atoi(cp.LastSignalCode)
 	if err != nil || signal < 0 || signal > 10 {

@@ -21,9 +21,12 @@ func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 	if cp.ImportedCommitted && !cp.AckSent {
 		state = TransferAckPending
 	}
+	m.setStateLocked(state, cp.LastErrorCode, transferFailureStep(cp.LastError))
 	s := TransferSnapshot{
 		Mode: cp.Mode, State: state, ErrorCode: cp.LastErrorCode, FailureStep: transferFailureStep(cp.LastError),
-		StatusLabel:     transferStatusLabel(state, cp.LastErrorCode),
+		StatusLabel:   m.transferLabelLocked(),
+		WaitStartedMS: transferMillis(m.waitStarted), WaitDeadlineMS: transferMillis(m.waitDeadline),
+		ImportedCommitted: cp.ImportedCommitted, AckSent: cp.AckSent,
 		MobileConfirmed: m.mobileConfirmed, BypassConfirmed: m.bypassConfirmed, MobileStatus: m.mobileStatus,
 		LastControlEvent: m.lastControlEvent, LastControlCode: m.lastControlCode, LastControlAtMS: transferMillis(m.lastControlAt),
 		ReceivedBytes: m.receivedBytes, ReceivedChunks: m.previousChunks + len(m.seenChunks), ImportedMessages: m.importedMessages,
@@ -119,12 +122,39 @@ func (n *network) recoverPhoneTransfer(m *PhoneTransferManager) {
 	})
 }
 
+// PC 26.12.20 shared-worker, storage.getLeftovers. A failed or crashed
+// request expires after 24 h. Imported messages waiting for an ACK are
+// handled separately and never age out via this rule.
+func staleV2Cleanup(cp TransferCheckpoint, now time.Time) bool {
+	if cp.Mode != ModePhoneTransferV2 || cp.ImportedCommitted || cp.AckSent {
+		return false
+	}
+	saved := cp.RequestStartedMS
+	if saved <= 0 {
+		saved = cp.UpdatedAtMS
+	}
+	return saved <= 0 || now.UnixMilli()-saved >= (24*time.Hour).Milliseconds()
+}
+
+func (m *PhoneTransferManager) markDisposePendingLocked(reason int) {
+	m.disposePending, m.disposeReason = true, reason
+	m.interruptedAtMS = time.Now().UnixMilli()
+}
+
 func (m *PhoneTransferManager) disposeOldTransfer(ctx context.Context, cp TransferCheckpoint) error {
 	if m.api == nil {
 		return ErrTransferPipelineIncomplete
 	}
 	if cp.Mode == ModePhoneTransferV2 {
-		return m.disposeV2(ctx, cp.SessionID, SyncDisposeOutDated, "outdated")
+		// PC stores the reason only in memory. Leftovers restored from disk
+		// default to UserCancel. Never acknowledge an unfinished import.
+		m.mu.Lock()
+		reason := SyncDisposeUserCancel
+		if m.disposePending && m.sessionID == cp.SessionID {
+			reason = m.disposeReason
+		}
+		m.mu.Unlock()
+		return m.disposeV2(ctx, cp.SessionID, reason, "cleanup")
 	}
 	if cp.PublicKey == "" {
 		return ErrTransferPipelineIncomplete
@@ -135,6 +165,20 @@ func (m *PhoneTransferManager) disposeOldTransfer(ctx context.Context, cp Transf
 }
 
 func (m *PhoneTransferManager) restoreTransferProgressLocked(cp TransferCheckpoint) {
+	// Keep terminal diagnostics separate from the live timer and event channels.
+	// A retry may restore a different version or an older checkpoint with no signals.
+	m.resetTransferSignalsLocked()
+	m.mobileStatus = 0
+	m.mobileIdle = false
+	m.requestErrorCode = cp.RequestErrorCode
+	if cp.RequestStartedMS > 0 {
+		m.requestStarted = time.UnixMilli(cp.RequestStartedMS)
+	}
+	if cp.State == TransferFailed && (cp.LastErrorCode == TransferErrConfirmTimeout || cp.LastErrorCode == TransferErrReceiveTimeout) &&
+		cp.WaitStartedMS > 0 && cp.WaitDeadlineMS > cp.WaitStartedMS && cp.WaitDeadlineMS-cp.WaitStartedMS <= int64((24*time.Hour)/time.Millisecond) {
+		m.waitStarted = time.UnixMilli(cp.WaitStartedMS)
+		m.waitDeadline = time.UnixMilli(cp.WaitDeadlineMS)
+	}
 	m.mode, m.sessionID, m.pubKeyEncoded = cp.Mode, cp.SessionID, cp.PublicKey
 	m.totalChunks, m.seenChunks = cp.TotalChunks, cp.ReceivedChunks
 	m.receivedBytes, m.previousChunks, m.chunkBytes = cp.ReceivedBytes, cp.PriorChunks, 0

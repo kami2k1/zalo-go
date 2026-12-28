@@ -72,14 +72,14 @@ func phoneDiagnosticEvent(op, code string) {
 		_, tail, _ := strings.Cut(op, " · ")
 		kind, _, _ := strings.Cut(tail, " · ")
 		switch kind {
-		case "request_sync", "wake_up_mobile", "rejected", "cancelled", "timeout", "error", "server_ack", "abort", "outdated", "intermediate", "complete", "success":
+		case "request_sync", "wake_up_mobile", "rejected", "cancelled", "timeout", "error", "server_ack", "abort", "cleanup", "outdated", "intermediate", "complete", "completed", "cancel", "success":
 			name += " " + kind
 		}
 	case "syncmsgmb/user_confirm", "syncmsgmb/syncmsg_info", "syncmsgmb/transfer_error",
 		"transfer_sync2/transfer_status", "transfer_sync2/upload_batch", "transfer_sync2/transfer_error",
 		"download_chunk", "upload_batch", "wait_confirm", "wait_data", "pull_mobile_msg", "get_crossdb",
 		"cancel_pull_mobile_msg", "delete_mobile_snapshot", "confirm_sync_msg",
-		"old_session_cleanup_failed", "old_session_closed", "batch_invalid_envelope", "batch_wrong_session", "batch_no_session", "batch_other_device", "batch_received":
+		"old_session_cleanup_failed", "old_session_closed", "old_session_expired", "batch_invalid_envelope", "batch_wrong_session", "batch_no_session", "batch_other_device", "batch_received":
 	default:
 		return
 	}

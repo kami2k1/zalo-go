@@ -82,7 +82,7 @@ func TestRecoverOrphanedActiveV2SessionDisposesAndShowsRetry(t *testing.T) {
 	if api.callCount("WS:591") != 1 {
 		t.Fatalf("expected one stale-session dispose, calls=%v", api.calls)
 	}
-	if d, ok := api.wsCalls[0].payload["data"].(map[string]any); !ok || d["reason"] != SyncDisposeOutDated || d["syncId"] != "crashed-sync-v2" {
+	if d, ok := api.wsCalls[0].payload["data"].(map[string]any); !ok || d["reason"] != SyncDisposeUserCancel || d["syncId"] != "crashed-sync-v2" {
 		t.Fatalf("wrong stale-session dispose payload: %+v", api.wsCalls[0].payload)
 	}
 }
@@ -281,7 +281,7 @@ func TestStartupRecoveryIsAsyncRetainsFailedCleanupAndCanRetry(t *testing.T) {
 	_, store, api, m, _ := openTestTransferSetup(t, "10001")
 	cp := TransferCheckpoint{SessionID: "sensitive-session", AccountID: "10001", Mode: ModePhoneTransferV2, State: TransferReceiving,
 		ReceivedBytes: 159, ReceivedChunks: map[int]string{0: "sensitive-tag"}, Confirmed: true,
-		LastSignal: "transfer_sync2/transfer_status", LastSignalCode: "5", LastSignalMS: 14057, UpdatedAtMS: 15001}
+		LastSignal: "transfer_sync2/transfer_status", LastSignalCode: "5", LastSignalMS: 14057, UpdatedAtMS: time.Now().UnixMilli()}
 	if err := store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestStartupRecoveryIsAsyncRetainsFailedCleanupAndCanRetry(t *testing.T) {
 	close(release)
 	n.wg.Wait()
 	snap := m.Snapshot()
-	if snap.State != TransferFailed || !snap.DisposePending || snap.InterruptedAtMS != 15001 || snap.ReceivedBytes != 159 || snap.ReceivedChunks != 1 || snap.LastControlCode != "5" || !snap.MobileConfirmed {
+	if snap.State != TransferFailed || !snap.DisposePending || snap.InterruptedAtMS != cp.UpdatedAtMS || snap.ReceivedBytes != 159 || snap.ReceivedChunks != 1 || snap.LastControlCode != "5" || !snap.MobileConfirmed {
 		t.Fatalf("lost saved state %+v", snap)
 	}
 	if strings.Contains(m.transferReport(), "sensitive-") || !strings.Contains(m.transferReport(), "cleanup_pending=true") {
@@ -564,5 +564,132 @@ func TestArchiveStatusReaderNeverInitializesMissingAccount(t *testing.T) {
 	files, err := os.ReadDir(root)
 	if err != nil || len(files) != 0 {
 		t.Fatal("the read-only path wrote account files")
+	}
+}
+
+func TestV2CleanupAgeNeverExpiresCommittedACK(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name               string
+		age                time.Duration
+		committed, expired bool
+	}{
+		{"fresh", 23 * time.Hour, false, false},
+		{"exactly a day", 24 * time.Hour, false, true},
+		{"committed before crash", 3 * 24 * time.Hour, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, store, api, m, _ := openTestTransferSetup(t, "10001")
+			cp := TransferCheckpoint{Mode: ModePhoneTransferV2, State: TransferReceiving, AccountID: "10001",
+				SessionID: "fixture", RequestStartedMS: now.Add(-c.age).UnixMilli(), UpdatedAtMS: now.UnixMilli(), ImportedCommitted: c.committed}
+			if staleV2Cleanup(cp, now) != c.expired {
+				t.Fatal("wrong cleanup lifetime")
+			}
+			if err := store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+				t.Fatal(err)
+			}
+			recovered, err := m.RecoverOrphanedState()
+			if err != nil || recovered == nil {
+				t.Fatalf("recovery: %v", err)
+			}
+			s := m.Snapshot()
+			if c.committed {
+				if !s.CanRetryAck || s.CanStart || s.DisposeExpired || api.callCount("WS:591") != 0 {
+					t.Fatal("committed import lost ACK or disposed")
+				}
+				return
+			}
+			if !s.CanStart || s.DisposePending || s.DisposeExpired != c.expired || (api.callCount("WS:591") == 1) == c.expired {
+				t.Fatal("wrong orphan cleanup")
+			}
+			if c.expired {
+				if !strings.Contains(m.transferReport(), "old_session_expired") || strings.Contains(m.transferReport(), "old_session_closed") {
+					t.Fatal("unconfirmed cleanup shown as accepted")
+				}
+				if _, err := m.RecoverOrphanedState(); err != nil || api.callCount("WS:591") != 0 {
+					t.Fatal("expired session was sent again")
+				}
+			}
+		})
+	}
+}
+
+func TestV2FailedDisposalPreservesOriginalResult(t *testing.T) {
+	for _, reason := range []string{"timeout", "download", "cancel"} {
+		t.Run(reason, func(t *testing.T) {
+			_, store, api, m, _ := openTestTransferSetup(t, "10001")
+			m.sessionID, m.mode, m.state = "test-session", ModePhoneTransferV2, TransferReceiving
+			m.requestStarted = time.Now().Add(-40 * time.Second)
+			m.mobileConfirmed, m.bypassConfirmed = true, true
+			m.lastControlEvent, m.lastControlCode = "transfer_sync2/transfer_status", "5"
+			m.lastControlAt = time.Now().Add(-30 * time.Second)
+			api.onSendWS = func(cmd uint16, p map[string]any) (json.RawMessage, error) { return nil, errors.New("connection lost") }
+			want := TransferErrReceiveTimeout
+			wantReason := SyncDisposeError
+			switch reason {
+			case "timeout":
+				m.waitStarted = m.lastControlAt
+				m.waitDeadline = m.waitStarted.Add(30 * time.Second)
+				_, _ = m.abortWithError(t.Context(), transferWaitError(t.Context(), false))
+			case "download":
+				want = TransferErrNetwork
+				_, _ = m.abortWithError(t.Context(), &TransferError{Code: want, Message: "download chunk 0 failed", Err: testFileHTTPError(404)})
+			case "cancel":
+				want, wantReason = TransferErrCancelled, SyncDisposeUserCancel
+				_, _ = m.Cancel(t.Context(), "user_cancel")
+			}
+			s := m.Snapshot()
+			if s.ErrorCode != want || !s.DisposePending || s.CanStart || api.callCount("WS:591") != 1 {
+				t.Fatalf("lost failed close: %+v", s)
+			}
+			var cp TransferCheckpoint
+			if err := store.ReadTransferCheckpoint(transferStatePrefKey, &cp); err != nil || !cp.DisposePending || cp.LastErrorCode != want {
+				t.Fatalf("invalid saved close %v", err)
+			}
+			if reason == "download" && (strings.Contains(s.StatusLabel, "kết nối mạng") || !strings.Contains(s.StatusLabel, "tệp") || strings.Contains(cp.LastError, "private")) {
+				t.Fatal("404 misclassified or untrusted URL persisted")
+			}
+			api.onSendWS = nil
+			got, err := m.RecoverOrphanedState()
+			if err != nil || got == nil || got.DisposePending || got.LastErrorCode != want || !m.Snapshot().CanStart || api.callCount("WS:591") != 2 {
+				t.Fatalf("retry lost fault %v %+v", err, got)
+			}
+			if api.wsCalls[1].payload["data"].(map[string]any)["reason"] != wantReason {
+				t.Fatal("same-process retry lost close reason")
+			}
+			h := summaryOfPhoneResult(*got)
+			if h == nil {
+				t.Fatal("missing history")
+			}
+			last := h.saved().snapshot
+			if last.ErrorCode != want || last.StatusLabel != s.StatusLabel || last.LastControlCode != "5" || last.CanRetryAck || last.CanCancel {
+				t.Fatalf("history lost diagnostics: %+v", last)
+			}
+			if reason == "timeout" && (last.WaitDeadlineMS-last.WaitStartedMS != 30000 || isActiveTransferState(last.State)) {
+				t.Fatal("lost 30 second timeout after retry")
+			}
+		})
+	}
+}
+
+func TestHistoricalSyncErrorHasNoActiveTimer(t *testing.T) {
+	cp := TransferCheckpoint{Mode: ModePhoneTransferV2, State: TransferFailed, UpdatedAtMS: 55000, LastErrorCode: TransferErrReceiveTimeout,
+		WaitStartedMS: 25000, WaitDeadlineMS: 55000, LastSignal: "transfer_sync2/transfer_status", LastSignalCode: "5", Confirmed: true}
+	s := summaryOfPhoneResult(cp).saved().snapshot
+	d := &deskSheet{}
+	addTransferCounters(d, s)
+	if len(d.rows) != 3 || d.rows[1].title != "Đã chờ 00:30" || !strings.Contains(d.rows[1].detail, "upload_batch") || !strings.Contains(d.rows[2].detail, "mã 5") {
+		t.Fatal("saved timeout is not inspectable")
+	}
+	cp.LastErrorCode = TransferErrServerRejected
+	cp.RequestErrorCode = 211
+	s = summaryOfPhoneResult(cp).saved().snapshot
+	if !strings.Contains(s.StatusLabel, "211") || s.WaitDeadlineMS != 0 {
+		t.Fatal("missing RPC code or stale timer")
+	}
+	cp.LastErrorCode = TransferErrReceiveTimeout
+	cp.WaitStartedMS, cp.WaitDeadlineMS = 12, 11
+	if summaryOfPhoneResult(cp).saved().snapshot.WaitDeadlineMS != 0 {
+		t.Fatal("invalid history displayed a timer")
 	}
 }

@@ -191,7 +191,7 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 		case s.DownloadRetry > 0:
 			count = "Đã có thông tin gói · Đang chờ tải lại"
 		case s.FailureStep == "download_chunk · HTTP 404":
-			count = "Máy chủ không tìm thấy gói tải xuống"
+			count = "Đã có thông tin gói · Tải tệp không thành công"
 		case s.LastControlEvent == "transfer_sync2/upload_batch" && s.ErrorCode == TransferErrPayloadInvalid:
 			count = "Đã nhận upload_batch nhưng dữ liệu không hợp lệ"
 		case s.LastControlEvent == "transfer_sync2/upload_batch" && s.LastControlCode != "":

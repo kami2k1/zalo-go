@@ -16,6 +16,8 @@ type phoneResultRecord struct {
 	Step                              string
 	Signal, SignalCode                string
 	SignalMS, Bytes                   int64
+	WaitStartedMS, WaitDeadlineMS     int64
+	RequestErrorCode                  int
 	Chunks, Imported                  int
 	Confirmed, Bypass, Committed, Ack bool
 }
@@ -73,6 +75,7 @@ func transferFailureStep(detail string) string {
 func (r phoneResultRecord) saved() savedPhoneResult {
 	return savedPhoneResultFrom(TransferCheckpoint{Mode: r.Mode, State: r.State, UpdatedAtMS: r.UpdatedMS, LastErrorCode: r.Code, LastError: r.Step,
 		LastSignal: r.Signal, LastSignalCode: r.SignalCode, LastSignalMS: r.SignalMS, ReceivedBytes: r.Bytes, PriorChunks: r.Chunks, ImportedMessages: r.Imported,
+		WaitStartedMS: r.WaitStartedMS, WaitDeadlineMS: r.WaitDeadlineMS, RequestErrorCode: r.RequestErrorCode,
 		Confirmed: r.Confirmed, BypassConfirmed: r.Bypass, ImportedCommitted: r.Committed, AckSent: r.Ack})
 }
 
@@ -84,6 +87,7 @@ func summaryOfPhoneResult(cp TransferCheckpoint) *phoneResultRecord {
 	s := savedPhoneResultFrom(cp).snapshot
 	return &phoneResultRecord{UpdatedMS: cp.UpdatedAtMS, Mode: cp.Mode, State: s.State, Code: s.ErrorCode, Step: s.FailureStep,
 		Signal: s.LastControlEvent, SignalCode: s.LastControlCode, SignalMS: s.LastControlAtMS, Bytes: s.ReceivedBytes, Chunks: s.ReceivedChunks,
+		WaitStartedMS: s.WaitStartedMS, WaitDeadlineMS: s.WaitDeadlineMS, RequestErrorCode: cp.RequestErrorCode,
 		Imported: s.ImportedMessages, Confirmed: s.MobileConfirmed, Bypass: s.BypassConfirmed, Committed: cp.ImportedCommitted, Ack: cp.AckSent}
 }
 
