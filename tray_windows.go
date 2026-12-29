@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"math"
 	"os/exec"
+	"runtime"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -35,6 +36,19 @@ const (
 
 	winTrayIconUID = 1
 )
+
+// Keep the main window, chat popouts and photo viewer under the same stable
+// Windows taskbar identity regardless of the launcher or executable directory.
+// The shell requires this before the first window is presented.
+func init() {
+	set := modShell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
+	if set.Find() != nil {
+		return
+	}
+	id, _ := windows.UTF16PtrFromString("Kami2k1.ZaloGo")
+	set.Call(uintptr(unsafe.Pointer(id)))
+	runtime.KeepAlive(id)
+}
 
 type winNotifyIconDataW struct {
 	cbSize           uint32
