@@ -358,6 +358,9 @@ func nextDeadline(now time.Time) time.Time {
 	dl = earlierDeadline(dl, stickerSuggestions.motionDeadline())
 	if previews != nil {
 		dl = earlierDeadline(dl, previews.imagePrefetchDeadline(now))
+		if groups != nil {
+			dl = earlierDeadline(dl, previews.previewRetryAt)
+		}
 	}
 
 	if !windowBoundsSaveDue.IsZero() && windowBoundsPending {

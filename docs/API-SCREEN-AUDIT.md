@@ -1,5 +1,7 @@
 # Kiểm tra từng màn hình với Zalo PC
 
+Xem [kiểm tra ảnh, album và cửa sổ chat](MEDIA-REGRESSIONS.md) cho lượt sửa sau với core `7583560`. Các số liệu trong bảng dưới được giữ theo phiên bản đã đo.
+
 Rà soát ngày 28/12/2026 trên Windows. Bản tham chiếu là Zalo PC **26.12.20**, client 700. Kiểm thử với core công khai `fe1618d`, tắt `go.work`. Bảng dưới phân biệt việc tìm thấy một lệnh, kiểm tra luồng bằng dữ liệu mẫu và quan sát trên tài khoản thật.
 
 ## Từ màn hình tới máy chủ

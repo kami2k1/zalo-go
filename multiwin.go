@@ -87,6 +87,7 @@ type sdlSubWindow struct {
 	textures    map[key]*tex
 	pages       []atlasPage
 	frame       int
+	wheel       wheelMotion
 	clipStack   []rect
 	textBGStack []uint32
 	bgRegions   []bgRegion
@@ -1025,6 +1026,9 @@ func destroySubWindow(sub *sdlSubWindow) {
 		return
 	}
 	assertSDLMainThread()
+	if previews != nil {
+		delete(previews.previewViews, sub)
+	}
 	sub.closing = true
 	unregisterSubWindow(sub)
 	if ptvSubWin == sub {
@@ -1329,6 +1333,14 @@ func handleSubWindowEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		return false
 	}
 	evType := binary.LittleEndian.Uint32(ev[:4])
+	if evType == 0x403 && sub.kind != subWinChat {
+		mx, my, ticks, _ := sub.wheel.read(&ev, sub, sub.mouseX, sub.mouseY)
+		sub.mouseX, sub.mouseY = mx, my
+		if ticks == 0 {
+			return false
+		}
+		binary.LittleEndian.PutUint32(ev[20:], uint32(int32(ticks)))
+	}
 
 	// Delegate subWinChat events (including SDL_WINDOWEVENT_CLOSE so draft
 	// flush & popoutChats removal run cleanly outside withRenderTarget).

@@ -50,6 +50,7 @@ type attachment struct {
 	chunkedPhoto   bool
 	asyncUpload    bool
 	photoURL       string
+	quickPhotoURL  string
 	thumbURL       string
 	thumbContent   []byte
 	thumbFileName  string
@@ -77,6 +78,10 @@ func formatAttachmentSize(n int64) string {
 }
 
 func inspectAttachment(path string, photo bool) (*attachment, error) {
+	return inspectAttachmentLimit(path, photo, maxUpload)
+}
+
+func inspectAttachmentLimit(path string, photo bool, limit int64) (*attachment, error) {
 	base := filepath.Base(path)
 	if !filepath.IsAbs(path) || strings.ContainsAny(base, "\r\n\x00") || strings.IndexFunc(base, unicode.IsControl) >= 0 {
 		return nil, errors.New("invalid file name")
@@ -85,7 +90,7 @@ func inspectAttachment(path string, photo bool) (*attachment, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxUpload {
+	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
 		return nil, errors.New("invalid file size or type")
 	}
 	mtype := mime.TypeByExtension(strings.ToLower(filepath.Ext(base)))
@@ -298,6 +303,9 @@ func sendAttachment(ctx context.Context, c *zalo.Client, op *operation) (model.I
 	id := op.id
 	if op.direct {
 		id = model.ID(strings.TrimPrefix(id.String(), "u"))
+	}
+	if op.file.quickPhotoURL != "" {
+		return sendQuickPhoto(ctx, c, op, id)
 	}
 	if f := op.file; len(f.capturePNG) > 0 {
 		if !f.photo || len(f.capturePNG) > maxUpload || f.width <= 0 || f.height <= 0 {

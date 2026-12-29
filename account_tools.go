@@ -830,6 +830,7 @@ func (s quickMsgSnapshot) maxLimit() int {
 }
 
 type quickMsgDraft struct {
+	photo        *attachment // Kept only by this editor, never serialized into the template.
 	ID           int
 	Keyword      string
 	Text         string
@@ -885,9 +886,9 @@ func validateQuickMsgDraft(d quickMsgDraft, existing []quickMsgItem, limit int) 
 	if utf8.RuneCountInString(text) > quickMsgMaxContentLen {
 		return d, fmt.Errorf("Nội dung tin nhắn nhanh tối đa %d ký tự", quickMsgMaxContentLen)
 	}
-	d.Text = text
+	d.Text = strings.TrimSpace(text)
 	if d.RemovedMedia {
-		d.Media = nil
+		d.Media, d.photo = nil, nil
 	}
 	if strings.TrimSpace(d.Text) == "" && !d.hasMedia() {
 		return d, errors.New("Nhập nội dung hoặc đính kèm ảnh")
@@ -920,7 +921,13 @@ func buildQuickMsgReq(d quickMsgDraft) zalo.QuickMsgReq {
 	}
 	if d.hasMedia() {
 		req.Type = 1
-		req.Media = &quickMsgMedia{Items: slices.Clone(d.Media.Items)}
+		items := slices.Clone(d.Media.Items)
+		for i := range items {
+			// The composer can retain local metadata for labels. It is not
+			// part of a saved quick-message photo.
+			items[i].FileName, items[i].MIME, items[i].Size = "", "", 0
+		}
+		req.Media = &quickMsgMedia{Items: items}
 	}
 	return req
 }
@@ -1157,10 +1164,14 @@ func decodeQuickMsgMutation(raw json.RawMessage) (*quickMsgItem, []int, int) {
 }
 
 func inspectQuickMsgPhotoMeta(path string) (quickMsgMediaItem, error) {
-	a, err := inspectAttachment(path, true)
+	a, err := inspectAttachmentLimit(path, true, quickMsgMaxPhotoBytes)
 	if err != nil {
 		return quickMsgMediaItem{}, err
 	}
+	return quickMsgPhotoMetadata(a)
+}
+
+func quickMsgPhotoMetadata(a *attachment) (quickMsgMediaItem, error) {
 	if a.info.Size() > quickMsgMaxPhotoBytes {
 		return quickMsgMediaItem{}, fmt.Errorf("Kích thước ảnh vượt quá mức quy định (%d MB)", quickMsgMaxPhotoBytes>>20)
 	}
@@ -1676,96 +1687,60 @@ func upsertQuickMsgInSnapshot(snap quickMsgSnapshot, item quickMsgItem, version 
 }
 
 func createAccountQuickMsg(ctx context.Context, c *zalo.Client, arch *archive, d quickMsgDraft) (quickMsgSnapshot, quickMsgItem, accountToolError) {
-	if c == nil {
-		return quickMsgSnapshot{}, quickMsgItem{}, accountToolError{Kind: toolErrSessionExpired, UserMessage: "Cần kết nối tài khoản."}
-	}
-	self := c.SelfID()
-	key := "live:" + self.String()
-
-	accountTools.mu.Lock()
-	accountTools.ensureAccountLocked(key)
-	cached := accountTools.quickSnap.clone()
-	accountTools.mu.Unlock()
-
 	d.ID = 0
-	valid, err := validateQuickMsgDraft(d, cached.Items, cached.maxLimit())
-	if err != nil {
-		return cached, quickMsgItem{}, accountToolError{Kind: toolErrValidation, UserMessage: friendlyErrorVN(err, "Nội dung tin nhắn nhanh chưa hợp lệ"), Raw: err}
-	}
-	req := buildQuickMsgReq(valid)
-	raw, err := c.QuickMsg.Create(ctx, req)
-	if err != nil {
-		ae := classifyAccountToolError(err)
-		if ae.IsBusinessGated() {
-			accountTools.mu.Lock()
-			accountTools.ensureAccountLocked(key)
-			accountTools.quickStatus = toolStateBusinessGated
-			accountTools.quickErr = ae
-			accountTools.mu.Unlock()
-		}
-		return cached, quickMsgItem{}, ae
-	}
-
-	now := time.Now().UnixMilli()
-	parsed, _, ver := decodeQuickMsgMutation(raw)
-	item := quickMsgItem{
-		Keyword:   valid.Keyword,
-		Text:      valid.Text,
-		Params:    valid.Params,
-		Type:      req.Type,
-		Version:   ver,
-		UpdatedAt: now,
-	}
-	if valid.hasMedia() {
-		item.Media = &quickMsgMedia{Items: slices.Clone(valid.Media.Items)}
-	}
-	if parsed != nil {
-		if parsed.ID > 0 {
-			item.ID = parsed.ID
-		}
-		if parsed.Keyword != "" {
-			item.Keyword = parsed.Keyword
-		}
-		if parsed.Text != "" {
-			item.Text = parsed.Text
-		}
-		if parsed.Media != nil {
-			item.Media = parsed.Media
-			item.Type = 1
-		}
-		if parsed.Version > item.Version {
-			item.Version = parsed.Version
-		}
-	}
-	// If server ACKed create without returning itemId, sync full list to obtain canonical ID.
-	if item.ID <= 0 {
-		if synced, sErr := syncQuickMessages(ctx, c, arch, true); sErr.IsZero() {
-			for _, it := range synced.Items {
-				if strings.EqualFold(it.Keyword, item.Keyword) {
-					return synced, it, accountToolError{}
-				}
-			}
-			return synced, item, accountToolError{}
-		}
-	}
-	updated := upsertQuickMsgInSnapshot(cached, item, ver, now)
-	updated.AccountID = self
-	accountTools.mu.Lock()
-	accountTools.ensureAccountLocked(key)
-	accountTools.quickSnap = updated.clone()
-	accountTools.quickStatus = toolStateReady
-	accountTools.quickErr = accountToolError{}
-	accountTools.mu.Unlock()
-	_ = saveQuickMsgSnapshotToArchive(self, arch, updated)
-	return updated, item, accountToolError{}
+	return saveAccountQuickMsg(ctx, c, arch, d)
 }
 
 func updateAccountQuickMsg(ctx context.Context, c *zalo.Client, arch *archive, d quickMsgDraft) (quickMsgSnapshot, quickMsgItem, accountToolError) {
-	if c == nil {
-		return quickMsgSnapshot{}, quickMsgItem{}, accountToolError{Kind: toolErrSessionExpired, UserMessage: "Cần kết nối tài khoản."}
-	}
 	if d.ID <= 0 {
 		return quickMsgSnapshot{}, quickMsgItem{}, accountToolError{Kind: toolErrValidation, UserMessage: "Thiếu mã tin nhắn nhanh cần sửa."}
+	}
+	return saveAccountQuickMsg(ctx, c, arch, d)
+}
+
+// Trust the returned item for text, timestamps and media. An abbreviated
+// photo receipt may omit the URLs, but only the same photo ID can reuse
+// the upload's URLs. Never graft a new photo onto an ACK for an older one.
+func verifiedQuickMsgItem(server *quickMsgItem, d quickMsgDraft) (quickMsgItem, bool) {
+	if server == nil || server.ID <= 0 || d.ID > 0 && server.ID != d.ID ||
+		!strings.EqualFold(server.Keyword, d.Keyword) || server.hasMedia() != d.hasMedia() ||
+		(d.Text != "" && server.Text == "") {
+		return quickMsgItem{}, false
+	}
+	item := server.clone()
+	if !d.hasMedia() {
+		return item, item.Type == 0 && item.Text != ""
+	}
+	if len(item.Media.Items) != len(d.Media.Items) {
+		return quickMsgItem{}, false
+	}
+	for i, want := range d.Media.Items {
+		got := &item.Media.Items[i]
+		if got.Type != want.Type || got.PhotoID > 0 && want.PhotoID > 0 && got.PhotoID != want.PhotoID {
+			return quickMsgItem{}, false
+		}
+		if !mediaURL(got.RawURL) && !mediaURL(got.HDURL) && !mediaURL(got.NormalURL) {
+			if got.PhotoID <= 0 || got.PhotoID != want.PhotoID {
+				return quickMsgItem{}, false
+			}
+			got.RawURL, got.HDURL, got.NormalURL = want.RawURL, want.HDURL, want.NormalURL
+			if got.ThumbURL == "" {
+				got.ThumbURL = want.ThumbURL
+			}
+			if got.PreviewThumb == "" {
+				got.PreviewThumb = want.PreviewThumb
+			}
+		}
+		if got.Width <= 0 || got.Height <= 0 {
+			got.Width, got.Height = want.Width, want.Height
+		}
+	}
+	return item, quickMsgHasSource(item.Media)
+}
+
+func saveAccountQuickMsg(ctx context.Context, c *zalo.Client, arch *archive, d quickMsgDraft) (quickMsgSnapshot, quickMsgItem, accountToolError) {
+	if c == nil {
+		return quickMsgSnapshot{}, quickMsgItem{}, accountToolError{Kind: toolErrSessionExpired, UserMessage: "Cần kết nối tài khoản."}
 	}
 	self := c.SelfID()
 	key := "live:" + self.String()
@@ -1779,8 +1754,16 @@ func updateAccountQuickMsg(ctx context.Context, c *zalo.Client, arch *archive, d
 	if err != nil {
 		return cached, quickMsgItem{}, accountToolError{Kind: toolErrValidation, UserMessage: friendlyErrorVN(err, "Nội dung tin nhắn nhanh chưa hợp lệ"), Raw: err}
 	}
+	if ae := prepareQuickMsgPhoto(ctx, c, &valid); !ae.IsZero() {
+		return cached, quickMsgItem{}, ae
+	}
 	req := buildQuickMsgReq(valid)
-	raw, err := c.QuickMsg.Update(ctx, req)
+	var raw json.RawMessage
+	if valid.ID == 0 {
+		raw, err = c.QuickMsg.Create(ctx, req)
+	} else {
+		raw, err = c.QuickMsg.Update(ctx, req)
+	}
 	if err != nil {
 		ae := classifyAccountToolError(err)
 		if ae.IsBusinessGated() {
@@ -1793,42 +1776,45 @@ func updateAccountQuickMsg(ctx context.Context, c *zalo.Client, arch *archive, d
 		return cached, quickMsgItem{}, ae
 	}
 
-	now := time.Now().UnixMilli()
 	parsed, _, ver := decodeQuickMsgMutation(raw)
-	item := quickMsgItem{
-		ID:        valid.ID,
-		Keyword:   valid.Keyword,
-		Text:      valid.Text,
-		Params:    valid.Params,
-		Type:      req.Type,
-		Version:   ver,
-		UpdatedAt: now,
-	}
-	if valid.hasMedia() {
-		item.Media = &quickMsgMedia{Items: slices.Clone(valid.Media.Items)}
-	}
-	if parsed != nil {
-		if parsed.ID > 0 {
-			item.ID = parsed.ID
-		}
-		if parsed.Keyword != "" {
-			item.Keyword = parsed.Keyword
-		}
-		if parsed.Text != "" {
-			item.Text = parsed.Text
-		}
-		if !valid.RemovedMedia && parsed.Media != nil {
-			item.Media = parsed.Media
-			item.Type = 1
-		}
-		if parsed.Version > item.Version {
-			item.Version = parsed.Version
+	// Some create responses lack the ID. Read back the requested item only
+	// after matching its contents. An empty or unrelated list must not wipe
+	// the current snapshot or count as a successful save.
+	if valid.ID == 0 && (parsed == nil || parsed.ID <= 0) {
+		parsed = nil
+		if list, err := c.QuickMsg.List(ctx, 0); err == nil {
+			items, listVer, err := decodeQuickMsgList(list)
+			if err == nil {
+				for i := range items {
+					if strings.EqualFold(items[i].Keyword, valid.Keyword) && items[i].Text == valid.Text {
+						parsed, ver = &items[i], listVer
+						break
+					}
+				}
+			}
 		}
 	}
-	updated := upsertQuickMsgInSnapshot(cached, item, ver, now)
-	updated.AccountID = self
+	item, ok := verifiedQuickMsgItem(parsed, valid)
+	if !ok {
+		return cached, quickMsgItem{}, quickMsgMissingReceipt()
+	}
+	now := time.Now().UnixMilli()
+	if item.UpdatedAt == 0 {
+		item.UpdatedAt = now
+	}
+	if item.Version == 0 {
+		item.Version = ver
+	}
 	accountTools.mu.Lock()
-	accountTools.ensureAccountLocked(key)
+	if accountTools.accountKey != key || ver > 0 && ver < accountTools.quickSnap.Version ||
+		valid.ID == 0 && slices.ContainsFunc(accountTools.quickSnap.Items, func(it quickMsgItem) bool {
+			return it.ID == item.ID && !strings.EqualFold(it.Keyword, item.Keyword)
+		}) {
+		accountTools.mu.Unlock()
+		return cached, quickMsgItem{}, quickMsgMissingReceipt()
+	}
+	updated := upsertQuickMsgInSnapshot(accountTools.quickSnap, item, ver, now)
+	updated.AccountID = self
 	accountTools.quickSnap = updated.clone()
 	accountTools.quickStatus = toolStateReady
 	accountTools.quickErr = accountToolError{}
@@ -1865,22 +1851,21 @@ func deleteAccountQuickMsg(ctx context.Context, c *zalo.Client, arch *archive, i
 		return cached, ae
 	}
 	_, deletedIDs, ver := decodeQuickMsgMutation(raw)
-	if len(deletedIDs) == 0 {
-		deletedIDs = []int{itemID}
+	if !slices.Contains(deletedIDs, itemID) {
+		return cached, quickMsgMissingReceipt()
 	}
-	removeSet := map[int]bool{}
-	for _, id := range deletedIDs {
-		removeSet[id] = true
+	accountTools.mu.Lock()
+	if accountTools.accountKey != key || ver > 0 && ver < accountTools.quickSnap.Version {
+		accountTools.mu.Unlock()
+		return cached, quickMsgMissingReceipt()
 	}
-	next := cached.clone()
+	next := accountTools.quickSnap.clone()
 	next.AccountID = self
 	if ver > next.Version {
 		next.Version = ver
 	}
 	next.LastSyncMS = time.Now().UnixMilli()
-	next.Items = slices.DeleteFunc(next.Items, func(it quickMsgItem) bool { return removeSet[it.ID] })
-	accountTools.mu.Lock()
-	accountTools.ensureAccountLocked(key)
+	next.Items = slices.DeleteFunc(next.Items, func(it quickMsgItem) bool { return it.ID == itemID })
 	accountTools.quickSnap = next.clone()
 	if len(next.Items) == 0 {
 		accountTools.quickStatus = toolStateEmpty
@@ -2069,6 +2054,8 @@ func quickMessageDetail(item quickMsgItem, back func()) {
 	})
 }
 
+var pickQuickMsgPhoto = chooseFile
+
 func quickMessageEditor(draftItem quickMsgDraft, back func()) {
 	title := "Tạo tin nhắn nhanh"
 	okLabel := "Thêm"
@@ -2077,6 +2064,7 @@ func quickMessageEditor(draftItem quickMsgDraft, back func()) {
 		okLabel = "Lưu"
 	}
 	d := newSheet(title, back)
+	owner, sampleOwner := online, local
 	reopen := func() { quickMessageEditor(draftItem, back) }
 
 	kwDetail := "Phím tắt (Ví dụ: xinchao)"
@@ -2111,53 +2099,34 @@ func quickMessageEditor(draftItem quickMsgDraft, back func()) {
 		})
 	})
 
+	pickPhoto := func() {
+		path, err := pickQuickMsgPhoto(true)
+		if err != nil {
+			d.status = "Không mở được hộp chọn ảnh"
+			return
+		}
+		if path == "" {
+			return
+		}
+		if err := draftItem.selectPhoto(path); err != nil {
+			d.status = "Không thể đọc ảnh. Hãy chọn ảnh JPEG hoặc PNG hợp lệ."
+			return
+		}
+		reopen()
+	}
 	if draftItem.hasMedia() {
 		m := draftItem.Media.Items[0]
-		d.add("chatbar-photo", "Đổi ảnh", m.label(), func() {
-			path, err := chooseFile(true)
-			if err != nil {
-				d.status = "Không mở được hộp chọn ảnh"
-				return
-			}
-			if path == "" {
-				return
-			}
-			meta, err := inspectQuickMsgPhotoMeta(path)
-			if err != nil {
-				d.status = friendlyErrorVN(err, "Không thể đọc ảnh đính kèm")
-				return
-			}
-			draftItem.Media = &quickMsgMedia{Items: []quickMsgMediaItem{meta}}
-			draftItem.RemovedMedia = false
-			reopen()
-		})
+		d.add("chatbar-photo", "Đổi ảnh", m.label(), pickPhoto)
 		if u := m.previewURL(); u != "" {
 			d.rows[len(d.rows)-1].image = u
 		}
 		d.remove("Xóa ảnh đính kèm", func() {
-			draftItem.Media = nil
+			draftItem.Media, draftItem.photo = nil, nil
 			draftItem.RemovedMedia = true
 			reopen()
 		})
 	} else {
-		d.add("chatbar-photo", "Thêm ảnh", "Ảnh JPEG hoặc PNG, tối đa 10 MB", func() {
-			path, err := chooseFile(true)
-			if err != nil {
-				d.status = "Không mở được hộp chọn ảnh"
-				return
-			}
-			if path == "" {
-				return
-			}
-			meta, err := inspectQuickMsgPhotoMeta(path)
-			if err != nil {
-				d.status = friendlyErrorVN(err, "Không thể đọc ảnh đính kèm")
-				return
-			}
-			draftItem.Media = &quickMsgMedia{Items: []quickMsgMediaItem{meta}}
-			draftItem.RemovedMedia = false
-			reopen()
-		})
+		d.add("chatbar-photo", "Thêm ảnh", "Ảnh JPEG hoặc PNG, tối đa 10 MB", pickPhoto)
 	}
 
 	d.ok = okLabel
@@ -2176,6 +2145,10 @@ func quickMessageEditor(draftItem quickMsgDraft, back func()) {
 			summary += "\n[Ảnh đính kèm: " + valid.Media.Items[0].label() + "]"
 		}
 		confirm(title, summary, func() {
+			if sheet != d || owner != online || sampleOwner != local {
+				return
+			}
+
 			if local != nil {
 				cur := loadSampleQuickMessages()
 				now := time.Now().UnixMilli()
@@ -2214,15 +2187,17 @@ func quickMessageEditor(draftItem quickMsgDraft, back func()) {
 				}
 				return
 			}
-			if sheet != d {
+			if owner == nil {
+				d.status = "Cần kết nối tài khoản"
 				return
 			}
-			d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
+			arch := owner.archive
+			d.asyncFor(true, 90*time.Second, func(ctx context.Context, c *zalo.Client) (func(), error) {
 				var ae accountToolError
 				if valid.ID == 0 {
-					_, _, ae = createAccountQuickMsg(ctx, c, online.archive, valid)
+					_, _, ae = createAccountQuickMsg(ctx, c, arch, valid)
 				} else {
-					_, _, ae = updateAccountQuickMsg(ctx, c, online.archive, valid)
+					_, _, ae = updateAccountQuickMsg(ctx, c, arch, valid)
 				}
 				if !ae.IsZero() {
 					return func() { d.status = ae.UserMessage }, nil

@@ -155,7 +155,7 @@ func TestR2VisualWideZaloFontIconsUnclipped(t *testing.T) {
 }
 
 func TestR2VisualSharpPhotosAvatarsAndProgressiveUpgrade(t *testing.T) {
-	// 1. decodePreview preserves up to 720px (fixes 1080x2340 bank receipt crushed to 166x360!).
+	// 1. Keep at least the former 720px of detail while respecting the output pixel budget.
 	receipt := image.NewNRGBA(image.Rect(0, 0, 1080, 2340))
 	for y := 0; y < 2340; y++ {
 		for x := 0; x < 1080; x++ {
@@ -175,8 +175,9 @@ func TestR2VisualSharpPhotosAvatarsAndProgressiveUpgrade(t *testing.T) {
 	if decoded == nil {
 		t.Fatal("decodePreview rejected 1080x2340 receipt")
 	}
-	if decoded.Bounds().Dy() != 720 || decoded.Bounds().Dx() < 320 || decoded.Bounds().Dx() > 340 {
-		t.Fatalf("expected 1080x2340 receipt downscaled to ~332x720, got %dx%d", decoded.Bounds().Dx(), decoded.Bounds().Dy())
+	w, h := decoded.Bounds().Dx(), decoded.Bounds().Dy()
+	if h < 720 || w*h > previewMaxOutPixels || h > previewMaxOutDim || absInt(w*2340-h*1080) > 2340 {
+		t.Fatalf("receipt lost detail, aspect ratio or exceeded the pixel budget: %dx%d", w, h)
 	}
 
 	// 2. scaleImageHighQuality (box pre-step + CatmullRom) produces sharp downscales for receipts & rounded cards.

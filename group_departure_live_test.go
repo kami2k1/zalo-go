@@ -235,11 +235,19 @@ func selectLeaveFromPanel(t *testing.T) {
 	scene()
 	api.RenderPresent(renderer)
 	x := detailsLeft() + rightW/2
-	if !rightPanelWheel(x, H/2, -100) {
-		t.Fatal("cannot scroll group info")
+	// A single high-resolution wheel packet is capped. Follow the same
+	// sequence of short scrolls that a user would make to the last row.
+	for i := 0; rightPanel.scrollOffset() < rightPanel.contentH-rightPanel.viewH; i++ {
+		prev := rightPanel.scrollOffset()
+		if i >= 64 || !rightPanelWheel(x, H/2, -3) {
+			t.Fatal("cannot scroll group info")
+		}
+		scene()
+		api.RenderPresent(renderer)
+		if rightPanel.scrollOffset() <= prev {
+			t.Fatal("group info scroll did not advance")
+		}
 	}
-	scene()
-	api.RenderPresent(renderer)
 	y := rightPanel.bounds.Y + rightPanel.bounds.H - 16 - itemH/2
 	if !rightPanel.bounds.contains(x, y) {
 		t.Fatal("group action outside panel")

@@ -1055,6 +1055,7 @@ func choose(i int) {
 	dragDropOverlay = dragDropOverlayState{}
 	replyTo = nil
 	searchInChat = false
+	wasInfoOpenBeforeSearch = false
 	findText = ""
 	findPreedit = ""
 	resetInChatSearchState()
@@ -1132,8 +1133,7 @@ func submit() {
 	}
 	closeAllComposerPopovers()
 	if hasMedia {
-		sendComposerStagedMedia()
-		if !hasText {
+		if !sendComposerStagedMedia() || composerTrayCount() > 0 || !hasText {
 			return
 		}
 	}
@@ -1964,6 +1964,9 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 		}
 		if panelOverlay() {
 			infoOpen = false
+			// The user explicitly dismissed this panel. A subsequent Escape
+			// closing the search must not restore it above the draft reply.
+			wasInfoOpenBeforeSearch = false
 			return true
 		}
 	}
@@ -1972,9 +1975,7 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 			findPreedit = ""
 			return true
 		}
-		searchInChat = false
-		resetInChatSearchState()
-		focus = ""
+		closeChatSearch()
 		return true
 	}
 	if code == 27 && replyTo != nil {
@@ -1992,7 +1993,9 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 	}
 	if focus == "find" {
 		if code == 13 {
-			findPreedit = ""
+			if findPreedit != "" {
+				return true
+			}
 			if shift {
 				runFindNextWithPanelState(-1)
 			} else {
@@ -2255,6 +2258,9 @@ func loop(done <-chan error, stay bool) {
 			if previews != nil && previews.collect() {
 				dirty = true
 				markAllSubWindowsDirty()
+				if viewer != nil && viewer.waitPreview != "" {
+					pollPhoto()
+				}
 			}
 			if photos != nil && photos.collect() {
 				dirty = true
@@ -2311,6 +2317,9 @@ func loop(done <-chan error, stay bool) {
 			dirty = false
 		}
 		renderAllDirtySubWindows()
+		if previews != nil {
+			previews.prioritizeVisiblePreviews()
+		}
 		if online != nil && online.readPresentedChat() {
 			dirty = true
 			continue
@@ -2506,6 +2515,18 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			return true, false
 		}
 	}
+	// Windows can deliver the last preedit, Enter or a shortcut after focus
+	// has moved to another chat. Allow the IME to end its old composition.
+	switch evType {
+	case 0x300, 0x302, 0x303:
+		if (!windowFocused || windowHidden || windowMinimized) && !(evType == 0x302 && ev[12] == 0) {
+			return true, false
+		}
+	case 0x400, 0x401, 0x403:
+		if windowHidden || windowMinimized {
+			return true, false
+		}
+	}
 	switch evType {
 	case 0x1001:
 		releaseDropText(ev)
@@ -2698,6 +2719,8 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			}
 		case sdlWindowEventFocusLost:
 			dragging = false
+			shiftKeyDown = false
+			mainWheel = wheelMotion{}
 			wasFocused := windowFocused
 			windowFocused = false
 			stickerSuggestionHide()
@@ -3173,9 +3196,15 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 		editor.selecting = false
 		dragging = false
 	case 0x403:
-		timelineWheel := normalizeTimelineWheel(val(20))
+		mx, my, ticks, pixels := mainWheel.read(ev, nil, *mouseX, *mouseY)
+		*mouseX, *mouseY = mx, my
+		// Existing modal controls consume discrete wheel ticks. Only the
+		// conversation list and timeline use sub-tick pixel movement.
+		if ticks == 0 && pixels == 0 {
+			break
+		}
 		if mainPhotoOverlayOpen() {
-			if photoViewerWheel(*mouseX, *mouseY, val(20)) {
+			if photoViewerWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
@@ -3184,68 +3213,68 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			break
 		}
 		if modalTitle != "" {
-			modalOffset -= 3 * val(20)
+			modalOffset -= 3 * ticks
 			*dirty = true
 			break
 		}
 		if len(menuItems) > 0 {
 			if chooser != nil {
-				chooser.start -= val(20) * 3
+				chooser.start -= ticks * 3
 				chooser.show()
 				*dirty = true
-			} else if menuWheelScroll(*mouseX, *mouseY, val(20)) {
+			} else if menuWheelScroll(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
 		}
-		if composerInlinePopoverWheel(*mouseX, *mouseY, val(20)) {
+		if composerInlinePopoverWheel(*mouseX, *mouseY, ticks) {
 			*dirty = true
 			break
 		}
-		if composerTrayWheel(*mouseX, *mouseY, val(20)) {
+		if composerTrayWheel(*mouseX, *mouseY, ticks) {
 			*dirty = true
 			break
 		}
 		if sheet != nil {
-			if activeCall != nil && sheet == activeCall.screen && activeCall.scrollDevices(val(20)) {
+			if activeCall != nil && sheet == activeCall.screen && activeCall.scrollDevices(ticks) {
 				*dirty = true
 				break
 			}
-			sheet.scrollBy(-3 * val(20))
+			sheet.scrollBy(-3 * ticks)
 			*dirty = true
 			break
 		}
 		if social != nil {
-			social.scroll(-3 * val(20))
+			social.scroll(-3 * ticks)
 			*dirty = true
 			break
 		}
 		if shortcutsModalOpen() {
-			if shortcutsModalWheel(*mouseX, *mouseY, val(20)) {
+			if shortcutsModalWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
 		}
 		if settingsModalOpen() {
-			if settingsModalWheel(*mouseX, *mouseY, val(20)) {
+			if settingsModalWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
 		}
 		if bizOverlayOpen() {
-			if bizModalWheel(*mouseX, *mouseY, val(20)) {
+			if bizModalWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
 		}
 		if todoModalOpen() {
-			if todoModalWheel(*mouseX, *mouseY, val(20)) {
+			if todoModalWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
 		}
 		if bankCardPopoverOpen() {
-			if bankCardPopoverWheel(*mouseX, *mouseY, val(20)) {
+			if bankCardPopoverWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
@@ -3253,7 +3282,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 		if userStatusPopoverOpen() || bizToolsPopoverOpen() || zcloudPopoverOpen() {
 			break
 		}
-		if stickerSuggestionWheel(*mouseX, *mouseY, val(20)) {
+		if stickerSuggestionWheel(*mouseX, *mouseY, ticks) {
 			*dirty = true
 			break
 		}
@@ -3264,79 +3293,79 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 		switch currentNavTab() {
 		case TabContacts:
 			if globalSearch.active && *mouseX >= navW && *mouseX < navEnd && *mouseY >= titleH+searchH {
-				if globalSearch.wheel(val(20)) {
+				if globalSearch.wheel(ticks) {
 					*dirty = true
 				}
 			} else if *mouseX >= navEnd && *mouseY >= titleH+contactHeaderH {
-				contactsWorkspace.scrollBy(-val(20))
+				contactsWorkspace.scrollBy(-ticks)
 				*dirty = true
 			}
 			break
 		case TabCatalog:
-			if catalogWorkspaceWheel(*mouseX, *mouseY, val(20)) {
+			if catalogWorkspaceWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
 		case TabZCloud:
-			if zcloudWorkspaceWheel(*mouseX, *mouseY, val(20)) {
+			if zcloudWorkspaceWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 			}
 			break
 		case TabTodo, TabStarred:
 			if (!isCompactLayout(W) || !compactShowChat) && *mouseX >= navW && *mouseX < convPaneRight() && *mouseY >= titleH {
-				if todoWorkspaceWheel(*mouseX, *mouseY, val(20)) {
+				if todoWorkspaceWheel(*mouseX, *mouseY, ticks) {
 					*dirty = true
 				}
 				break
 			}
-			if timelinePinWheel(*mouseX, *mouseY, val(20)) {
+			if timelinePinWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 				break
 			}
-			if (panel() || panelOverlay()) && *mouseX >= detailsLeft() && *mouseY >= titleH && rightPanelWheel(*mouseX, *mouseY, val(20)) {
+			if (panel() || panelOverlay()) && *mouseX >= detailsLeft() && *mouseY >= titleH && rightPanelWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 				break
 			}
 			if (!isCompactLayout(W) || compactShowChat) && *mouseX >= chatLeft() && *mouseX < split() && *mouseY >= H-composerInputHeight() && !composerReadOnly() && !groups.picking() && selected >= 0 {
-				if currentDraft().wheelScroll(val(20)) {
+				if currentDraft().wheelScroll(ticks) {
 					*dirty = true
 				}
 				break
 			}
 			if groups != nil && selected >= 0 && (!isCompactLayout(W) || compactShowChat) && *mouseX >= chatLeft() && *mouseX < split() && *mouseY >= top && *mouseY < H-composerHeight() {
-				groups.scrollWheel(timelineWheel)
+				groups.scrollWheelPixels(pixels)
 				*dirty = true
 			}
 			break
 		default:
-			if timelinePinWheel(*mouseX, *mouseY, val(20)) {
+			if timelinePinWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 				break
 			}
 			bodyTop := mainContentTopY()
 			chatTop := top + networkBannerHeight()
 			convY := convListTopY()
-			if (panel() || panelOverlay()) && *mouseX >= detailsLeft() && *mouseY >= bodyTop && rightPanelWheel(*mouseX, *mouseY, val(20)) {
+			if (panel() || panelOverlay()) && *mouseX >= detailsLeft() && *mouseY >= bodyTop && rightPanelWheel(*mouseX, *mouseY, ticks) {
 				*dirty = true
 				break
 			}
 			if globalSearch.active && (!isCompactLayout(W) || !compactShowChat) && *mouseX >= navW && *mouseX < convPaneRight() && *mouseY >= bodyTop+searchH {
-				if globalSearch.wheel(val(20)) {
+				if globalSearch.wheel(ticks) {
 					*dirty = true
 				}
 				break
 			}
 			if (!isCompactLayout(W) || compactShowChat) && *mouseX >= chatLeft() && *mouseX < split() && *mouseY >= H-composerInputHeight() && !composerReadOnly() && !groups.picking() && selected >= 0 {
-				if currentDraft().wheelScroll(val(20)) {
+				if currentDraft().wheelScroll(ticks) {
 					*dirty = true
 				}
 				break
 			}
 			if groups != nil && selected >= 0 && (!isCompactLayout(W) || compactShowChat) && *mouseX >= chatLeft() && *mouseX < split() && *mouseY >= chatTop && *mouseY < H-composerHeight() {
-				groups.scrollWheel(timelineWheel)
+				groups.scrollWheelPixels(pixels)
 				*dirty = true
 			} else if (!isCompactLayout(W) || !compactShowChat) && *mouseX >= navW && *mouseX < convPaneRight() && *mouseY >= convY {
-				offset = conversationWheelOffset(offset, len(visibleRows())*rowH-H+convY, timelineWheel)
+				offset = min(max(0, len(visibleRows())*rowH-H+convY), max(0, offset-pixels))
 				*dirty = true
 			}
 		}

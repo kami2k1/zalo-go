@@ -204,8 +204,17 @@ func TestReadViewUnseenBehindOutgoingSDL(t *testing.T) {
 	groups.scroll(6)
 	scene()
 	api.RenderPresent(renderer)
-	if len(hits) == 0 || hits[0].m.ID != "501" {
-		t.Fatal("could not scroll to the actual unread bubble")
+	// At the top, the oldest bubble stays at the top of a full viewport.
+	// Do not require it to be the only item (at the bottom of a blank chat).
+	v, exposed := n.focusedReadView()
+	found := false
+	for _, h := range hits {
+		if h.m.ID == "501" && exposed && v.visible(h) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unread not visible: exposed=%t hits=%d offset=%d pixels=%d page=%d", exposed, len(hits), groups.pageOffset, groups.scrollPixels, len(groups.page))
 	}
 	if !n.readPresentedChat() || s.Stats().Unread != 0 || len(n.sharing.pending) != 1 {
 		t.Fatalf("scrolling to the unread bubble failed, hits=%d offset=%d", len(hits), groups.pageOffset)

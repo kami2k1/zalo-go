@@ -844,6 +844,7 @@ func TestP1RealSDL2PushEventAndIMEIntegration(t *testing.T) {
 
 	// 3. Push REAL SDL_TEXTEDITING (0x302) + SDL_TEXTINPUT (0x303) + Unikey SDL_KEYDOWN(8)+0x303
 	//    with dirty non-UTF-8 tail bytes through real SDL2.dll SDL_PushEvent -> SDL_PollEvent!
+	focusMainSDLFixture(t)
 	if api.PushEvent == nil {
 		t.Fatal("api.PushEvent not bound")
 	}

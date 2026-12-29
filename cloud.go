@@ -478,17 +478,23 @@ func fetchCloudHistoryPage(ctx context.Context, c *zalo.Client, id model.ID, cur
 	if err != nil {
 		return cloudBatch{}, err
 	}
+	cur.mid = globalMID.String()
+	return convertCloudHistoryPage(page, id, c.SelfID(), cur)
+}
+
+// Manual scrolling and offline gap recovery must follow the same cursor.
+func convertCloudHistoryPage(page zalo.CloudHistoryPage, id, self model.ID, cur cloudCursor) (cloudBatch, error) {
 	// Old history pages can omit isOld. Once we have switched endpoints,
 	// keep the next checkpoint on the old endpoint too.
 	page.IsOld = page.IsOld || cur.old
-	batch, err := convertCloudPage(page, id, c.SelfID(), false)
+	batch, err := convertCloudPage(page, id, self, false)
 	if err != nil {
 		return cloudBatch{}, err
 	}
 	// A recent tier can end on an empty page with a separate old-history
 	// cursor. Never invent a cursor or retry a terminal old page.
 	if !cur.old && batch.isOld && batch.exhausted && validCheckpointMID(batch.next.mid) &&
-		compareMID(batch.next.mid, globalMID.String()) < 0 {
+		compareMID(batch.next.mid, cur.mid) < 0 {
 		batch.more, batch.exhausted = true, false
 	}
 	return batch, nil

@@ -35,7 +35,6 @@ func resetMultiWinTestState(t *testing.T) {
 	oldActiveCall := activeCall
 	oldExpanded := expandedPhoto
 	oldViewer := viewer
-	oldPollEvent := api.PollEvent
 
 	closeAllPopoutChats()
 	destroyAllSubWindows()
@@ -60,7 +59,6 @@ func resetMultiWinTestState(t *testing.T) {
 		activeCall = oldActiveCall
 		expandedPhoto = oldExpanded
 		viewer = oldViewer
-		api.PollEvent = oldPollEvent
 		popoutMainDirty = false
 		popoutHasCascadePos = false
 		popoutLastCascadeX, popoutLastCascadeY = 0, 0
@@ -200,6 +198,10 @@ func TestMultiWinBatchMotionCoalescingDifferentWindows(t *testing.T) {
 		func() *[64]byte { e := makeMotion(1, 300, 110); return &e }(),
 	}
 	qIdx := 0
+	// SDL can be bound for the first time inside another multi-window test.
+	// Restore this function only when we actually mock it.
+	oldPollEvent := api.PollEvent
+	t.Cleanup(func() { api.PollEvent = oldPollEvent })
 	api.PollEvent = func(dst *[64]byte) int32 {
 		if qIdx >= len(queue) {
 			return 0

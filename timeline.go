@@ -254,6 +254,13 @@ const (
 	timelineSendDebounce  = 450           // ms delay before showing sending clock overlay
 )
 
+// Members of a contiguous album are separate searchable messages but occupy
+// one physical row. Relative indices stay valid when new messages prepend.
+type timelineAlbumSpan struct {
+	before, size int
+	head, tail   string
+}
+
 // Package-level timeline state kept outside groupView (groups.go is owned separately).
 type timelineAnchorState struct {
 	view             *groupView
@@ -262,6 +269,10 @@ type timelineAnchorState struct {
 	measured         map[string]int
 	measuredThread   model.ID
 	measuredWidth    int
+	viewportHeight   int
+	olderEdge        string
+	albums           timelineAlbumCache
+	jumpTile         string
 	unreadThreadID   model.ID
 	unreadBoundaryID string
 	unreadExtra      uint64
@@ -338,6 +349,10 @@ func currentTimelinePalette() timelinePalette {
 }
 
 func (g *groupView) highlight(mid string) {
+	// An explicit jump replaces the old wheel anchor before the next render.
+	g.scrollPixels = 0
+	g.captureScrollAnchor()
+	timelineState.jumpTile = mid
 	g.highlightID = mid
 	g.highlightUntil = time.Now().Add(timelineHighlightMS * time.Millisecond)
 }
@@ -400,6 +415,7 @@ func (g *groupView) reconcileScrollAnchor() {
 	if timelineState.view != g || timelineState.threadID != tid {
 		timelineState.view = g
 		timelineState.threadID = tid
+		timelineState.albums = timelineAlbumCache{}
 		timelineState.anchorID = ""
 		timelineState.unreadExtra = 0
 		if !g.atLatest() {
@@ -1403,6 +1419,9 @@ func (g *groupView) resetScroll() {
 	g.pageOffset = 0
 	g.scrollPixels = 0
 	timelineState.measured = nil
+	timelineState.olderEdge = ""
+	timelineState.albums = timelineAlbumCache{}
+	timelineState.jumpTile = ""
 	g.dbOffset = 0
 	g.cursors = nil
 	g.cursor = -1
@@ -1446,28 +1465,37 @@ func (g *groupView) scroll(delta int) {
 // the current card has actually crossed the viewport edge, so a 300px photo
 // does not jump by its full height on a single wheel tick.
 func (g *groupView) scrollWheel(delta int) {
-	if online != nil && childChatContext == nil {
-		online.cancelSearch()
-	}
-	if g == nil || len(g.page) == 0 {
-		return
-	}
-	delta = normalizeTimelineWheel(delta)
+	g.scrollWheelPixels(normalizeTimelineWheel(delta) * timelineWheelPixels)
+}
+
+func (g *groupView) scrollWheelPixels(delta int) {
 	if delta == 0 {
 		return
 	}
+	if online != nil && childChatContext == nil {
+		online.cancelSearch()
+	}
+	if g == nil || len(g.page) == 0 || delta < 0 && g.atLatest() {
+		return
+	}
 	g.pageOffset = min(max(0, g.pageOffset), len(g.page)-1)
-	distance := absInt(delta) * timelineWheelPixels
+	timelineState.jumpTile = ""
+	distance := absInt(delta)
 	if delta > 0 {
+		distance = g.limitOlderScroll(distance)
+		if distance == 0 {
+			return
+		}
 		g.scrollPixels += distance
 		for {
-			extent := g.timelineScrollExtent(g.pageOffset)
+			first, after := g.timelineRow(g.pageOffset)
+			extent := g.timelineScrollExtent(first)
 			if g.scrollPixels < extent {
 				break
 			}
 			g.scrollPixels -= extent
-			if g.pageOffset+1 < len(g.page) {
-				g.pageOffset++
+			if after < len(g.page) {
+				g.pageOffset = after
 				g.captureScrollAnchor()
 				continue
 			}
@@ -1504,8 +1532,9 @@ func (g *groupView) scrollWheel(delta int) {
 	// refresh defers new messages while the reader is scrolled up. Landing
 	// exactly at the bottom must reload them just like scrolling past it.
 	for g.scrollPixels < 0 || g.atLatest() {
-		if g.pageOffset > 0 {
-			g.pageOffset--
+		first, _ := g.timelineRow(g.pageOffset)
+		if first > 0 {
+			g.pageOffset, _ = g.timelineRow(first - 1)
 			g.scrollPixels += g.timelineScrollExtent(g.pageOffset)
 			g.captureScrollAnchor()
 			continue
@@ -1566,6 +1595,67 @@ func (g *groupView) requestTimelineEdge(newer bool) {
 
 const timelineWheelPixels = 48
 
+// Return the half-open range occupied by a painted row. Navigation may have
+// selected an individual album member, so keep pageOffset as the search
+// cursor until the reader actually crosses into the adjacent row.
+func (g *groupView) timelineRow(index int) (int, int) {
+	if timelineState.view == g && timelineState.threadID == g.activeThreadID() && index >= 0 && index < len(g.page) {
+		if span, ok := timelineState.albums.rows[g.page[index].ID]; ok {
+			lo := index - span.before
+			hi := lo + span.size
+			if lo >= 0 && hi <= len(g.page) && g.page[lo].ID == span.head && g.page[hi-1].ID == span.tail {
+				return lo, hi
+			}
+		}
+	}
+	return index, index + 1
+}
+
+// The anchor is at the bottom of the chat. Moving the oldest message to
+// that edge would leave a blank viewport, even in a three-message chat.
+// Count only the painted portion on screen and any rows still above it.
+func (g *groupView) olderScrollRoom(limit int) (int, bool) {
+	if timelineState.view != g || timelineState.measuredThread != g.activeThreadID() ||
+		timelineState.measuredWidth != split()-chatPaneLeftEdge() || timelineState.viewportHeight <= 0 ||
+		len(timelineState.measured) == 0 || g.pageOffset < 0 || g.pageOffset >= len(g.page) {
+		return limit, false
+	}
+	room := -timelineState.viewportHeight - g.scrollPixels
+	for i := g.pageOffset; i < len(g.page); {
+		first, after := g.timelineRow(i)
+		i = after
+		m := g.page[first]
+		h, ok := timelineState.measured[m.ID]
+		if !ok {
+			// A new page has no measurements yet. Reserve a single line
+			// per unseen row until the next paint measures its full extent.
+			h = timelineWheelPixels
+		}
+		room += h
+		if room >= limit {
+			return limit, true
+		}
+	}
+	return max(0, room), true
+}
+
+func (g *groupView) limitOlderScroll(distance int) int {
+	if !live || online == nil || len(g.cursors) != 0 {
+		return distance
+	}
+	room, measured := g.olderScrollRoom(distance)
+	if !measured || room >= distance {
+		return distance
+	}
+	if !g.noOlder && !g.syncing {
+		g.requestTimelineEdge(false)
+		if g.syncing {
+			timelineState.olderEdge = g.page[len(g.page)-1].ID
+		}
+	}
+	return room
+}
+
 // Prefer the exact distance between painted items, including wrapped text,
 // date dividers and reactions. Use the card layout before the first paint.
 func (g *groupView) timelineScrollExtent(index int) int {
@@ -1611,14 +1701,24 @@ func (g *groupView) scrollWithStep(delta, rowsPerUnit int) {
 	// Keyboard paging is discrete. Clear any partial wheel position before
 	// applying its historical row-step behavior.
 	g.scrollPixels = 0
+	timelineState.jumpTile = ""
 	if rowsPerUnit < 1 {
 		rowsPerUnit = 1
 	}
 	g.pageOffset = min(max(0, g.pageOffset), len(g.page)-1)
 	for i := 0; i < min(12, absInt(delta)*rowsPerUnit); i++ {
+		first, after := g.timelineRow(g.pageOffset)
 		if delta > 0 {
-			if g.pageOffset+1 < len(g.page) {
-				g.pageOffset++
+			if live && online != nil && len(timelineState.measured) != 0 {
+				extent := g.timelineScrollExtent(first)
+				if room := g.limitOlderScroll(extent); room < extent {
+					g.scrollPixels = room
+					g.captureScrollAnchor()
+					break
+				}
+			}
+			if after < len(g.page) {
+				g.pageOffset = after
 				g.captureScrollAnchor()
 				continue
 			}
@@ -1653,8 +1753,8 @@ func (g *groupView) scrollWithStep(delta, rowsPerUnit int) {
 			g.pageOffset = 0
 			g.captureScrollAnchor()
 		} else {
-			if g.pageOffset > 0 {
-				g.pageOffset--
+			if first > 0 {
+				g.pageOffset, _ = g.timelineRow(first - 1)
 				if g.atLatest() && local == nil {
 					if selected >= 0 && selected < len(g.rows) {
 						g.incomingAtBottom = g.rows[selected].Incoming
@@ -2510,10 +2610,14 @@ func resolveReactionIcon(emoji string) (model.ReactionIcon, bool) {
 
 func sendTimelineReaction(m inbox.Message, emoji string) {
 	now := time.Now().UnixMilli()
-	if m.Recalled || isMessageExpired(m, now) || groups == nil || selected < 0 || selected >= len(groups.rows) {
+	slot := conversationSlotForMessage(m)
+	if m.Recalled || isMessageExpired(m, now) || slot < 0 {
 		return
 	}
-	row := groups.rows[selected]
+	row := groups.rows[slot]
+	if row.Removed || !chatAccess(row.ID) {
+		return
+	}
 	if row.Left || (online != nil && groups.store != nil && groups.store.Left(row.ID)) {
 		notice("Bạn đã rời nhóm này")
 		return
@@ -2667,8 +2771,12 @@ func collectReactionSummary(g *groupView, m inbox.Message) ([]string, int) {
 	if m.Recalled || m.Expired {
 		return nil, 0
 	}
-	if g != nil && g.store != nil && (m.ID != "" || m.GlobalID != "") && selected >= 0 && selected < len(g.rows) {
-		reactors := g.store.ReactorsForMessage(selected, m)
+	slot := selected
+	if g != nil && g == groups && m.ThreadID != "" {
+		slot = conversationSlotForMessage(m)
+	}
+	if g != nil && g.store != nil && (m.ID != "" || m.GlobalID != "") && slot >= 0 && slot < len(g.rows) {
+		reactors := g.store.ReactorsForMessage(slot, m)
 		if len(reactors) > 0 {
 			counts := make(map[string]int, 6)
 			order := make([]string, 0, 6)
@@ -4178,6 +4286,7 @@ func (g *groupView) drawChat(right, bottom int) {
 	}
 	timelineHoverX, timelineHoverY, timelineHasHover = hoverX0, hoverY0, hasHover0 && !picking
 	if len(page) == 0 {
+		timelineState.albums = timelineAlbumCache{}
 		label := "Chưa có tin nhắn"
 		if g.syncing {
 			label = "Đang tải lịch sử tin nhắn..."
@@ -4197,27 +4306,20 @@ func (g *groupView) drawChat(right, bottom int) {
 		return
 	}
 
-	// Precompute album runs via inbox.GroupAlbums(page).
-	albumByHead := map[int]inbox.AlbumRun{}
-	albumSkipped := map[int]bool{}
-	for _, run := range inbox.GroupAlbums(page) {
-		if len(run.Indices) < 2 {
-			continue
-		}
-		head := run.Indices[0]
-		for _, idx := range run.Indices[1:] {
-			if idx < head {
-				head = idx
-			}
-		}
-		albumByHead[head] = run
-		for _, idx := range run.Indices {
-			if idx != head {
-				albumSkipped[idx] = true
-			}
-		}
+	now := time.Now()
+	nowMS := now.UnixMilli()
+	albums := &timelineState.albums
+	albums.prepare(page, nowMS)
+	page = albums.page
+	albumSkipped := albums.skipped
+	startIdx := min(max(0, g.pageOffset), len(page)-1)
+	jumpTile := timelineState.jumpTile
+	timelineState.jumpTile = ""
+	// Search, pin and reply jumps can target a non-leading album member.
+	// Paint its entire card, leaving the exact search cursor intact.
+	for startIdx > 0 && albumSkipped[startIdx] {
+		startIdx--
 	}
-
 	// Find newest visible non-skipped, non-centered message index for delivery status eligibility.
 	latestVisibleIdx := 0
 	for j := 0; j < len(page); j++ {
@@ -4231,10 +4333,10 @@ func (g *groupView) drawChat(right, bottom int) {
 	}
 
 	unreadBoundaryID := g.resolveUnreadBoundary(page)
+	if span, ok := timelineState.albums.rows[unreadBoundaryID]; ok {
+		unreadBoundaryID = span.head
+	}
 	hoverX, hoverY, hasHover := hoverX0, hoverY0, hasHover0
-	now := time.Now()
-	nowMS := now.UnixMilli()
-
 	var curRow inbox.Row
 	var curPolicy threadPolicy
 	isCloud := false
@@ -4248,6 +4350,7 @@ func (g *groupView) drawChat(right, bottom int) {
 
 	// Official Zalo PC --audit-message-spacing: padding-bottom 24px, 40px incoming avatar (avaM).
 	y := bottom - 24 + g.scrollPixels
+	timelineState.viewportHeight = bottom - 24 - topEdge
 	avatarX := paneLeft + chatPad
 	leftBase := paneLeft + chatPad + avaM + timelineAvatarGap
 	if picking {
@@ -4269,7 +4372,6 @@ func (g *groupView) drawChat(right, bottom int) {
 	var topVisibleDateLabel string
 	var anyDateNearTop bool
 
-	startIdx := min(max(0, g.pageOffset), len(page)-1)
 	widthChanged := timelineState.measuredThread == curRow.ID && timelineState.measuredWidth != right-paneLeft
 	if timelineState.measured == nil || timelineState.measuredThread != curRow.ID || timelineState.measuredWidth != right-paneLeft || len(timelineState.measured) > 2*historyWindow {
 		timelineState.measured = make(map[string]int)
@@ -4291,17 +4393,14 @@ func (g *groupView) drawChat(right, bottom int) {
 		}
 	}
 	for i := startIdx; i < len(page) && y > topEdge; i++ {
+		if albumSkipped[i] {
+			continue
+		}
 		if previousID != "" {
 			timelineState.measured[previousID] = previousBottom - y
 		}
 		previousID, previousBottom = page[i].ID, y
-		if albumSkipped[i] {
-			continue
-		}
 		m := page[i]
-		if !m.Recalled && m.Expires > 0 && m.Expires <= nowMS {
-			m.Expire(nowMS)
-		}
 		extra := m.Details()
 		incoming := !m.Self
 		maxW := maxWIn
@@ -4335,20 +4434,14 @@ func (g *groupView) drawChat(right, bottom int) {
 		}
 
 		// Check whether this item is a multi-photo album run (F-036).
-		albumRun, isAlbum := albumByHead[i]
+		album, isAlbum := albums.heads[i]
 		var card *cardView
 		if isAlbum {
-			albumMsgs := make([]inbox.Message, len(albumRun.Indices))
-			for k, idx := range albumRun.Indices {
-				albumMsgs[k] = page[idx]
-			}
-			card = albumPresentation(albumMsgs, albumRun.Total, maxW)
-			card.preparePreview()
+			card = album.card(page, maxW)
 		} else {
 			card = cardPresentation(m, extra, maxW)
 			card.preparePreview()
 		}
-
 		// Centered cards (system events, note/pin, ecard, group polls, group reminders).
 		if card != nil && card.centered {
 			y -= card.h
@@ -4395,7 +4488,16 @@ func (g *groupView) drawChat(right, bottom int) {
 		}
 
 		var highlightRemain time.Duration
-		if !picking && m.ID != "" && m.ID == g.highlightID && !recalled && !expired && now.Before(g.highlightUntil) {
+		var targetTile *albumTile
+		if isAlbum && card != nil && g.highlightID != "" {
+			for j := range card.albumTiles {
+				if card.albumTiles[j].msg.ID == g.highlightID && !card.albumTiles[j].recalled {
+					targetTile = &card.albumTiles[j]
+					break
+				}
+			}
+		}
+		if !picking && m.ID != "" && (m.ID == g.highlightID || targetTile != nil) && !recalled && !expired && now.Before(g.highlightUntil) {
 			highlightRemain = time.Until(g.highlightUntil)
 		}
 
@@ -4469,9 +4571,21 @@ func (g *groupView) drawChat(right, bottom int) {
 				x = right - chatPad - w
 			}
 			y -= card.h
+			if i == startIdx && targetTile != nil && targetTile.msg.ID == jumpTile {
+				// A tall album may start above the viewport. Reveal the target
+				// once, preserving the measured row height and later wheel input.
+				if shift := topEdge - (y + targetTile.y); shift > 0 {
+					g.scrollPixels += shift
+					previousBottom += shift
+					y += shift
+					g.captureScrollAnchor()
+				}
+			}
 			keepAnchorVisible(i)
 			cardY := y
-			drawJumpWash(cardY, card.h)
+			if targetTile == nil {
+				drawJumpWash(cardY, card.h)
+			}
 			if sender {
 				drawSenderPill(x, cardY, w)
 			}
@@ -4480,11 +4594,16 @@ func (g *groupView) drawChat(right, bottom int) {
 			if hasAvatar {
 				g.drawIncomingAvatar(m, avatarX, cardY)
 			}
-			if highlightRemain > 0 {
+			if highlightRemain > 0 && targetTile == nil {
 				strokeBox(x-1, cardY-1, w+2, card.h+2, cardR+1, tp.jumpBorder)
 				strokeBox(x, cardY, w, card.h, cardR, tp.jumpBorder)
 			}
 			card.draw(x, cardY, w)
+			if highlightRemain > 0 && targetTile != nil {
+				tile := targetTile
+				strokeBox(x+tile.x, cardY+tile.y, tile.w, tile.h, tile.radius, tp.jumpBorder)
+				strokeBox(x+tile.x+1, cardY+tile.y+1, tile.w-2, tile.h-2, max(0, tile.radius-1), tp.jumpBorder)
+			}
 			if m.Self && !picking && (delivery.state == "failed" || delivery.state == "sending") {
 				drawMediaSendingOrFailedOverlay(x, cardY, w, card.h, delivery.state, m, nowMS)
 			}

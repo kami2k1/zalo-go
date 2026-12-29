@@ -450,7 +450,7 @@ func (p *forwardDialog) drawRecipients(l forwardLayout) {
 			ty += forwardLetterHeight
 		}
 		cy := ty + l.rowH/2
-		if p.hovered(rr(x, ty, w-6, l.rowH)) || j == p.at && !p.noteFocus && !p.hovered(r) {
+		if !p.noteFocus && j == p.at || p.noteFocus && p.hovered(rr(x, ty, w-6, l.rowH)) {
 			box(x, cy-min(40, l.rowH)/2, w-6, min(40, l.rowH), 4, theme.hover)
 		}
 		ty += l.rowH
@@ -673,7 +673,20 @@ func (p *forwardDialog) click(d *deskSheet, x, y int, right bool) {
 func (p *forwardDialog) hover(_ *deskSheet, x, y int) bool {
 	changed := p.hoverX != x || p.hoverY != y
 	p.hoverX, p.hoverY = x, y
+	if changed {
+		p.trackRecipient(p.layout())
+	}
 	return changed
+}
+
+// The highlighted row is the target of Enter. A stationary pointer must
+// not override keyboard navigation when the dialog is redrawn.
+func (p *forwardDialog) trackRecipient(l forwardLayout) {
+	if p.hovered(l.list) {
+		if j := p.recipientAt(l, p.hoverY); j >= 0 {
+			p.at = j
+		}
+	}
 }
 
 func (p *forwardDialog) scroll(_ *deskSheet, delta int) {
@@ -682,8 +695,12 @@ func (p *forwardDialog) scroll(_ *deskSheet, delta int) {
 		p.pickedFirst = max(0, min(p.pickedFirst+delta, len(p.picked)-l.pickedRows()))
 		return
 	}
+	if !p.hovered(l.list) {
+		return
+	}
 	p.first = max(0, min(p.first+delta, p.pageStart(l, len(p.matches))))
 	p.at = max(p.first, min(p.at, p.pageEnd(l, p.first)-1))
+	p.trackRecipient(l)
 }
 
 func (p *forwardDialog) key(d *deskSheet, code int, ctrl bool) bool {

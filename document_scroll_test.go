@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"runtime"
@@ -71,6 +72,7 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) 
 	W, H = 1100, 800
 	initSDL(!visible)
 	defer shutdown()
+	focusMainSDLFixture(t)
 	if visible {
 		api.SetWindowTitle(win, "Zalo Go · Kiểm tra cuộn My Documents (chỉ đọc)")
 	}
@@ -122,6 +124,23 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) 
 		drawn := map[string]bool{}
 		frames := 0
 		for {
+			if frames%16 == 0 {
+				// Pump the independent SDL window without dispatching real input
+				// to the read-only probe.
+				var ev [64]byte
+				for api.PollEvent(&ev) != 0 {
+					switch binary.LittleEndian.Uint32(ev[:]) {
+					case 0x1000, 0x1001:
+						releaseDropText(&ev)
+					case 0x100:
+						t.Skip("preview closed")
+					case 0x200:
+						if ev[12] == sdlWindowEventClose {
+							t.Skip("preview closed")
+						}
+					}
+				}
+			}
 			if visible && frames%16 == 0 {
 				scene()
 			} else {
@@ -139,8 +158,10 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) 
 					drawn[b.msgID] = true
 				}
 			}
-			if direction > 0 && groups.noOlder && groups.pageOffset == len(groups.page)-1 {
-				break
+			if direction > 0 && groups.noOlder {
+				if room, known := groups.olderScrollRoom(1); known && room == 0 {
+					break
+				}
 			}
 			if direction < 0 && groups.atLatest() {
 				break

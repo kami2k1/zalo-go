@@ -568,6 +568,7 @@ func setTextInputRect(r rect) {
 
 func shutdown() {
 	unregisterWakeEvent()
+	mainWheel = wheelMotion{}
 	nativeHitTestActive = false
 	windowInLoginMode = false
 	windowMaximized = false

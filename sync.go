@@ -2295,6 +2295,9 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 						msg.MsgType = model.MsgTypeVideo
 					} else if op.file.photo {
 						msg.MsgType = model.MsgTypePhoto
+						if op.file.quickPhotoURL != "" {
+							msg.Attachment = op.file.quickPhotoEcho()
+						}
 					}
 				}
 				groups.store.Echo(event.GroupMessage{GroupID: op.id, IsSelf: true, Message: msg})
@@ -2475,14 +2478,6 @@ func (n *network) tick() bool {
 		}
 	default:
 	}
-	if n.updateReloadSheet() {
-		changed = true
-	}
-	if n.preloadAgain && !n.preloading && time.Since(n.lastPreload) >= 3*time.Second {
-		n.refreshPreviews()
-		changed = true
-	}
-
 	hasRow := groups != nil && selected >= 0 && selected < len(groups.rows)
 	var row inbox.Row
 	if hasRow {
@@ -2511,11 +2506,16 @@ drainUpdates:
 			break drainUpdates
 		}
 	}
-	if needGlobal {
+	// Consume reconnects and queued F5 requests together. Starting the
+	// queued pass first would immediately queue an identical second pass.
+	if needGlobal || n.preloadAgain && !n.preloading && now.Sub(n.lastPreload) >= 3*time.Second {
 		n.refreshPreviews()
-		if hasRow {
+		if needGlobal && hasRow {
 			needReschedule = true
 		}
+		changed = true
+	}
+	if n.updateReloadSheet() {
 		changed = true
 	}
 

@@ -1053,28 +1053,24 @@ func (v *cardView) preparePreview() {
 	switch v.card.Type {
 	case model.MsgTypePhoto, inbox.MsgTypeDoodle:
 		if len(v.albumTiles) > 0 {
-			v.prepareAlbumPreviews()
 			return
 		}
-		primary := v.card.URL
-		if !mediaURL(primary) {
-			primary = v.card.Thumbnail
-		}
-		if !mediaURL(primary) {
-			primary = v.card.HDURL
-		}
-		t, failed, hasAny := resolveProgressivePreview(primary, v.card.Thumbnail)
+		t, failed, hasAny := resolvePhotoPreview(v.card, 0)
 		v.preview = t
 		if v.preview != nil {
 			v.state = cardStateReady
-			v.resizeMediaBox(v.preview.w, v.preview.h, mediaMinWidth, mediaMaxWidth, mediaMinHeight, mediaMaxHeight)
+			// A temporary thumbnail must not change the scroll geometry.
+			if v.card.Width <= 0 || v.card.Height <= 0 {
+				v.resizeMediaBox(v.preview.w, v.preview.h, mediaMinWidth, mediaMaxWidth, mediaMinHeight, mediaMaxHeight)
+			}
 		} else if !hasAny || failed {
 			v.state = cardStateError
 		}
 	case inbox.MsgTypePhotoGroup:
-		v.prepareAlbumPreviews()
+		// drawAlbum resolves tiles after layout, when the viewport is known.
+		return
 	case model.MsgTypeVideo:
-		link := v.card.Thumbnail
+		link := videoPosterURL(v.card.Thumbnail, v.card.URL, v.card.HDURL)
 		v.preview = previewTexture(link)
 		if v.preview != nil {
 			if mediaURL(v.card.URL) {
@@ -1146,35 +1142,22 @@ func (v *cardView) preparePreview() {
 	}
 }
 
-func (v *cardView) prepareAlbumPreviews() {
-	for i := range v.albumTiles {
-		t := &v.albumTiles[i]
-		if t.recalled {
-			continue
+func (t *albumTile) preparePreview() {
+	c := t.card
+	if t.isVideo {
+		// The stream remains playable even if the optional poster is absent
+		// or expired. An image retry button would swallow the Play action.
+		t.preview, t.loading = nil, false
+		t.failed = !mediaURL(c.URL) && !mediaURL(c.HDURL)
+		if link := videoPosterURL(c.Thumbnail, c.URL, c.HDURL); link != "" && previews != nil {
+			t.preview = previews.displayPreview(link, albumPreviewSide(t.w, t.h), true)
 		}
-		var primary, fallback string
-		if t.isVideo {
-			primary = t.card.Thumbnail
-		} else {
-			primary = t.card.URL
-			if !mediaURL(primary) {
-				primary = t.card.Thumbnail
-			}
-			if !mediaURL(primary) {
-				primary = t.card.HDURL
-			}
-			fallback = t.card.Thumbnail
-		}
-		texPreview, failed, hasAny := resolveProgressivePreview(primary, fallback)
-		t.preview = texPreview
-		if t.preview != nil {
-			t.loading, t.failed = false, false
-		} else if (!hasAny && !mediaURL(t.card.URL)) || failed {
-			t.loading, t.failed = false, true
-		} else {
-			t.loading = true
-		}
+		return
 	}
+	im, failed, hasAny := resolvePhotoPreview(c, albumPreviewSide(t.w, t.h))
+	t.preview = im
+	t.failed = im == nil && (!hasAny || failed)
+	t.loading = im == nil && !t.failed
 }
 
 func (v *cardView) stickerImageURL() string {
@@ -1384,7 +1367,7 @@ func buildPhotoCard(v *cardView, m inbox.Message, c inbox.Card, maxWidth int) {
 	if c.Width > 0 && c.Height > 0 {
 		v.resizeMediaBox(c.Width, c.Height, mediaMinWidth, mediaMaxWidth, mediaMinHeight, mediaMaxHeight)
 	}
-	if mediaURL(c.HDURL) || c.HDURL != "" {
+	if mediaURL(c.HDURL) {
 		v.badge = "HD"
 	}
 	hasMedia := mediaURL(c.URL) || mediaURL(c.Thumbnail) || mediaURL(c.HDURL)
@@ -1482,7 +1465,7 @@ func albumPresentation(msgs []inbox.Message, total int, maxWidth int) *cardView 
 			card:     c,
 			recalled: m.Recalled || m.Expired,
 			isVideo:  c.Type == model.MsgTypeVideo,
-			isHD:     mediaURL(c.HDURL) || c.HDURL != "",
+			isHD:     mediaURL(c.HDURL),
 		}
 		if i == len(shown)-1 && moreCount > 0 {
 			t.moreCount = moreCount
@@ -1866,6 +1849,7 @@ func syntheticItemMessage(parent inbox.Message, item inbox.Card, idx int) inbox.
 	ex := (inbox.Extra{Version: 1, Type: item.Type, Payload: raw, URL: item.URL}).Encode()
 	return inbox.Message{
 		ID:       fmt.Sprintf("%s#%d", parent.ID, idx),
+		ThreadID: parent.ThreadID,
 		ClientID: parent.ClientID,
 		UID:      parent.UID,
 		Sender:   parent.Sender,
@@ -2486,12 +2470,26 @@ func photoUseCoverFit(srcW, srcH, boxW, boxH int) bool {
 	if srcW <= 0 || srcH <= 0 || boxW <= 0 || boxH <= 0 {
 		return false
 	}
-	// Default to scale-down (contain) so panoramas and tall screenshots never crop;
-	// only switch to cover when aspect ratios are nearly identical (<12% difference).
-	srcAR := float64(srcW) / float64(srcH)
-	boxAR := float64(boxW) / float64(boxH)
-	diff := math.Abs(srcAR-boxAR) / max(srcAR, boxAR)
-	return diff < 0.12
+	// Permit only rounding to the next pixel. A 12% tolerance can remove
+	// an entire column of text from the edge of a desktop screenshot.
+	return absInt(srcW*boxH-srcH*boxW) <= max(srcW, srcH)
+}
+
+// Preserve the whole photo inside a minimum-size bubble. Passing cover=false
+// alone to the generic rounded renderer stretches both axes to the given box.
+func drawPhotoPreview(t *tex, x, y, w, h, tl, tr, br, bl int, cover bool) {
+	if !cover && t != nil && t.w > 0 && t.h > 0 && w > 0 && h > 0 {
+		if t.w*h > t.h*w {
+			fit := max(1, (t.h*w+t.w/2)/t.w)
+			y += (h - fit) / 2
+			h = fit
+		} else {
+			fit := max(1, (t.w*h+t.h/2)/t.h)
+			x += (w - fit) / 2
+			w = fit
+		}
+	}
+	drawPreviewRounded(t, x, y, w, h, tl, tr, br, bl, cover)
 }
 
 func (v *cardView) drawPhoto(x, y, w int, cp cardPalette) {
@@ -2509,7 +2507,7 @@ func (v *cardView) drawPhoto(x, y, w int, cp cardPalette) {
 	}
 	if v.preview != nil {
 		useCover := photoUseCoverFit(v.preview.w, v.preview.h, w, mh)
-		drawPreviewRounded(v.preview, x, y, w, mh, imgR, imgR, br, bl, useCover)
+		drawPhotoPreview(v.preview, x, y, w, mh, imgR, imgR, br, bl, useCover)
 	} else if v.state == cardStateError {
 		ico("PhotoFailed_24_Line", x+w/2, y+mh/2-12, 26, cp.sub)
 		center(x+w/2, y+mh/2+14, 12, trim(v.subtitle, max(40, w-20), 12, 0), cp.sub, 0)
@@ -2634,8 +2632,18 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 	blockShare := currentThreadBlockSharing()
 
 	// Album grid itself is frameless (no bubble chrome behind inter-tile gaps).
-	for _, t := range v.albumTiles {
+	for i := range v.albumTiles {
+		t := &v.albumTiles[i]
 		tx, ty := x+t.x, y+t.y
+		if tx+t.w <= 0 || ty+t.h <= 0 || tx >= W || ty >= H {
+			continue
+		}
+		if hasActiveClip {
+			visible := intersectRect(activeClip, rr(tx, ty, t.w, t.h))
+			if visible.W <= 0 || visible.H <= 0 {
+				continue
+			}
+		}
 		tileR := max(t.rTL, max(t.rTR, max(t.rBR, t.rBL)))
 		box(tx, ty, t.w, t.h, tileR, theme.tile)
 		if t.recalled {
@@ -2643,8 +2651,13 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 			center(tx+t.w/2, ty+t.h/2, 11, "Đã thu hồi", cp.undoText, 0)
 			continue
 		}
+		// Preview textures belong to the current SDL renderer and frame.
+		// Keep them out of the reusable layout, even after a resize.
+		tile := *t
+		t = &tile
+		t.preparePreview()
 		if t.preview != nil {
-			drawPreviewRounded(t.preview, tx, ty, t.w, t.h, t.rTL, t.rTR, t.rBR, t.rBL, !t.contain)
+			drawPhotoPreview(t.preview, tx, ty, t.w, t.h, t.rTL, t.rTR, t.rBR, t.rBL, !t.contain)
 		} else if t.failed {
 			ico("PhotoFailed_24_Line", tx+t.w/2, ty+t.h/2-8, 20, cp.sub)
 			if t.w >= 64 && t.h >= 56 {
@@ -2658,7 +2671,7 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 				index:  t.index,
 			})
 			continue
-		} else {
+		} else if t.loading {
 			drawMediaLoadingRing(tx+t.w/2, ty+t.h/2, min(10, min(t.w, t.h)/5), cp.accent)
 		}
 
@@ -3604,16 +3617,16 @@ func openAlbumPhotoWithParent(parent inbox.Message, album []inbox.Message, index
 		return
 	}
 	c := target.Card()
-	if c.Type == model.MsgTypeVideo && mediaURL(c.URL) {
-		openClip(target, c.URL, nil, func() { attachmentMenu(target) })
-		return
-	}
 	// Preserve Lightbox prev/next across synthetic MsgTypePhotoGroup child items (P-13).
 	if parent.ID != "" && parent.Card().Type == inbox.MsgTypePhotoGroup && index >= 0 && index < len(parent.Card().Items) {
 		if mediaURL(c.URL) || mediaURL(c.Thumbnail) || mediaURL(c.HDURL) {
 			openPhotoAt(parent, index)
 			return
 		}
+	}
+	if c.Type == model.MsgTypeVideo && mediaURL(c.URL) {
+		openClip(target, c.URL, nil, func() { attachmentMenu(target) })
+		return
 	}
 	if mediaURL(c.URL) || mediaURL(c.Thumbnail) || mediaURL(c.HDURL) {
 		openPhoto(target)

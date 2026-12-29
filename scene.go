@@ -2081,7 +2081,7 @@ func drawLeftSearchBar(paneW int) {
 // drawGlobalSearchEmptyOverlay upgrades the zero-result inline Global Search pane
 // with upstream assets/pc/search-empty.png (160x130) + title + subtext without editing all_search.go.
 func drawGlobalSearchEmptyOverlay(x, y, w, h int) {
-	if strings.TrimSpace(query) == "" || len(globalSearch.navigable) > 0 || globalSearch.asyncRunning {
+	if strings.TrimSpace(query) == "" || len(globalSearch.navigable) > 0 || globalSearch.asyncRunning || globalSearch.asyncErr != nil {
 		return
 	}
 	viewH := globalSearch.viewH

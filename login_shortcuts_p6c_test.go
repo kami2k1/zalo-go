@@ -335,6 +335,7 @@ func TestShortcutsP6CEscNeverQuitsAndCtrlQAndPopoverOrder(t *testing.T) {
 	live = true
 	infoOpen = true
 	searchInChat = true
+	wasInfoOpenBeforeSearch = true
 	replyTo = &inbox.Message{ID: "m1", Text: "Trả lời"}
 	settings = true
 	filter = true
@@ -354,8 +355,8 @@ func TestShortcutsP6CEscNeverQuitsAndCtrlQAndPopoverOrder(t *testing.T) {
 		t.Fatal("second Esc did not close panelOverlay")
 	}
 	keyDown(27, false)
-	if searchInChat {
-		t.Fatal("third Esc did not close searchInChat")
+	if searchInChat || infoOpen || wasInfoOpenBeforeSearch {
+		t.Fatal("third Esc did not close search, or reopened the dismissed info panel")
 	}
 	keyDown(27, false)
 	if replyTo != nil {

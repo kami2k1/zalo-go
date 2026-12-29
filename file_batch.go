@@ -17,7 +17,6 @@ import (
 	zalo "github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/event"
 	"github.com/kami2k1/zalo-api/model"
-	xdraw "golang.org/x/image/draw"
 	"zalo-go/internal/inbox"
 )
 
@@ -340,6 +339,7 @@ type stagedComposerItem struct {
 	pngBytes     []byte
 	pngW, pngH   int
 	quickMedia   *quickMsgMediaItem
+	quickOwner   *network
 	caption      string
 	thumbTex     *tex
 	thumbTried   bool
@@ -407,13 +407,12 @@ func makeStagedThumbTex(im *image.NRGBA) *tex {
 	if w <= 0 || h <= 0 {
 		return nil
 	}
-	scale := min(1.0, 144.0/float64(max(w, h)))
-	if scale < 1 {
-		nw, nh := max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
-		scaled := image.NewNRGBA(image.Rect(0, 0, nw, nh))
-		xdraw.ApproxBiLinear.Scale(scaled, scaled.Bounds(), im, im.Bounds(), xdraw.Src, nil)
-		im = scaled
-		w, h = nw, nh
+	// The tray displays a square cover. Crop before reducing it so a
+	// panorama keeps enough pixels on its short edge for the 2x tile.
+	side := min(w, h, 2*pcMediaThumbSm)
+	if w != side || h != side {
+		im = scaleImageForRounded(im, side, side, true)
+		w, h = side, side
 	}
 	id := makeTexture(w, h)
 	if id == 0 {
@@ -589,6 +588,7 @@ func stageQuickMsgMediaInComposer(media *quickMsgMediaItem) bool {
 	composerTray.items = append(composerTray.items, &stagedComposerItem{
 		kind:       stagedKindQuickMedia,
 		quickMedia: &cp,
+		quickOwner: online,
 		name:       cp.label(),
 		isPhoto:    true,
 		ext:        "jpg",
@@ -608,8 +608,19 @@ func removeComposerTrayItem(idx int) bool {
 	return true
 }
 
+func mediaUploadBlocked(target inbox.Row) bool {
+	if online != nil && local == nil && (target.IsE2EE || target.LastE2EE || online.isE2EE(target.ID)) {
+		notice("Hội thoại mã hóa đầu cuối chưa hỗ trợ gửi bản rõ")
+		return true
+	}
+	return false
+}
+
 func sendAttachmentsDirect(b *fileBatch) {
 	if b == nil || len(b.items) == 0 || !b.valid() {
+		return
+	}
+	if mediaUploadBlocked(groups.rows[b.slot]) {
 		return
 	}
 	if local != nil {
@@ -667,6 +678,11 @@ func sendComposerStagedMedia() bool {
 	}
 	slot := selected
 	target := groups.rows[slot]
+	// Keep the whole tray intact if the current transport cannot upload
+	// encrypted media, including pasted PNGs and ordinary file attachments.
+	if mediaUploadBlocked(target) {
+		return false
+	}
 	name := people[slot].name
 	items := composerTray.items
 	composerTray.items = nil
@@ -693,11 +709,6 @@ func sendComposerStagedMedia() bool {
 					it.release()
 					continue
 				}
-				if target.IsE2EE {
-					notice("Hội thoại mã hóa đầu cuối chưa hỗ trợ gửi bản rõ")
-					composerTray.items = append(composerTray.items, it)
-					continue
-				}
 				if !online.submit(screenshotUpload(target.ID, target.Direct, it.pngBytes, it.pngW, it.pngH, it.caption)) {
 					// A busy queue must leave the preview available for retry.
 					composerTray.items = append(composerTray.items, it)
@@ -714,20 +725,16 @@ func sendComposerStagedMedia() bool {
 			sendPastedPNGAsync(target, name, payload, w, h, capStr)
 			sentAny = true
 		case stagedKindQuickMedia:
-			qm := it.quickMedia
-			it.release()
-			if qm != nil {
-				if local != nil {
-					local.post(slot, "[Hình ảnh] "+qm.label(), "", 0)
-					sentAny = true
-				} else if online != nil {
-					u := qm.previewURL()
-					if u != "" {
-						notice("Đã đính kèm ảnh tin nhắn nhanh: " + qm.label())
-					}
-					sentAny = true
-				}
+			if it.quickOwner != online || target.ID != composerTray.threadID || target.Removed {
+				it.release()
+				continue
 			}
+			if !it.submitQuickPhoto(target, slot) {
+				composerTray.items = append(composerTray.items, it)
+				continue
+			}
+			it.release()
+			sentAny = true
 		}
 	}
 	if len(localFiles) > 0 {
@@ -1135,11 +1142,11 @@ func (b *fileBatch) edit(i int) {
 		})
 	}
 	if a.photo {
-		hdDetail := "Chuẩn (nén nhanh)"
+		hdDetail := "Đang tắt"
 		if a.originalHD {
-			hdDetail = "Đang bật · Gửi ảnh HD chất lượng gốc"
+			hdDetail = "Đang bật"
 		}
-		x.add("Photo_24_Line", "Chế độ ảnh HD / gốc", hdDetail, func() {
+		x.add("Photo_24_Line", "Gửi ảnh HD", hdDetail, func() {
 			b.toggleOriginalHD(i)
 			b.edit(i)
 		})
@@ -1300,6 +1307,9 @@ upload:
 }
 
 func (b *fileBatch) start() {
+	if !b.valid() || mediaUploadBlocked(groups.rows[b.slot]) {
+		return
+	}
 	d := newSheet("Đang gửi tới "+b.name, nil)
 	d.add("chatbar-attach", "Chuẩn bị gửi…", "Bấm Dừng để ngừng sau tệp hiện tại; bấm lần 2 để hủy ngay", nil)
 	progress := make(chan string, 4)

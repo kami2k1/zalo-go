@@ -87,6 +87,7 @@ type rpMembersResult struct {
 type rpMediaResult struct {
 	threadID     model.ID
 	tab          int
+	dateFilter   int
 	appendPage   bool
 	items        []inbox.Message
 	hasMore      bool
@@ -97,6 +98,7 @@ type rpMediaResult struct {
 type rpBoardResult struct {
 	threadID   model.ID
 	tab        int
+	page       int
 	appendPage bool
 	items      []boardTopic
 	role       boardGroupRole
@@ -275,18 +277,19 @@ type rightPanelState struct {
 	productDetail *catalogProductDetail
 
 	// Async coordination (all results drained on SDL main thread in rightPanelPoll)
-	ctx        context.Context
-	cancel     context.CancelFunc
-	generalCh  chan rpGeneralResult
-	membersCh  chan rpMembersResult
-	mediaCh    chan rpMediaResult
-	boardCh    chan rpBoardResult
-	adminCh    chan rpAdminResult
-	blockedCh  chan rpBlockedResult
-	pendingCh  chan rpPendingResult
-	mutualCh   chan rpMutualResult
-	actionCh   chan rpActionResult
-	nextHitSeq int
+	ctx                      context.Context
+	cancel                   context.CancelFunc
+	generalCh                chan rpGeneralResult
+	membersCh                chan rpMembersResult
+	mediaCh                  chan rpMediaResult
+	boardCh                  chan rpBoardResult
+	mediaCancel, boardCancel context.CancelFunc
+	adminCh                  chan rpAdminResult
+	blockedCh                chan rpBlockedResult
+	pendingCh                chan rpPendingResult
+	mutualCh                 chan rpMutualResult
+	actionCh                 chan rpActionResult
+	nextHitSeq               int
 }
 
 var rightPanel = newRightPanelState()
@@ -355,6 +358,8 @@ func (rp *rightPanelState) clearSearch() {
 }
 
 func (rp *rightPanelState) cancelPending() {
+	rp.stopMediaLoad()
+	rp.stopBoardLoad()
 	if rp.cancel != nil {
 		rp.cancel()
 		rp.cancel = nil
@@ -367,8 +372,6 @@ func (rp *rightPanelState) cancelPending() {
 	rp.members.profilesCh = nil
 	rp.generalCh = nil
 	rp.membersCh = nil
-	rp.mediaCh = nil
-	rp.boardCh = nil
 	rp.adminCh = nil
 	rp.blockedCh = nil
 	rp.pendingCh = nil
@@ -496,6 +499,11 @@ func openRightPanelMediaTab(tab int) {
 	if tab < libraryTabMedia || tab > libraryTabLink {
 		tab = libraryTabMedia
 	}
+	// "Xem tất cả" starts an unfiltered view, even after returning
+	// from a different category via the header's back button.
+	rightPanel.media.senderFilter = ""
+	rightPanel.media.dateFilter = libraryDateAll
+	rightPanel.media.typeFilter = 0
 	rightPanel.media.tab = tab
 	rightPanel.media.multiSelect = false
 	rightPanel.media.picked = map[string]bool{}
@@ -779,7 +787,7 @@ func rightPanelWheel(x, y, dy int) bool {
 		return false
 	}
 	prev := rp.scrollOffset()
-	rp.setScrollOffset(prev - 48*dy)
+	rp.setScrollOffset(prev - 48*normalizeTimelineWheel(dy))
 	// Trigger infinite scroll when near bottom of rpMedia.
 	if rp.current() == rpMedia && rp.media.hasMore && !rp.media.loading && rp.scrollOffset()+rp.viewH >= rp.contentH-180 {
 		if slot, row, ok := rp.currentSlotAndRow(); ok {
@@ -1030,13 +1038,12 @@ func rightPanelPoll() bool {
 	if rp.mediaCh != nil {
 		select {
 		case res := <-rp.mediaCh:
-			rp.mediaCh = nil
-			rp.media.loading = false
-			if res.threadID == rp.threadID && res.tab == rp.media.tab {
+			rp.stopMediaLoad()
+			if res.threadID == rp.threadID && res.tab == rp.media.tab && res.dateFilter == rp.media.dateFilter {
 				rp.media.loaded = true
 				rp.media.loadedTab = res.tab
 				rp.media.loadedThread = res.threadID
-				rp.media.loadedDate = rp.media.dateFilter
+				rp.media.loadedDate = res.dateFilter
 				if res.appendPage {
 					rp.media.items = mergeLibraryItems(rp.media.items, res.items)
 				} else {
@@ -1059,13 +1066,15 @@ func rightPanelPoll() bool {
 	if rp.boardCh != nil {
 		select {
 		case res := <-rp.boardCh:
-			rp.boardCh = nil
-			rp.board.loading = false
+			rp.stopBoardLoad()
 			if res.threadID == rp.threadID && res.tab == rp.board.tab {
 				rp.board.loaded = true
 				rp.board.loadedTab = res.tab
 				rp.board.loadedThread = res.threadID
 				rp.board.err = res.err
+				if res.err == "" {
+					rp.board.page = max(1, res.page)
+				}
 				rp.board.role = res.role
 				if res.pinVersion >= 0 {
 					rp.board.pinVersion = res.pinVersion
@@ -1530,13 +1539,39 @@ func (rp *rightPanelState) startMemberViewportHydration() {
 	})
 }
 
+func (rp *rightPanelState) stopMediaLoad() {
+	if rp.mediaCancel != nil {
+		rp.mediaCancel()
+		rp.mediaCancel = nil
+	}
+	rp.mediaCh = nil
+	rp.media.loading = false
+}
+func (rp *rightPanelState) stopBoardLoad() {
+	if rp.boardCancel != nil {
+		rp.boardCancel()
+		rp.boardCancel = nil
+	}
+	rp.boardCh = nil
+	rp.board.loading = false
+}
+
 func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bool) {
 	tab := rp.media.tab
 	if tab < libraryTabMedia || tab > libraryTabLink {
 		tab = libraryTabMedia
 		rp.media.tab = tab
 	}
+	dateFilter := rp.media.dateFilter
+	// loaded* describes the key of the pending request as well. Repaints
+	// must keep polling its existing channel instead of replacing the worker.
+	if rp.media.loading && rp.media.loadedThread == row.ID && rp.media.loadedTab == tab && rp.media.loadedDate == dateFilter {
+		return
+	}
+	rp.stopMediaLoad()
+	rp.media.loadedTab, rp.media.loadedThread, rp.media.loadedDate = tab, row.ID, dateFilter
 	if !appendPage {
+		rp.media.loaded = false
 		rp.media.after = inbox.Message{}
 		rp.media.serverCursor = ""
 		rp.media.items = nil
@@ -1590,14 +1625,15 @@ func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bo
 	a := online.archive
 	ch := make(chan rpMediaResult, 1)
 	rp.mediaCh = ch
-	baseCtx := rp.activeCtx()
+	ctx, cancel := context.WithTimeout(rp.activeCtx(), 20*time.Second)
+	rp.mediaCancel = cancel
 	online.wg.Go(func() {
-		ctx, cancel := context.WithTimeout(baseCtx, 20*time.Second)
 		defer cancel()
 		items, more, nextID, note := loadMediaStorePage(ctx, c, a, tid, direct, tab, after, cursor, initial)
 		ch <- rpMediaResult{
 			threadID:     tid,
 			tab:          tab,
+			dateFilter:   dateFilter,
 			appendPage:   appendPage,
 			items:        items,
 			hasMore:      more,
@@ -1624,8 +1660,14 @@ func (rp *rightPanelState) collectMediaSenders() {
 }
 
 func (rp *rightPanelState) loadBoardAsync(slot int, row inbox.Row, tab int, appendPage bool) {
+	if rp.board.loading && rp.board.loadedTab == tab && rp.board.loadedThread == row.ID {
+		return
+	}
+	rp.stopBoardLoad()
 	rp.board.tab = tab
+	rp.board.loadedTab, rp.board.loadedThread = tab, row.ID
 	if !appendPage {
+		rp.board.loaded = false
 		rp.board.page = 1
 		rp.board.items = nil
 		rp.board.hasMore = false
@@ -1688,9 +1730,9 @@ func (rp *rightPanelState) loadBoardAsync(slot int, row inbox.Row, tab int, appe
 	c := online.c
 	ch := make(chan rpBoardResult, 1)
 	rp.boardCh = ch
-	baseCtx := rp.activeCtx()
+	ctx, cancel := context.WithTimeout(rp.activeCtx(), 15*time.Second)
+	rp.boardCancel = cancel
 	online.wg.Go(func() {
-		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
 		defer cancel()
 		items, role, ver, more, err := fetchBoardTabPage(ctx, c, row, tab, cur, 20)
 		errText := ""
@@ -1700,6 +1742,7 @@ func (rp *rightPanelState) loadBoardAsync(slot int, row inbox.Row, tab int, appe
 		ch <- rpBoardResult{
 			threadID:   tid,
 			tab:        tab,
+			page:       cur.Page,
 			appendPage: appendPage,
 			items:      items,
 			role:       role,
@@ -2175,6 +2218,12 @@ func rpFormatShortDate(ms int64) string {
 
 func rpMediaThumbURL(m inbox.Message) string {
 	c := m.Card()
+	if c.Type == model.MsgTypeVideo {
+		if poster := videoPosterURL(m.Thumb, c.URL, c.HDURL); poster != "" {
+			return poster
+		}
+		return videoPosterURL(c.Thumbnail, c.URL, c.HDURL)
+	}
 	if m.Thumb != "" && mediaURL(m.Thumb) {
 		return m.Thumb
 	}
@@ -2184,7 +2233,40 @@ func rpMediaThumbURL(m inbox.Message) string {
 	if c.URL != "" && mediaURL(c.URL) && libraryKind(m) == 1 {
 		return c.URL
 	}
+	if mediaURL(c.HDURL) && libraryKind(m) == 1 {
+		return c.HDURL
+	}
 	return ""
+}
+
+func libraryTilePreview(m inbox.Message, thumb string, size int) *tex {
+	if previews == nil {
+		return nil
+	}
+	side := albumPreviewSide(size, size)
+	// The thumbnail can expire separately from the other renditions. Use an
+	// already displayed chat photo without issuing another HTTP request.
+	c := m.Card()
+	if c.Type == model.MsgTypeVideo {
+		thumb = videoPosterURL(thumb, c.URL, c.HDURL)
+	}
+	if c.Type != model.MsgTypePhoto && c.Type != inbox.MsgTypeDoodle {
+		c.URL, c.HDURL = "", ""
+	}
+	if tx, _, n := previews.cachedTile([3]string{thumb, c.URL, c.HDURL}, side); tx != nil {
+		if n >= size || c.Type == model.MsgTypeVideo {
+			return tx
+		}
+		c.Thumbnail = thumb
+		tx, _, _ = resolvePhotoPreview(c, side)
+		return tx
+	}
+	if mediaURL(thumb) && !previewFailed(thumb) {
+		return previews.displayPreview(thumb, side, true)
+	}
+	c.Thumbnail = thumb
+	tx, _, _ := resolvePhotoPreview(c, side)
+	return tx
 }
 
 func rpOpenMediaMessage(m inbox.Message) {
@@ -2195,18 +2277,20 @@ func rpOpenMediaMessage(m inbox.Message) {
 	kind := libraryKind(m)
 	c := m.Card()
 	switch kind {
-	case 1:
+	case 1, 2:
 		if m.Image > 0 {
 			gallery = m.Image - 1
 			return
 		}
-		openPhoto(m)
-	case 2:
-		if mediaURL(c.URL) {
-			openClip(m, c.URL, nil, nil)
-			return
+		// The store includes older pages and has its own filters. Capture
+		// the visible collection instead of navigating the chat timeline.
+		items := rightPanel.mediaPrev
+		if rightPanel.current() == rpMedia {
+			items = rightPanel.filteredMediaItems()
+		} else {
+			items = slices.Clone(items)
 		}
-		openPhoto(m)
+		openPanelMedia(rightPanel.threadID, items, m)
 	case 3:
 		attachmentMenu(m)
 	case 4:
@@ -2952,13 +3036,16 @@ func (rp *rightPanelState) drawFullWidthNeutralBtn(x, y, w, clipY, clipH int, la
 func (rp *rightPanelState) drawMediaTile(tx, ty, sz int, m inbox.Message, multi, selectedItem bool, clipY, clipH int, onClick, onRightClick func(mx, my int)) {
 	p := theme
 	hid := rp.nextHoverID()
+	if clipH <= 0 || ty+sz <= clipY || ty >= clipY+clipH {
+		return
+	}
 	rpBox(tx, ty, sz, sz, pcMediaThumbR, p.tile)
 	kind := libraryKind(m)
 	thumb := rpMediaThumbURL(m)
 	if m.Image > 0 {
 		rpPhoto(pic((m.Image-1)%8), tx, ty, sz, sz, pcMediaThumbR)
 	} else if thumb != "" {
-		if t := previewTexture(thumb); t != nil {
+		if t := libraryTilePreview(m, thumb, sz); t != nil {
 			side := min(t.w, t.h)
 			src := rr((t.w-side)/2, (t.h-side)/2, max(1, side), max(1, side))
 			dst := rr(tx, ty, sz, sz)
@@ -3010,6 +3097,9 @@ func (rp *rightPanelState) drawFileRow(x, y, w, clipY, clipH int, m inbox.Messag
 	p := theme
 	rowH := 56
 	hid := rp.nextHoverID()
+	if clipH <= 0 || y+rowH <= clipY || y >= clipY+clipH {
+		return y + rowH
+	}
 	hovered := rp.hoverID == hid
 	if hovered {
 		rpFill(x+1, y, w-1, rowH, p.hover)
@@ -3099,6 +3189,9 @@ func (rp *rightPanelState) drawLinkRow(x, y, w, clipY, clipH int, m inbox.Messag
 	p := theme
 	rowH := 56
 	hid := rp.nextHoverID()
+	if clipH <= 0 || y+rowH <= clipY || y >= clipY+clipH {
+		return y + rowH
+	}
 	if rp.hoverID == hid {
 		rpFill(x+1, y, w-1, rowH, p.hover)
 	}
@@ -3111,7 +3204,7 @@ func (rp *rightPanelState) drawLinkRow(x, y, w, clipY, clipH int, m inbox.Messag
 	rpBox(left, y+8, 40, 40, 4, p.subtle)
 	thumb := rpMediaThumbURL(m)
 	if thumb != "" {
-		if t := previewTexture(thumb); t != nil {
+		if t := libraryTilePreview(m, thumb, 40); t != nil {
 			side := min(t.w, t.h)
 			src := rr((t.w-side)/2, (t.h-side)/2, max(1, side), max(1, side))
 			dst := rr(left, y+8, 40, 40)
@@ -3608,8 +3701,8 @@ func (rp *rightPanelState) openMemberContextMenu(slot int, row inbox.Row, m pers
 // --- View 2: rpMedia (← Kho lưu trữ) ---
 
 func (rp *rightPanelState) mediaPickKey(m inbox.Message) string {
-	if m.ID != "" {
-		return m.ID
+	if id := m.GlobalMsgID(); id != "" {
+		return id
 	}
 	return fmt.Sprintf("at:%d:%s", m.At, m.Text)
 }
@@ -4116,7 +4209,6 @@ func (rp *rightPanelState) drawBoard(x, y, w, h, slot int, row inbox.Row, remind
 		}
 		if rp.board.hasMore {
 			curY = rp.drawFullWidthNeutralBtn(x, curY, w, bodyY, bodyH, "Xem thêm", func(int, int) {
-				rp.board.page++
 				rp.loadBoardAsync(slot, row, rp.board.tab, true)
 			})
 		}

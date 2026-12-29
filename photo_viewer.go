@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,20 +81,23 @@ type viewerThumbResult struct {
 }
 
 type viewerDownloadResult struct {
+	key  string
 	path string
 	err  error
 }
 
 type photoEntry struct {
-	message    inbox.Message
-	thumb      string
-	stdURL     string
-	hdURL      string
-	caption    string
-	albumID    string
-	albumIndex int
-	albumTotal int
-	itemIndex  int
+	message         inbox.Message
+	kind            model.MsgType
+	albumVideoExtra string
+	thumb           string
+	stdURL          string
+	hdURL           string
+	caption         string
+	albumID         string
+	albumIndex      int
+	albumTotal      int
+	itemIndex       int
 }
 
 func (e photoEntry) primaryKey() string {
@@ -107,7 +111,20 @@ func (e photoEntry) primaryKey() string {
 }
 
 func (e photoEntry) isVideo() bool {
-	return e.message.Kind() == model.MsgTypeVideo
+	if e.kind != "" {
+		return e.kind == model.MsgTypeVideo
+	}
+	return e.albumVideoExtra != "" || e.message.Kind() == model.MsgTypeVideo
+}
+
+// Keep the album ID and thread on the viewer, but give the player the
+// selected video's kind, dimensions and duration instead of the album's.
+func (e photoEntry) mediaMessage() inbox.Message {
+	m := e.message
+	if e.albumVideoExtra != "" {
+		m.Extra, m.Thumb = e.albumVideoExtra, e.thumb
+	}
+	return m
 }
 
 func (e photoEntry) hasDistinctHD() bool {
@@ -117,12 +134,24 @@ func (e photoEntry) hasDistinctHD() bool {
 	return mediaURL(e.hdURL) && e.hdURL != e.stdURL && (mediaURL(e.stdURL) || mediaURL(e.thumb))
 }
 
+// Some video records repeat the stream in the poster field. Use the same
+// check in the timeline, gallery tiles, side panel and full-screen viewer.
+func videoPosterURL(poster, stream, hd string) string {
+	if !mediaURL(poster) || poster == stream || poster == hd {
+		return ""
+	}
+	path, _, _ := strings.Cut(poster, "?")
+	path, _, _ = strings.Cut(path, "#")
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi", ".m3u8":
+		return ""
+	}
+	return poster
+}
+
 func (e photoEntry) fetchURL(hd bool) string {
 	if e.isVideo() {
-		if mediaURL(e.thumb) {
-			return e.thumb
-		}
-		return ""
+		return videoPosterURL(e.thumb, e.stdURL, e.hdURL)
 	}
 	if hd && mediaURL(e.hdURL) {
 		return e.hdURL
@@ -146,9 +175,6 @@ func (e photoEntry) downloadURL(hd bool) string {
 		}
 		if mediaURL(e.hdURL) {
 			return e.hdURL
-		}
-		if mediaURL(e.thumb) {
-			return e.thumb
 		}
 		return ""
 	}
@@ -203,6 +229,14 @@ type photoViewer struct {
 	hideSlider             bool
 	cancel                 context.CancelFunc
 	pending                <-chan viewerFetchResult
+	waitPreview            string
+	railPage               []inbox.Message
+	railStore              *inbox.Store
+	railStoreSlot          int
+	railStoreRevision      uint64
+	railEntries            []photoEntry
+	railEntryIndex         int
+	railExpires            int64
 	dlCancel               context.CancelFunc
 	dlPending              <-chan viewerDownloadResult
 	dlStatus               string
@@ -235,6 +269,7 @@ type photoViewer struct {
 	railMaxScroll    int
 	railAutoFollow   bool
 	railLastOldestID string
+	panelSource      *panelPhotoSource
 	railThumbs       map[string]*tex
 	railThumbOrder   []string
 	railThumbPending map[string]bool
@@ -404,10 +439,15 @@ func extractStandardPhotoURL(m inbox.Message, hdURL string) string {
 }
 
 func buildPhotoEntry(m inbox.Message, itemIndex int) (photoEntry, bool) {
-	if m.Recalled || m.Expire(viewerNowFn().UnixMilli()) {
+	if m.DeletedForMe || m.Recalled || m.Expire(viewerNowFn().UnixMilli()) {
 		return photoEntry{}, false
 	}
-	c := m.Card()
+	return buildPhotoEntryFromCard(m, m.Card(), itemIndex)
+}
+
+// Decode the album once. Parsing the complete payload again for each
+// child makes opening a large gallery quadratic on the SDL thread.
+func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (photoEntry, bool) {
 	if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) > 0 {
 		if itemIndex < 0 || itemIndex >= len(c.Items) {
 			itemIndex = 0
@@ -415,6 +455,7 @@ func buildPhotoEntry(m inbox.Message, itemIndex int) (photoEntry, bool) {
 		sub := c.Items[itemIndex]
 		e := photoEntry{
 			message:    m,
+			kind:       sub.Type,
 			thumb:      sub.Thumbnail,
 			stdURL:     sub.URL,
 			hdURL:      sub.HDURL,
@@ -427,7 +468,9 @@ func buildPhotoEntry(m inbox.Message, itemIndex int) (photoEntry, bool) {
 		if e.caption == "" {
 			e.caption = viewerCaption(m, c)
 		}
-		if e.thumb == "" {
+		if sub.Type == model.MsgTypeVideo {
+			e.albumVideoExtra = syntheticItemMessage(m, sub, itemIndex).Extra
+		} else if e.thumb == "" {
 			e.thumb = e.stdURL
 		}
 		if e.primaryKey() == "" {
@@ -446,6 +489,7 @@ func buildPhotoEntry(m inbox.Message, itemIndex int) (photoEntry, bool) {
 	}
 	e := photoEntry{
 		message:    m,
+		kind:       c.Type,
 		thumb:      c.Thumbnail,
 		stdURL:     stdURL,
 		hdURL:      c.HDURL,
@@ -500,6 +544,13 @@ func openPhotoAt(m inbox.Message, itemIndex int) {
 }
 
 func openPhotoEntry(entry photoEntry, keepSliderState bool, railScroll int, autoFollow bool) {
+	openPhotoEntryFrom(entry, keepSliderState, railScroll, autoFollow, nil)
+}
+
+func openPhotoEntryFrom(entry photoEntry, keepSliderState bool, railScroll int, autoFollow bool, panelSource *panelPhotoSource) {
+	if entry.message.ThreadID == "" && groups != nil {
+		entry.message.ThreadID = groups.activeThreadID().String()
+	}
 	openerID := activeOpenerWindowID()
 	var sub *sdlSubWindow
 	if multiWindowEnabled() {
@@ -543,6 +594,7 @@ func openPhotoEntry(entry photoEntry, keepSliderState bool, railScroll int, auto
 			hoverRailIdx:    -1,
 			railScroll:      railScroll,
 			railAutoFollow:  autoFollow,
+			panelSource:     panelSource,
 			railThumbs:      prevThumbs,
 			railThumbOrder:  prevOrder,
 			videoControlsAt: viewerNowFn(),
@@ -573,13 +625,10 @@ func (v *photoViewer) threadID() model.ID {
 	if v == nil {
 		return ""
 	}
-	if v.message.ThreadID != "" {
-		return model.ID(v.message.ThreadID)
+	if slot := conversationSlotForMessage(v.message); slot >= 0 {
+		return groups.rows[slot].ID
 	}
-	if groups != nil && selected >= 0 && selected < len(groups.rows) {
-		return groups.rows[selected].ID
-	}
-	return ""
+	return model.ID(v.message.ThreadID)
 }
 
 func (v *photoViewer) threadTitle() string {
@@ -589,19 +638,8 @@ func (v *photoViewer) threadTitle() string {
 	if v.sample >= 0 {
 		return "Zalo Photo"
 	}
-	if groups != nil && v.message.ThreadID != "" {
-		tid := model.ID(v.message.ThreadID)
-		for _, r := range groups.rows {
-			if r.ID == tid {
-				if name := strings.TrimSpace(r.Name); name != "" {
-					return name
-				}
-				break
-			}
-		}
-	}
-	if groups != nil && selected >= 0 && selected < len(groups.rows) {
-		if name := strings.TrimSpace(groups.rows[selected].Name); name != "" {
+	if slot := conversationSlotForMessage(v.message); slot >= 0 {
+		if name := strings.TrimSpace(groups.rows[slot].Name); name != "" {
 			return name
 		}
 	}
@@ -611,14 +649,41 @@ func (v *photoViewer) threadTitle() string {
 	return "Zalo Photo"
 }
 
+func sameViewerThread(a, b string) bool {
+	if a == b {
+		return true
+	}
+	// Desktop snapshots use bare numeric group IDs. Wire events may carry
+	// the same group prefixed by g. Keep opaque and direct IDs distinct.
+	group := strings.TrimPrefix(a, "g")
+	return group == strings.TrimPrefix(b, "g") && validID(model.ID(group))
+}
+
+// A detached viewer may still be on the previous chat. Never route its
+// reactions, recall, jump or other menu operations to the newly selected row.
+func conversationSlotForMessage(m inbox.Message) int {
+	if groups == nil {
+		return -1
+	}
+	if selected >= 0 && selected < len(groups.rows) && (m.ThreadID == "" || sameViewerThread(groups.rows[selected].ID.String(), m.ThreadID)) {
+		return selected
+	}
+	if m.ThreadID != "" {
+		for i := range groups.rows {
+			if sameViewerThread(groups.rows[i].ID.String(), m.ThreadID) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 func (v *photoViewer) isBlockSharing() bool {
 	if v == nil || v.sample >= 0 {
 		return false
 	}
-	if tid := v.threadID(); tid != "" && blockSharingActive(tid) {
-		return true
-	}
-	return false
+	tid, raw := v.threadID(), model.ID(v.message.ThreadID)
+	return tid != "" && blockSharingActive(tid) || raw != "" && raw != tid && blockSharingActive(raw)
 }
 
 func (v *photoViewer) isVideo() bool {
@@ -629,12 +694,16 @@ func (v *photoViewer) startVideo() {
 	if v == nil || !v.isVideo() {
 		return
 	}
+	m := v.entry.mediaMessage()
 	link := v.entry.stdURL
 	if link == "" {
-		link = v.message.Details().URL
+		link = m.Details().URL
+	}
+	if link == "" && mediaURL(v.entry.hdURL) {
+		link = v.entry.hdURL
 	}
 	if viewerVideoLauncher != nil {
-		viewerVideoLauncher(v, v.message, link)
+		viewerVideoLauncher(v, m, link)
 		return
 	}
 	if !mediaURL(link) {
@@ -649,12 +718,39 @@ func (v *photoViewer) startVideo() {
 	if online != nil && online.ctx != nil {
 		parent = online.ctx
 	}
-	p := newClipPlayer(parent, v.message, nil, nil)
+	p := newClipPlayer(parent, m, nil, nil)
 	v.videoPlayer = p
 	v.videoControlsAt = viewerNowFn()
 	if online != nil && online.wg != nil {
 		online.wg.Go(func() { p.start(exe, link, nil) })
 	}
+}
+
+// Textures are renderer-local. Reuse only full-resolution static pixels
+// retained on the main SDL thread, never an album tile or a GIF poster.
+func (v *photoViewer) useNativePreview(link string, hd bool) bool {
+	if previews == nil || renderer == 0 || v.isVideo() || !mediaURL(link) {
+		return false
+	}
+	source := textures
+	if activePaintSub != nil {
+		source = mainTexturesRef
+	}
+	tx := source[previews.key(link)]
+	if tx == nil || !tx.nativeStill || tx.srcNRGBA == nil {
+		return false
+	}
+	// cleanupResources clears private viewer memory on close. Sharing that
+	// backing array would wipe the chat preview and every child renderer.
+	img := *tx.srcNRGBA
+	img.Pix = bytes.Clone(img.Pix)
+	v.setPixels(&img)
+	if v.failed {
+		return false
+	}
+	v.animation = nil
+	v.hdLoaded, v.hdMode = hd, hd
+	return true
 }
 
 func (v *photoViewer) startFetch() {
@@ -666,9 +762,15 @@ func (v *photoViewer) startFetch() {
 		v.cancel = nil
 	}
 	v.pending = nil
+	v.waitPreview = ""
 	v.failed = false
 	v.expired = false
 	v.errorMsg = ""
+	// The stage and rail share the preview loader for video posters.
+	// Do not start an independent full-size image download as well.
+	if v.isVideo() && previews != nil && previews.want != nil {
+		return
+	}
 	if online == nil || online.wg == nil || online.ctx == nil {
 		return
 	}
@@ -677,12 +779,30 @@ func (v *photoViewer) startFetch() {
 		return
 	}
 	wantHD := v.hdMode && mediaURL(v.entry.hdURL) && link == v.entry.hdURL
+	standard := v.entry.stdURL
+	if v.useNativePreview(link, wantHD) {
+		return
+	}
+	if previews != nil && previews.pending[link] != 0 && !v.isVideo() {
+		// A click during preview decode must not race it with a second GET.
+		// Once the worker returns, a reduced tile still needs a full fetch.
+		previews.promotePrefetchedImage(link)
+		v.waitPreview = link
+		return
+	}
+	if wantHD && v.full == nil && standard != link && previews != nil && previews.isExhausted(link) && v.useNativePreview(standard, false) {
+		return
+	}
 	ctx, stop := context.WithTimeout(online.ctx, 25*time.Second)
 	ch := make(chan viewerFetchResult, 1)
 	v.cancel, v.pending = stop, ch
 	online.wg.Go(func() {
 		defer stop()
 		res := fetchViewerPhoto(ctx, http.DefaultClient, link, wantHD)
+		if res.pixels == nil && wantHD && ctx.Err() == nil && standard != link && mediaURL(standard) {
+			// HD and standard links may expire independently.
+			res = fetchViewerPhoto(ctx, http.DefaultClient, standard, false)
+		}
 		if ctx.Err() == nil {
 			ch <- res
 		}
@@ -779,6 +899,9 @@ func (v *photoViewer) setPixels(im *image.NRGBA) {
 		return
 	}
 	api.SetTextureBlendMode(id, 1)
+	if api.SetTextureScaleMode != nil {
+		_ = api.SetTextureScaleMode(id, 1)
+	}
 	if v.full != nil {
 		api.DestroyTexture(v.full.id)
 	}
@@ -853,6 +976,74 @@ func currentPhoto() *photoViewer {
 	return viewer
 }
 
+// The rail must not launch a second set of full-size downloads. Reuse an
+// available frame first, then ask one loader for just the thumbnail.
+func (v *photoViewer) railPreview(e photoEntry) *tex {
+	var first string
+	sources := [3]string{e.thumb, e.stdURL, e.hdURL}
+	if e.isVideo() {
+		sources = [3]string{e.fetchURL(false)}
+	}
+	if tx, _, _ := previews.cachedTile(sources, viewerThumbSide); tx != nil {
+		return tx
+	}
+	for _, link := range sources {
+		if !mediaURL(link) {
+			continue
+		}
+		if v.texRenderer == 0 || v.texRenderer == renderer {
+			if tx := v.railThumbs[link]; tx != nil {
+				return tx
+			}
+		}
+		if first == "" && !previewFailed(link) {
+			first = link
+		}
+	}
+	if e.primaryKey() == v.link {
+		if v.full != nil && (v.texRenderer == 0 || v.texRenderer == renderer) {
+			return v.full
+		}
+		if (v.pending != nil || v.waitPreview != "") && first == v.entry.fetchURL(v.hdMode) {
+			return nil
+		}
+	}
+	if first != "" {
+		v.enqueueRailThumb(first)
+	}
+	return nil
+}
+
+func (v *photoViewer) stagePreview() *tex {
+	if previews == nil {
+		return nil
+	}
+	if v.isVideo() {
+		poster := v.entry.fetchURL(false)
+		if poster == "" {
+			return nil
+		}
+		// A poster already decoded for a tile is enough until the first
+		// video frame. Avoid upgrading a cached thumbnail by downloading it again.
+		if tx := previews.displayPreview(poster, 0, false); tx != nil || v.pending != nil {
+			return tx
+		}
+		return previewTexture(poster)
+	}
+	for _, link := range []string{v.entry.fetchURL(v.hdMode), v.entry.stdURL, v.link} {
+		if !mediaURL(link) {
+			continue
+		}
+		if tx := previews.displayPreview(link, 0, false); tx != nil {
+			return tx
+		}
+	}
+	if (v.pending != nil || v.waitPreview != "") && v.link == v.entry.fetchURL(v.hdMode) {
+		return nil
+	}
+	return previewTexture(v.link)
+}
+
 func (v *photoViewer) enqueueRailThumb(link string) {
 	if v == nil || link == "" || !mediaURL(link) {
 		return
@@ -863,9 +1054,9 @@ func (v *photoViewer) enqueueRailThumb(link string) {
 	if v.railThumbPending != nil && v.railThumbPending[link] {
 		return
 	}
-	// Trigger shared previews cache as well when active.
-	if previews != nil {
-		previews.enqueue(link)
+	if previews != nil && previews.want != nil && viewerThumbFetchFn == nil {
+		previews.displayPreview(link, albumPreviewSide(viewerThumbSide, viewerThumbSide), true)
+		return
 	}
 	canCustomFetch := viewerThumbFetchFn != nil
 	canNetFetch := online != nil && online.wg != nil && online.ctx != nil
@@ -976,7 +1167,10 @@ func (v *photoViewer) collectRailThumbs() bool {
 }
 
 func (v *photoViewer) maybeLoadMore() bool {
-	if v == nil || v.sample >= 0 || groups == nil || len(groups.page) == 0 {
+	if v == nil || v.panelSource != nil || v.sample >= 0 || groups == nil || len(groups.page) == 0 {
+		return false
+	}
+	if !v.ownsTimeline() {
 		return false
 	}
 	oldest := groups.page[len(groups.page)-1]
@@ -1077,20 +1271,11 @@ func pollPhotoLocked() bool {
 		return true
 	}
 	if v.message.ID != "" && groups != nil && groups.store != nil {
-		slot := selected
-		if v.message.ThreadID != "" {
-			tid := model.ID(v.message.ThreadID)
-			for i, r := range groups.rows {
-				if r.ID == tid {
-					slot = i
-					break
-				}
-			}
-		}
+		slot := conversationSlotForMessage(v.message)
 		if slot >= 0 && slot < len(groups.rows) {
 			one := []inbox.Message{v.message}
 			groups.store.ApplyChanges(slot, one)
-			if one[0].Recalled {
+			if one[0].Recalled || one[0].DeletedForMe {
 				closePhoto()
 				return true
 			}
@@ -1101,6 +1286,10 @@ func pollPhotoLocked() bool {
 		}
 	}
 	changed := false
+	if v.waitPreview != "" && (previews == nil || previews.pending[v.waitPreview] == 0) {
+		v.startFetch()
+		changed = true
+	}
 	if v.collectRailThumbs() {
 		changed = true
 	}
@@ -1123,12 +1312,11 @@ func pollPhotoLocked() bool {
 				v.dlStatus = "Tải xuống thất bại"
 			} else {
 				v.dlStatus = "Đã lưu: " + filepath.Base(dl.path)
-				v.lastSavedPath = dl.path
-				if k := v.entry.primaryKey(); k != "" {
-					viewerSavedPaths[k] = dl.path
-				}
-				if v.message.ID != "" {
-					viewerSavedPaths[v.message.ID] = dl.path
+				if dl.key != "" {
+					viewerSavedPaths[dl.key] = dl.path
+					if dl.key == v.entry.savedKey() {
+						v.lastSavedPath = dl.path
+					}
 				}
 				notice("Đã lưu trong Downloads/ZaloGo · " + filepath.Base(dl.path))
 			}
@@ -1145,6 +1333,7 @@ func pollPhotoLocked() bool {
 				v.setPixels(res.pixels)
 				v.animation = res.animation
 				v.hdLoaded = res.hd
+				v.hdMode = res.hd
 				v.expired = false
 				v.errorMsg = ""
 			} else {
@@ -1195,8 +1384,15 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 
 	var list []photoEntry
 	at := -1
+	removed := false
 	appendMessage := func(m inbox.Message, albumPos, albumTotal int) {
-		if m.Recalled || m.Expire(now) {
+		if current.message.ThreadID != "" && m.ThreadID != "" && !sameViewerThread(m.ThreadID, current.message.ThreadID) {
+			return
+		}
+		if m.Recalled || m.DeletedForMe || m.Expired || m.Expire(now) {
+			if m.GlobalMsgID() != "" && m.GlobalMsgID() == current.message.GlobalMsgID() {
+				removed = true
+			}
 			return
 		}
 		c := m.Card()
@@ -1205,18 +1401,18 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 		}
 		if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) > 0 {
 			for k := range c.Items {
-				e, ok := buildPhotoEntry(m, k)
+				e, ok := buildPhotoEntryFromCard(m, c, k)
 				if !ok || (!mediaURL(e.fetchURL(true)) && !mediaURL(e.thumb) && !mediaURL(e.stdURL)) {
 					continue
 				}
-				if m.ID == current.message.ID && e.primaryKey() == current.primaryKey() && k == current.itemIndex {
+				if m.GlobalMsgID() == current.message.GlobalMsgID() && e.primaryKey() == current.primaryKey() && k == current.itemIndex {
 					at = len(list)
 				}
 				list = append(list, e)
 			}
 			return
 		}
-		e, ok := buildPhotoEntry(m, -1)
+		e, ok := buildPhotoEntryFromCard(m, c, -1)
 		if !ok || (!mediaURL(e.thumb) && !mediaURL(e.stdURL) && !mediaURL(e.hdURL)) {
 			return
 		}
@@ -1224,17 +1420,15 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 			e.albumIndex = albumPos
 			e.albumTotal = albumTotal
 		}
-		if m.ID == current.message.ID && e.primaryKey() == current.primaryKey() {
+		if m.GlobalMsgID() == current.message.GlobalMsgID() && e.primaryKey() == current.primaryKey() {
 			at = len(list)
 		}
 		list = append(list, e)
 	}
 
-	emittedRun := map[string]bool{}
 	for j := len(page) - 1; j >= 0; j-- {
 		if inRun[j] {
-			if run, ok := runByIdx[j]; ok && !emittedRun[run.AlbumID] {
-				emittedRun[run.AlbumID] = true
+			if run, ok := runByIdx[j]; ok {
 				for pos, idx := range run.Indices {
 					appendMessage(page[idx], pos, run.Total)
 				}
@@ -1244,11 +1438,14 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 		appendMessage(page[j], 0, 0)
 	}
 
+	if removed || current.message.DeletedForMe || current.message.Recalled || current.message.Expired || current.message.Expire(now) {
+		return nil, -1
+	}
 	if at < 0 && current.primaryKey() != "" {
-		if current.message.Card().Type == inbox.MsgTypePhotoGroup && len(current.message.Card().Items) > 0 {
-			c := current.message.Card()
+		c := current.message.Card()
+		if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) > 0 {
 			for k := range c.Items {
-				if e, ok := buildPhotoEntry(current.message, k); ok {
+				if e, ok := buildPhotoEntryFromCard(current.message, c, k); ok {
 					if k == current.itemIndex {
 						at = len(list)
 					}
@@ -1261,7 +1458,7 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 		}
 	}
 	if len(list) == 0 {
-		return []photoEntry{current}, 0
+		return nil, -1
 	}
 	if at < 0 {
 		at = 0
@@ -1269,27 +1466,61 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 	return list, at
 }
 
+func (v *photoViewer) ownsTimeline() bool {
+	if groups == nil {
+		return false
+	}
+	id := v.message.ThreadID
+	if id == "" {
+		return true
+	}
+	if selectedID := groups.activeThreadID(); selectedID != "" {
+		return sameViewerThread(selectedID.String(), id)
+	}
+	return len(groups.page) > 0 && sameViewerThread(groups.page[0].ThreadID, id)
+}
+
 func (v *photoViewer) neighborEntries() ([]photoEntry, int) {
+	if v == nil {
+		return nil, -1
+	}
+	if v.panelSource != nil {
+		return v.panelSource.neighbors(v.entry)
+	}
 	var page []inbox.Message
-	if groups != nil {
-		if v != nil && v.message.ThreadID != "" && groups.store != nil {
-			tid := model.ID(v.message.ThreadID)
-			if selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == tid {
-				page = groups.page
+	var source *inbox.Store
+	slot := -1
+	var revision uint64
+	if v.ownsTimeline() {
+		page = groups.page
+	} else if groups != nil && groups.store != nil && v.message.ThreadID != "" {
+		if i := conversationSlotForMessage(v.message); i >= 0 && !groups.rows[i].Left && !groups.rows[i].Removed {
+			source, slot = groups.store, i
+			revision = source.Revision()
+			if source == v.railStore && slot == v.railStoreSlot && revision == v.railStoreRevision {
+				page = v.railPage
 			} else {
-				for i, r := range groups.rows {
-					if r.ID == tid {
-						page, _, _ = groups.store.Page(i, -1, inbox.MaxPage)
-						break
-					}
-				}
+				page, _, _ = source.Page(i, -1, inbox.MaxPage)
 			}
 		}
-		if len(page) == 0 {
-			page = groups.page
+	}
+	v.railStore, v.railStoreSlot, v.railStoreRevision = source, slot, revision
+	// A timeline can update a record in place after a recall. Comparing
+	// immutable message values also catches this without re-parsing JSON
+	// on mouse motion, zoom and paint.
+	now := viewerNowFn().UnixMilli()
+	if v.railEntries != nil && (v.railExpires == 0 || now < v.railExpires) && slices.Equal(v.railPage, page) {
+		return v.railEntries, v.railEntryIndex
+	}
+	v.railPage = slices.Clone(page)
+	v.railExpires = v.entry.message.Expires
+	for _, m := range page {
+		if m.Expires > now && (v.railExpires == 0 || m.Expires < v.railExpires) {
+			v.railExpires = m.Expires
 		}
 	}
-	return collectPhotoEntries(page, v.entry)
+	v.railEntries, v.railEntryIndex = collectPhotoEntries(page, v.entry)
+	return v.railEntries, v.railEntryIndex
 }
 
 func (v *photoViewer) selectEntry(e photoEntry) {
@@ -1297,7 +1528,10 @@ func (v *photoViewer) selectEntry(e photoEntry) {
 }
 
 func (v *photoViewer) selectEntryWithFollow(e photoEntry, autoFollow bool) {
-	openPhotoEntry(e, true, v.railScroll, autoFollow)
+	if e.message.ThreadID == "" {
+		e.message.ThreadID = v.threadID().String()
+	}
+	openPhotoEntryFrom(e, true, v.railScroll, autoFollow, v.panelSource)
 }
 
 func (v *photoViewer) next(delta int) {
@@ -1310,7 +1544,7 @@ func (v *photoViewer) next(delta int) {
 		return
 	}
 	list, i := v.neighborEntries()
-	if len(list) > 1 {
+	if len(list) > 1 && i >= 0 && i < len(list) {
 		nextIdx := (i + delta + len(list)) % len(list)
 		if nextIdx <= 2 {
 			v.maybeLoadMore()
@@ -1328,20 +1562,23 @@ func (v *photoViewer) toggleHD() {
 	v.startFetch()
 }
 
+func (e photoEntry) savedKey() string {
+	if e.message.GlobalMsgID() == "" {
+		return e.primaryKey()
+	}
+	return e.message.ThreadID + "\x00" + e.message.GlobalMsgID() + "\x00" + strconv.Itoa(e.itemIndex)
+}
+
 func viewerDownloadedPath(e photoEntry) string {
-	if k := e.primaryKey(); k != "" {
-		if p := viewerSavedPaths[k]; p != "" {
+	for _, k := range [2]string{e.savedKey(), e.primaryKey()} {
+		if p := viewerSavedPaths[k]; k != "" && p != "" {
 			if info, err := os.Stat(p); err == nil && !info.IsDir() {
 				return p
 			}
 		}
 	}
-	if e.message.ID != "" {
-		if p := viewerSavedPaths[e.message.ID]; p != "" {
-			if info, err := os.Stat(p); err == nil && !info.IsDir() {
-				return p
-			}
-		}
+	if e.itemIndex >= 0 && e.albumTotal > 1 {
+		return ""
 	}
 	return downloadedFilePathForMessage(e.message)
 }
@@ -1374,7 +1611,7 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 		return
 	}
 	if online == nil || online.wg == nil || online.ctx == nil {
-		m := e.message
+		m := e.mediaMessage()
 		closePhoto()
 		attachmentMenu(m)
 		if sheet != nil && sheet.download != nil {
@@ -1385,7 +1622,7 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 	if v.dlPending != nil {
 		return
 	}
-	c := e.message.Card()
+	c := e.mediaMessage().Card()
 	name := c.FileName
 	if name == "" {
 		switch c.Type {
@@ -1400,6 +1637,7 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 		}
 	}
 	ctx, stop := context.WithTimeout(online.ctx, 3*time.Minute)
+	key := e.savedKey()
 	ch := make(chan viewerDownloadResult, 1)
 	v.dlCancel, v.dlPending = stop, ch
 	if e.isVideo() {
@@ -1417,7 +1655,7 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 			return
 		}
 		path, err := safeDownloadAttachment(ctx, http.DefaultClient, dir, name, link, maxDownloadBytes, c.Checksum, nil)
-		ch <- viewerDownloadResult{path: path, err: err}
+		ch <- viewerDownloadResult{key: key, path: path, err: err}
 		close(ch)
 		wakeUI()
 	})
@@ -1755,8 +1993,8 @@ func (v *photoViewer) drawVideoStage(x, y, cw, bodyH int) {
 	}
 	if !drawnFrame {
 		t := v.full
-		if t == nil && v.entry.thumb != "" {
-			t = previewTexture(v.entry.thumb)
+		if t == nil {
+			t = v.stagePreview()
 		}
 		if t != nil && t.w > 0 && t.h > 0 {
 			availW, availH := max(1, cw-48), max(1, bodyH-48)
@@ -2157,7 +2395,7 @@ func (v *photoViewer) draw() {
 		} else {
 			status = "Space · Tạm dừng"
 		}
-	} else if v.pending != nil {
+	} else if v.pending != nil || v.waitPreview != "" {
 		status = "Đang tải ảnh…"
 	} else if v.hdLoaded {
 		status = fmt.Sprintf("HD · %d%%", v.zoom)
@@ -2218,7 +2456,7 @@ func (v *photoViewer) draw() {
 	} else {
 		t := v.full
 		if t == nil && v.link != "" {
-			t = previewTexture(v.link)
+			t = v.stagePreview()
 		}
 		padW, padH := 96, 36
 		if cw < 320 {
@@ -2250,10 +2488,10 @@ func (v *photoViewer) draw() {
 			api.SetTextureColorMod(t.id, 255, 255, 255)
 			api.RenderCopyEx(renderer, t.id, &t.src, &dest, float64(v.rotation*90), 0, 0)
 			unclip()
-			if v.pending != nil {
+			if v.pending != nil || v.waitPreview != "" {
 				v.drawSpinner(cw/2, viewerHeaderH+bodyH/2, 48)
 			}
-		} else if v.pending != nil {
+		} else if v.pending != nil || v.waitPreview != "" {
 			v.drawSpinner(cw/2, viewerHeaderH+bodyH/2, 48)
 		} else if v.failed {
 			msg := v.errorMsg
@@ -2329,17 +2567,9 @@ func (v *photoViewer) draw() {
 				continue
 			}
 			// Prefetch thumbs within 2-slot overscan so scrolling feels instant.
+			var th *tex
 			if ry+it.h >= viewerHeaderH-200 && ry <= viewerHeaderH+bodyH+200 && v.sample < 0 && it.idx < len(entries) {
-				ent := entries[it.idx]
-				key := ent.primaryKey()
-				hasPrev := previewTexture(key) != nil ||
-					(ent.thumb != "" && ent.thumb != key && previewTexture(ent.thumb) != nil) ||
-					(ent.stdURL != "" && ent.stdURL != key && previewTexture(ent.stdURL) != nil) ||
-					(ent.hdURL != "" && ent.hdURL != key && previewTexture(ent.hdURL) != nil)
-				hasRail := v.railThumbs != nil && (v.texRenderer == 0 || v.texRenderer == renderer) && v.railThumbs[key] != nil
-				if !hasPrev && !hasRail {
-					v.enqueueRailThumb(key)
-				}
+				th = v.railPreview(entries[it.idx])
 			}
 			if ry+it.h < viewerHeaderH || ry > viewerHeaderH+bodyH {
 				continue
@@ -2362,33 +2592,6 @@ func (v *photoViewer) draw() {
 			if v.sample >= 0 {
 				photo(pic(it.idx), tx, ry, viewerThumbSide, viewerThumbSide, 4)
 			} else if it.idx < len(entries) {
-				ent := entries[it.idx]
-				key := ent.primaryKey()
-				th := previewTexture(key)
-				if th == nil && ent.thumb != "" && ent.thumb != key {
-					th = previewTexture(ent.thumb)
-				}
-				if th == nil && ent.stdURL != "" && ent.stdURL != key {
-					th = previewTexture(ent.stdURL)
-				}
-				if th == nil && ent.hdURL != "" && ent.hdURL != key {
-					th = previewTexture(ent.hdURL)
-				}
-				if th == nil && v.railThumbs != nil && (v.texRenderer == 0 || v.texRenderer == renderer) {
-					th = v.railThumbs[key]
-					if th == nil && ent.thumb != "" {
-						th = v.railThumbs[ent.thumb]
-					}
-					if th == nil && ent.stdURL != "" {
-						th = v.railThumbs[ent.stdURL]
-					}
-					if th == nil && ent.hdURL != "" {
-						th = v.railThumbs[ent.hdURL]
-					}
-				}
-				if th == nil && isActive && v.full != nil && (v.texRenderer == 0 || v.texRenderer == renderer) {
-					th = v.full
-				}
 				if th != nil {
 					drawPreviewCoverRounded(th, tx, ry, viewerThumbSide, viewerThumbSide, 4, 4, 4, 4)
 				} else if entries[it.idx].isVideo() {
@@ -2411,7 +2614,7 @@ func (v *photoViewer) draw() {
 			if v.sample < 0 && it.idx < len(entries) && entries[it.idx].isVideo() {
 				circleAlpha(tx+viewerThumbSide/2-12, ry+viewerThumbSide/2-12, 24, 0x000000, 165)
 				ico("Play_24_Filled", tx+viewerThumbSide/2, ry+viewerThumbSide/2, 12, white)
-				if c := entries[it.idx].message.Card(); c.DurationMS > 0 {
+				if c := entries[it.idx].mediaMessage().Card(); c.DurationMS > 0 {
 					durStr := clockTime(time.Duration(c.DurationMS) * time.Millisecond)
 					dw := width(durStr, 10, 0) + 8
 					boxAlpha(tx+viewerThumbSide-dw-3, ry+viewerThumbSide-17, dw, 14, 3, 0x000000, 180)
@@ -2589,9 +2792,9 @@ func (v *photoViewer) click(x, y int, double bool) {
 		for _, eh := range v.reactEmojiHits {
 			if x >= eh.x && x < eh.x+eh.w && y >= eh.y && y < eh.y+eh.h {
 				sendTimelineReaction(v.message, eh.emoji)
-				if groups != nil && groups.store != nil && selected >= 0 && selected < len(groups.rows) && (v.message.ID != "" || v.message.GlobalID != "") {
+				if slot := conversationSlotForMessage(v.message); slot >= 0 && groups.store != nil && (v.message.ID != "" || v.message.GlobalID != "") {
 					tmp := []inbox.Message{v.message}
-					groups.store.ApplyChanges(selected, tmp)
+					groups.store.ApplyChanges(slot, tmp)
 					v.message = tmp[0]
 				} else {
 					v.message.Reaction = eh.emoji
@@ -2768,7 +2971,7 @@ func (v *photoViewer) click(x, y int, double bool) {
 	}
 
 	// Retry button on failure
-	if !v.isVideo() && v.full == nil && previewTexture(v.link) == nil && v.failed && !v.expired && online != nil && online.wg != nil {
+	if !v.isVideo() && v.full == nil && v.failed && !v.expired && online != nil && online.wg != nil {
 		ry := viewerHeaderH + bodyH/2 + 34
 		if x >= cw/2-54 && x <= cw/2+54 && y >= ry && y <= ry+32 {
 			v.startFetch()

@@ -74,7 +74,12 @@ func (g *groupView) extendPage(r syncResult, edge inbox.Message, archived bool) 
 	if r.newer {
 		pos = 0
 	}
-	if g.pageOffset != pos || g.page[pos].ID != edge.ID {
+	keepAnchor := !r.newer && timelineState.view == g && timelineState.threadID == g.activeThreadID() &&
+		timelineState.olderEdge != "" && timelineState.olderEdge == edge.ID
+	if keepAnchor {
+		timelineState.olderEdge = ""
+	}
+	if (!keepAnchor && g.pageOffset != pos) || g.page[pos].ID != edge.ID {
 		return
 	}
 	if !r.historyOK && len(r.history) == 0 {
@@ -128,24 +133,29 @@ func (g *groupView) extendPage(r syncResult, edge inbox.Message, archived bool) 
 		merged = append(merged, g.page...)
 		merged = append(merged, older...)
 		offset := oldLen
+		if keepAnchor {
+			offset = min(max(0, g.pageOffset), oldLen-1)
+		}
 		if !archived {
 			g.history = mergeHistory(g.history, older)
 			if len(g.history) > 2*historyWindow {
 				g.history = slices.Clone(g.history[:2*historyWindow])
 			}
 		} else if excess := len(merged) - historyWindow; excess > 0 {
-			start := min(excess, oldLen)
+			start := min(excess, offset)
 			end := start + historyWindow
 			merged = slices.Clone(merged[start:end])
 			offset -= start
-			g.detached = true
+			g.detached = g.detached || start > 0
 		}
 		g.page = merged
 		g.pageOffset = offset
 	}
-	// The new edge begins just above the previous card. Its pixel
-	// offset must not inherit the height of that card.
-	g.scrollPixels = 0
+	// Crossing an edge starts a new card. Preloading while the old page
+	// still fills the viewport must instead preserve its exact position.
+	if !keepAnchor {
+		g.scrollPixels = 0
+	}
 	g.captureScrollAnchor()
 	if g.store != nil && selected >= 0 {
 		g.store.ApplyChanges(selected, g.page)

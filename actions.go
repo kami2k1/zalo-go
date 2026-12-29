@@ -4158,17 +4158,17 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int) {
 	now := viewerNowFn().UnixMilli()
 	var row inbox.Row
 	var rowName string
-	slot := selected
+	slot := conversationSlotForMessage(m)
+	if m.ThreadID != "" && (slot < 0 || !chatAccess(groups.rows[slot].ID)) {
+		return
+	}
 	if groups != nil && slot >= 0 && slot < len(groups.rows) {
 		row = groups.rows[slot]
 		if slot < len(people) {
 			rowName = people[slot].name
 		}
 	}
-	tid := model.ID(m.ThreadID)
-	if tid == "" {
-		tid = row.ID
-	}
+	tid := row.ID
 	blockShare := tid != "" && blockSharingActive(tid)
 	sampleMode := viewer != nil && viewer.sample >= 0
 
@@ -4501,6 +4501,14 @@ func startFind() {
 	if groups == nil || len(people) == 0 {
 		return
 	}
+	if searchActive() {
+		closeGlobalSearch()
+	}
+	if online != nil {
+		online.cancelSearch()
+	}
+	resetInChatSearchState()
+	findPreedit = ""
 	groups.selection = nil
 	if !searchInChat {
 		wasInfoOpenBeforeSearch = infoOpen
@@ -4515,6 +4523,10 @@ func closeChatSearch() {
 	if !searchInChat {
 		return
 	}
+	if online != nil {
+		online.cancelSearch()
+	}
+	resetInChatSearchState()
 	searchInChat = false
 	findPreedit = ""
 	if focus == "find" {
@@ -4856,9 +4868,10 @@ func findNext(dir int) {
 			return
 		}
 	} else {
+		now := time.Now().UnixMilli()
 		for j := 1; j <= len(groups.page); j++ {
 			i := (groups.pageOffset + j*dir + len(groups.page)) % len(groups.page)
-			if strings.Contains(searchFold(groups.page[i].Text), q) {
+			if messageSearchable(groups.page[i], now) && strings.Contains(searchFold(groups.page[i].Text), q) {
 				groups.pageOffset = i
 				groups.highlight(groups.page[i].ID)
 				return

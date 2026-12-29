@@ -112,6 +112,7 @@ func acctToolMockClient(t *testing.T, selfID model.ID, fn func(*http.Request) (*
 		DecryptKey: acctToolTestDecryptKey,
 		ServiceDomains: map[string]string{
 			"quick_message": "https://mock.invalid",
+			"file":          "https://mock.invalid",
 			"zimsg":         "https://mock.invalid",
 			"ai_features":   "https://mock.invalid",
 			"profile":       "https://mock.invalid",
@@ -552,7 +553,7 @@ func TestQuickMsgCRUDAndStartupSync(t *testing.T) {
 	mu.Lock()
 	mode = "create"
 	mu.Unlock()
-	media := &quickMsgMedia{Items: []quickMsgMediaItem{{Type: 0, FileName: "gia.png", Width: 800, Height: 600, MIME: "image/png"}}}
+	media := &quickMsgMedia{Items: []quickMsgMediaItem{{Type: 0, PhotoID: 555, NormalURL: "https://photo.zadn.vn/gia.png", Width: 800, Height: 600}}}
 	snap, created, ae := createAccountQuickMsg(t.Context(), clientA, archA, quickMsgDraft{Keyword: "/banggia", Text: "Bảng giá mới", Media: media})
 	if !ae.IsZero() || created.ID != 102 || !created.hasMedia() || len(snap.Items) != 2 {
 		t.Fatalf("create quick msg failed: snap=%+v item=%+v err=%+v", snap, created, ae)
@@ -560,7 +561,9 @@ func TestQuickMsgCRUDAndStartupSync(t *testing.T) {
 	mu.Lock()
 	createReq := reqs[len(reqs)-1]
 	mu.Unlock()
-	if createReq.path != "/api/quickmessage/create" || createReq.params["keyword"] != "banggia" || createReq.params["title"] != "Bảng giá mới" || int(createReq.params["type"].(float64)) != 1 {
+	createMsg, _ := createReq.params["message"].(map[string]any)
+	if createReq.path != "/api/quickmessage/create" || createReq.params["keyword"] != "banggia" || createReq.params["title"] != nil ||
+		createMsg["title"] != "Bảng giá mới" || createMsg["params"] != "" || createReq.params["type"] != float64(1) {
 		t.Fatalf("unexpected create wire payload: %+v", createReq)
 	}
 
@@ -570,6 +573,14 @@ func TestQuickMsgCRUDAndStartupSync(t *testing.T) {
 	})
 	if !ae.IsZero() || updated.hasMedia() || updated.Text != "Bảng giá cập nhật" || snap.Version != 5 {
 		t.Fatalf("update quick msg failed: snap=%+v item=%+v err=%+v", snap, updated, ae)
+	}
+	mu.Lock()
+	updateReq := reqs[len(reqs)-1]
+	mu.Unlock()
+	updateMsg, _ := updateReq.params["message"].(map[string]any)
+	if updateReq.path != "/api/quickmessage/update" || updateReq.params["itemId"] != float64(102) || updateReq.params["title"] != nil ||
+		updateMsg["title"] != "Bảng giá cập nhật" || updateMsg["params"] != "" || updateReq.params["type"] != float64(0) || updateReq.params["media"] != nil {
+		t.Fatalf("unexpected update wire payload: %+v", updateReq)
 	}
 
 	// 6. Server error 820 duplicate & 114 localized JSON never mutate cache.

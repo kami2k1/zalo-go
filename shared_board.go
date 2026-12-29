@@ -2454,7 +2454,7 @@ func eventResponses(i int, t boardTopic, back func()) {
 // message is not currently in RAM, it fetches the missing page via Cloud.RangeGetV2
 // (falling back to Group.GetHistory) and highlights the message.
 func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
-	if groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != id {
+	if !jumpTargetAvailable(i, id) {
 		notice("Hội thoại đã thay đổi")
 		return
 	}
@@ -2494,11 +2494,11 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 		}
 		return
 	}
-	owner, view, originSelected, originSequence := online, groups, selected, online.sequence
 	d := sheet
 	if d == nil {
 		d = newSheet("Tìm tin nhắn", nil)
 	}
+	current := messageJumpGuard(d, i, id)
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
 		page, idx, recalled, err := fetchMissingMessagePage(ctx, c, id, mid)
 		if err != nil {
@@ -2509,6 +2509,9 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 		}
 		if idx < 0 {
 			return func() {
+				if !current() {
+					return
+				}
 				if fallback != "" {
 					dismissSheet()
 					confirm("Tin nhắn đã ghim", fallback, nil)
@@ -2518,32 +2521,9 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 			}, nil
 		}
 		return func() {
-			if online != owner || owner.sequence != originSequence || groups != view || selected != originSelected || i >= len(groups.rows) || groups.rows[i].ID != id {
-				d.status = "Hội thoại đã thay đổi"
-				return
+			if current() {
+				applyMessageJump(d, i, id, historyMatch{page: page, index: idx})
 			}
-			if !chatAccess(id) {
-				dismissSheet()
-				notice("Mở khóa hội thoại trước khi xem tin nhắn")
-				return
-			}
-			if groups.store != nil {
-				groups.store.ApplyChanges(i, page)
-			}
-			if page[idx].Recalled {
-				d.status = "Tin nhắn đã thu hồi"
-				return
-			}
-			dismissSheet()
-			if i != selected {
-				focusConversation(i)
-			}
-			groups.page = page
-			groups.pageOffset = idx
-			groups.highlight(page[idx].ID)
-			groups.noOlder = false
-			groups.detached = true
-			groups.cursors = nil
 		}, nil
 	})
 }

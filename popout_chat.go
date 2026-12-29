@@ -1939,7 +1939,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 			return false
 		}
 		// Ctrl+Shift+F hands off in-chat search to Main Window for this thread.
-		if ctrlMod && shiftMod && !altMod && (code == 'f' || code == 'F') {
+		if pc.comp.sheet == nil && len(pc.comp.menuItems) == 0 && ctrlMod && shiftMod && !altMod && (code == 'f' || code == 'F') {
 			handoffPopoutToMain(pc.threadID, "search")
 			return true
 		}
@@ -2380,10 +2380,13 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		return dirty
 
 	case 0x403: // SDL_MOUSEWHEEL
-		dy := val(20)
+		mx, my, dy, pixels := sub.wheel.read(&ev, sub, pc.mouseX, pc.mouseY)
+		pc.mouseX, pc.mouseY = mx, my
+		if dy == 0 && pixels == 0 {
+			return false
+		}
 		dirty := false
 		withRenderTarget(sub, func() {
-			mx, my := pc.mouseX, pc.mouseY
 			withChildChatContext(pc, func() {
 				if len(menuItems) > 0 {
 					if chooser != nil {
@@ -2419,7 +2422,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					return
 				}
 				if groups != nil && selected >= 0 && my >= titleH+headerH && my < H-composerHeight() {
-					groups.scrollWheel(dy)
+					groups.scrollWheelPixels(pixels)
 					dirty = true
 				}
 			})

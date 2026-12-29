@@ -583,6 +583,33 @@ func (x Extra) QuoteInfo() *QuoteInfo {
 }
 
 func (m Message) Card() Card { x := m.Details(); return x.Card(m) }
+
+// Some phone and desktop payloads use hd=1 as a flag and put the actual
+// URL in hdUrl or inside params. An older archive may also have stored the
+// HD URL as Extra.URL. Preserve the separate standard rendition for fallback.
+func photoSources(current string, objects ...map[string]json.RawMessage) (string, string) {
+	urlFor := func(exclude string, keys ...string) string {
+		for _, key := range keys {
+			for _, obj := range objects {
+				if len(obj[key]) == 0 {
+					continue
+				}
+				if value := payloadText(obj, key); value != exclude && strings.HasPrefix(value, "https://") {
+					return value
+				}
+			}
+		}
+		return ""
+	}
+	hd := urlFor("", "hd", "hdUrl", "hd_url", "oriUrl", "originalUrl")
+	if current == hd || !strings.HasPrefix(current, "https://") {
+		if standard := urlFor(hd, "normalUrl", "href", "url", "oriUrl"); standard != "" {
+			current = standard
+		}
+	}
+	return current, hd
+}
+
 func (x Extra) Card(m Message) Card {
 	if m.Recalled {
 		return Card{
@@ -650,6 +677,9 @@ func (x Extra) Card(m Message) Card {
 	c.HDURL = text("hd", "hdUrl", "hd_url")
 	if c.HDURL == "" {
 		c.HDURL = text("oriUrl", "originalUrl")
+	}
+	if c.Type == model.MsgTypePhoto || c.Type == MsgTypeDoodle {
+		c.URL, c.HDURL = photoSources(c.URL, a, p, z)
 	}
 	c.AnimURL = text("stickerWebpUrl", "stickerSpriteUrl", "stickerGifUrl", "animUrl", "webpUrl", "gifUrl")
 	c.FileName = text("fileName", "filename", "file_name", "title")
@@ -916,7 +946,7 @@ func GroupAlbums(page []Message) []AlbumRun {
 	var runs []AlbumRun
 	for i := 0; i < len(page); {
 		m := page[i]
-		if m.Recalled {
+		if m.Recalled || m.Expired || m.DeletedForMe {
 			i++
 			continue
 		}
@@ -928,10 +958,11 @@ func GroupAlbums(page []Message) []AlbumRun {
 		albumID := c.AlbumID
 		total := c.AlbumTotal
 		indices := []int{i}
+		order := []int{c.AlbumIndex}
 		j := i + 1
 		for j < len(page) {
 			next := page[j]
-			if next.Recalled || next.Self != m.Self || next.UID != m.UID {
+			if next.Recalled || next.Expired || next.DeletedForMe || next.Self != m.Self || next.UID != m.UID || next.ThreadID != m.ThreadID {
 				break
 			}
 			nc := next.Card()
@@ -942,17 +973,13 @@ func GroupAlbums(page []Message) []AlbumRun {
 				total = nc.AlbumTotal
 			}
 			indices = append(indices, j)
+			order = append(order, nc.AlbumIndex)
 			j++
 		}
 		if len(indices) >= 2 || total >= 2 {
-			cards := make(map[int]Card, len(indices))
-			for _, idx := range indices {
-				cards[idx] = page[idx].Card()
-			}
 			slices.SortStableFunc(indices, func(a, b int) int {
-				ca, cb := cards[a], cards[b]
-				if ca.AlbumIndex != cb.AlbumIndex {
-					if ca.AlbumIndex < cb.AlbumIndex {
+				if order[a-i] != order[b-i] {
+					if order[a-i] < order[b-i] {
 						return -1
 					}
 					return 1
@@ -1040,10 +1067,14 @@ func parsePhotoGroupItems(a, p map[string]json.RawMessage) []Card {
 		} else if get("videoUrl") != "" || durMS > 0 {
 			itemType = model.MsgTypeVideo
 		}
+		source, hd := get("href", "url", "videoUrl", "normalUrl", "oriUrl"), get("hd", "hdUrl", "hd_url", "oriUrl", "originalUrl")
+		if itemType == model.MsgTypePhoto || itemType == MsgTypeDoodle {
+			source, hd = photoSources(source, obj, subP)
+		}
 		out = append(out, Card{
 			Type:       itemType,
-			URL:        get("href", "url", "videoUrl", "normalUrl", "oriUrl"),
-			HDURL:      get("hd", "hdUrl", "hd_url", "oriUrl", "originalUrl"),
+			URL:        source,
+			HDURL:      hd,
 			Thumbnail:  get("thumb", "thumbUrl", "thumbnail", "poster"),
 			Caption:    get("caption", "title", "description"),
 			Width:      int(num("width", "w")),

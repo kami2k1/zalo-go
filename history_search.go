@@ -146,7 +146,35 @@ func (n *network) cancelSearch() {
 }
 
 func messageSearchable(m inbox.Message, now int64) bool {
-	return !m.Recalled && (m.Expires == 0 || m.Expires > now)
+	return !m.Recalled && !m.DeletedForMe && !m.Expired && (m.Expires == 0 || m.Expires > now)
+}
+
+// A delete can arrive while an archive read is in flight. Recheck the whole
+// page before displaying it, keeping the target attached to its message.
+func (r *historyMatch) prepareForDisplay(store *inbox.Store, slot int, now int64) bool {
+	if r.index < 0 || r.index >= len(r.page) {
+		return false
+	}
+	if store != nil {
+		store.ApplyChanges(slot, r.page)
+	}
+	if !messageSearchable(r.page[r.index], now) {
+		return false
+	}
+	target := r.index
+	dst := r.page[:0]
+	for i := range r.page {
+		if i == target {
+			r.index = len(dst)
+		}
+		if !r.page[i].DeletedForMe {
+			r.page[i].Expire(now)
+			dst = append(dst, r.page[i])
+		}
+	}
+	clear(r.page[len(dst):])
+	r.page = dst
+	return true
 }
 
 // Search one encrypted page at a time. Release SQLite between pages so the
@@ -186,7 +214,7 @@ func (a *archive) find(ctx context.Context, id model.ID, q string, edge inbox.Me
 				if err := a.redact(ctx, id, page); err != nil {
 					return historyMatch{err: err}
 				}
-				if !page[j].Recalled {
+				if messageSearchable(page[j], time.Now().UnixMilli()) {
 					return historyMatch{page: page, index: j}
 				}
 			}
@@ -337,13 +365,8 @@ func (n *network) pollSearch(id model.ID) bool {
 			notice("Không tìm thấy tin nhắn")
 			return true
 		}
-		if groups.store != nil {
-			groups.store.ApplyChanges(selected, r.page)
-		}
-		for j := range r.page {
-			r.page[j].Expire(now)
-		}
-		if r.page[r.index].Recalled {
+		if !r.prepareForDisplay(groups.store, selected, now) {
+			markInChatSearchNoResult(id, req.query)
 			notice("Tin nhắn đã thu hồi")
 			return true
 		}
@@ -352,11 +375,11 @@ func (n *network) pollSearch(id model.ID) bool {
 		}
 		groups.page = r.page
 		groups.pageOffset = r.index
-		groups.highlight(r.page[r.index].ID)
 		markInChatSearchFound(id, req.query)
 		groups.noOlder = false
 		groups.detached = true
 		groups.cursors = nil
+		groups.highlight(r.page[r.index].ID)
 		return true
 	default:
 		return false

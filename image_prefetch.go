@@ -32,7 +32,7 @@ type imagePrefetchWindow struct {
 }
 
 // All scheduler state belongs to the SDL thread. Only each request's context
-// crosses into the existing two media HTTP workers. The PC's local-HD hook
+// crosses into the shared media HTTP workers. The PC's local-HD hook
 // (1F3s) batches at 500 ms with maxWait 1100 ms. Here the same quiet period
 // bounds speculative network previews near the active timeline, never all chats.
 type imagePrefetchState struct {
@@ -85,13 +85,21 @@ func (a *avatarCache) finishImagePrefetch(link string, gen uint64) {
 		req.cancel()
 		delete(a.prefetch.requests, link)
 	}
+	if req, ok := a.foregroundImages[link]; ok && req.gen == gen {
+		req.cancel()
+		delete(a.foregroundImages, link)
+	}
 }
 
 func (a *avatarCache) promotePrefetchedImage(link string) {
 	if req, ok := a.prefetch.requests[link]; ok {
-		req.cancel()
 		if a.pending[link] == req.gen {
-			delete(a.pending, link)
+			if a.foregroundImages == nil {
+				a.foregroundImages = make(map[string]imagePrefetchRequest)
+			}
+			a.foregroundImages[link] = req
+		} else {
+			req.cancel()
 		}
 		delete(a.prefetch.requests, link)
 	}
@@ -218,14 +226,18 @@ func imagePrefetchCandidates(page []inbox.Message, offset int, now int64) []stri
 	}
 	out := make([]string, 0, imagePrefetchWindowLimit)
 	seen := make(map[string]struct{}, imagePrefetchWindowLimit)
-	add := func(c inbox.Card) {
+	add := func(c inbox.Card, tile bool) {
 		if c.Recalled || c.Expired || c.CloudExpired || c.Size > previewMaxBytes {
 			return
 		}
 		if c.Type != model.MsgTypePhoto && c.Type != inbox.MsgTypeDoodle {
 			return
 		}
-		for _, link := range []string{c.URL, c.Thumbnail, c.HDURL} {
+		sources := [3]string{c.HDURL, c.URL, c.Thumbnail}
+		if tile {
+			sources = [3]string{c.URL, c.HDURL, c.Thumbnail}
+		}
+		for _, link := range sources {
 			if !mediaURL(link) {
 				continue
 			}
@@ -248,10 +260,10 @@ func imagePrefetchCandidates(page []inbox.Message, offset int, now int64) []stri
 		if c.Recalled || c.Expired || c.CloudExpired {
 			continue
 		}
-		add(c)
+		add(c, false)
 		if c.Type == inbox.MsgTypePhotoGroup {
 			for _, item := range c.Items {
-				add(item)
+				add(item, true)
 				if len(out) >= imagePrefetchWindowLimit {
 					break
 				}

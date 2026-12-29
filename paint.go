@@ -37,6 +37,7 @@ type tex struct {
 	precomp        bool
 	pinned         bool
 	srcNRGBA       *image.NRGBA
+	nativeStill    bool // full-resolution static PNG/JPEG, never a reduced tile or animated frame
 	cacheKey       string
 	dynGen         uint64
 	streamFrame    int
@@ -538,6 +539,12 @@ func syncSubSharedMediaTextures(sub *sdlSubWindow) {
 		if mt == nil || !subAcceptsMediaTexType(sub.kind, k.typ) {
 			continue
 		}
+		// A gallery in the main chat may have dozens of visible pictures.
+		// Mirror only previews already used in this renderer. New ones are
+		// uploaded by ensureSubMediaTexture when this window draws them.
+		if k.typ == 7 && textures[k] == nil {
+			continue
+		}
 		src := mt.srcNRGBA
 		if src == nil && k.typ == stickerTextureType && stickerMedia != nil {
 			if anim := stickerMedia.getWebPAnim(k.val); anim != nil && len(anim.frames) > 0 {
@@ -692,6 +699,12 @@ func uploadScaled(k key, im *image.NRGBA, logW, logH int, linear bool) *tex {
 	if k.typ == 6 || k.typ == 7 || (k.typ == stickerTextureType && pw*ph <= 1<<20) {
 		tx.srcNRGBA = im
 		tx.cacheKey = k.val
+		if k.typ == 7 {
+			// A full-size decode can replace a small tile at the same URL.
+			// Do not reuse a rounded bitmap built from the old pixels.
+			previewUploadID++
+			tx.cacheKey += "#" + strconv.FormatUint(previewUploadID, 10)
+		}
 	}
 	textures[k] = tx
 	if activePaintSub == nil && isSharedMediaTexType(k.typ) {
@@ -723,6 +736,13 @@ func clearScaledTextures() {
 	pages = nil
 }
 
+// The draw loop increments frame before calling evict. The preceding frame is
+// the only complete record of what's on screen. Discarding those images here
+// would re-scale and upload a whole gallery on every mouse motion.
+func visibleRounded(k key, t *tex) bool {
+	return k.typ == roundedMediaTexType && frame-t.frame <= 1
+}
+
 func evict() {
 	if renderer != 0 && activePaintSub == nil {
 		drainSDLQueue()
@@ -739,7 +759,14 @@ func evict() {
 	}
 	pixels := 0
 	unpacked := 0
+	idleRounded := 0
 	for k, t := range textures {
+		if k.typ == roundedMediaTexType && t != nil {
+			if visibleRounded(k, t) {
+				continue
+			}
+			idleRounded++
+		}
 		if t != nil && !t.packed && cacheableTexType(k.typ) {
 			unpacked++
 			pw, ph := t.pw, t.ph
@@ -761,12 +788,18 @@ func evict() {
 			pw, ph = t.w, t.h
 		}
 		area := pw * ph
+		if visibleRounded(k, t) {
+			continue
+		}
 		if (frame > t.frame && area >= 200000) || ((len(textures) >= softEntries || pixels > softPixels) && frame-t.frame > 2) {
 			pixels -= area
 			unpacked--
 			destroyTexture(t.id)
 			delete(textures, k)
 		}
+	}
+	if idleRounded > roundedMediaMaxTexEntries {
+		evictRoundedMediaTextures(roundedMediaMaxTexEntries)
 	}
 	if unpacked <= hardEntries && pixels <= hardPixels {
 		return
@@ -779,7 +812,7 @@ func evict() {
 	}
 	var stale []staleItem
 	for k, t := range textures {
-		if t == nil || t.packed || !cacheableTexType(k.typ) || t.frame >= frame {
+		if t == nil || t.packed || !cacheableTexType(k.typ) || t.frame >= frame || visibleRounded(k, t) {
 			continue
 		}
 		pw, ph := t.pw, t.ph
@@ -2489,6 +2522,8 @@ func evictRoundedDynamicTextures(maxEntries int) {
 	}
 }
 
+var previewUploadID uint64 // SDL thread only
+
 func evictRoundedMediaTextures(maxEntries int) {
 	type entry struct {
 		k     key
@@ -2501,6 +2536,9 @@ func evictRoundedMediaTextures(maxEntries int) {
 		}
 		if t == nil {
 			delete(textures, k)
+			continue
+		}
+		if visibleRounded(k, t) {
 			continue
 		}
 		list = append(list, entry{k: k, frame: t.frame})
@@ -2561,7 +2599,6 @@ func drawRoundedRGBA(cacheKey string, img *image.RGBA, dx, dy, dw, dh int, tl, t
 			return
 		}
 		applyPerCornerMaskNRGBAInPlace(dst, ptl, ptr, pbr, pbl)
-		evictRoundedMediaTextures(roundedMediaMaxTexEntries - 1)
 		tx := uploadScaled(k, dst, dw, dh, true)
 		recordBGRegion(dx, dy, dw, dh, 0, false)
 		tx.draw(dx, dy, white)
@@ -2610,7 +2647,6 @@ func drawRoundedNRGBA(cacheKey string, img *image.NRGBA, dx, dy, dw, dh int, tl,
 		tx.draw(dx, dy, white)
 		return
 	}
-	evictRoundedMediaTextures(roundedMediaMaxTexEntries - 1)
 	tx := uploadScaled(k, dst, dw, dh, true)
 	recordBGRegion(dx, dy, dw, dh, 0, false)
 	tx.draw(dx, dy, white)

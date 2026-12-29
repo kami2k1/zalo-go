@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"image"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -43,10 +44,11 @@ const (
 	avatarMaxPixels        = 4 << 20 // 2048x2048
 	avatarMaxBytes         = 4 << 20 // 4 MiB valid high-res avatar cap
 	previewMaxDim          = 4096
-	previewMaxOutDim       = 720
-	previewMaxPixels       = 8 << 20 // 8 MP covers real phone/desktop chat photos before downscaling to <=720px
-	previewMaxBytes        = 4 << 20 // 4 MiB preview cap
-	previewMaxTotalPixels  = 3 << 20 // ~12 MiB cap across cached decoded previews
+	previewMaxOutDim       = 1600
+	previewMaxOutPixels    = 720 * 720 // preserve long screenshots within the original square texture budget
+	previewMaxPixels       = 8 << 20   // input limit, checked before decoding
+	previewMaxBytes        = 4 << 20   // 4 MiB preview cap
+	previewMaxTotalPixels  = 3 << 20   // retained cache, excluding the working set required to draw the viewport
 	avatarFailureLimit     = 128
 	avatarOwnerLimit       = 1024
 	avatarTextureLimit     = 48
@@ -514,15 +516,18 @@ func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbo
 }
 
 type avatarRequest struct {
-	url string
-	gen uint64
-	ctx context.Context // optional per-request cancellation for media prefetch
+	url         string
+	gen         uint64
+	previewSide int             // optional physical size for small album tiles
+	ctx         context.Context // optional per-request cancellation for media prefetch
 }
 type avatarResult struct {
-	url       string
-	gen       uint64
-	im        *image.NRGBA
-	permanent bool
+	url         string
+	gen         uint64
+	previewSide int
+	im          *image.NRGBA
+	permanent   bool
+	nativeStill bool
 }
 type avatarFailure struct {
 	attempts  int
@@ -544,23 +549,30 @@ type avatarCPUEntry struct {
 // to the SDL main thread. Background workers only perform HTTP fetch and CPU
 // image decode/resize into *image.NRGBA and never call SDL APIs.
 type avatarCache struct {
-	account      chan profile
-	want         chan avatarRequest
-	done         chan avatarResult
-	pending      map[string]uint64
-	failures     map[string]avatarFailure
-	recentlyUsed map[string]int
-	owners       map[string]avatarOwner
-	cpuMu        sync.Mutex
-	cpuAvatars   map[string]avatarCPUEntry
-	cpuSeq       uint64
-	seq          uint64
-	media        bool
-	now          func() time.Time
-	onFailed     func(url string, now time.Time) bool
-	uploadFn     func(key, *image.NRGBA) *tex
-	imageContext context.Context
-	prefetch     imagePrefetchState
+	account          chan profile
+	want             chan avatarRequest
+	done             chan avatarResult
+	pending          map[string]uint64
+	failures         map[string]avatarFailure
+	recentlyUsed     map[string]int
+	owners           map[string]avatarOwner
+	cpuMu            sync.Mutex
+	cpuAvatars       map[string]avatarCPUEntry
+	cpuSeq           uint64
+	seq              uint64
+	media            bool
+	now              func() time.Time
+	onFailed         func(url string, now time.Time) bool
+	uploadFn         func(key, *image.NRGBA) *tex
+	imageContext     context.Context
+	prefetch         imagePrefetchState
+	foregroundImages map[string]imagePrefetchRequest
+	previewViews     map[*sdlSubWindow]*previewView
+	previewSides     map[string]int
+	trimWhenHidden   bool
+	previewPressure  bool
+	previewMiss      bool
+	previewRetryAt   time.Time
 }
 
 var photos *avatarCache
@@ -739,6 +751,10 @@ func fetchImage(ctx context.Context, c *http.Client, raw string, media bool) *im
 }
 
 func fetchImageResult(ctx context.Context, c *http.Client, raw string, media bool) (*image.NRGBA, bool) {
+	return fetchImageSized(ctx, c, raw, media, 0, nil)
+}
+
+func fetchImageSized(ctx context.Context, c *http.Client, raw string, media bool, side int, nativeStill *bool) (*image.NRGBA, bool) {
 	if !avatarURL(raw) && !(media && mediaURL(raw)) {
 		return nil, true
 	}
@@ -771,7 +787,7 @@ func fetchImageResult(ctx context.Context, c *http.Client, raw string, media boo
 	}
 	var im *image.NRGBA
 	if media {
-		im = decodePreview(data)
+		im = decodePreviewSized(data, side, nativeStill)
 	} else {
 		im = avatarDecode(data)
 	}
@@ -796,6 +812,9 @@ func startAvatars(ctx context.Context, wg *sync.WaitGroup) *avatarCache {
 func startPreviews(ctx context.Context, wg *sync.WaitGroup) *avatarCache {
 	return startImages(ctx, wg, true)
 }
+
+const previewWorkers = 4
+
 func startImages(ctx context.Context, wg *sync.WaitGroup, media bool) *avatarCache {
 	client := &http.Client{Timeout: 6 * time.Second, CheckRedirect: imageRedirectPolicy(media)}
 	return startImagesWithClient(ctx, wg, media, client, nil)
@@ -815,8 +834,8 @@ func startImagesWithClient(ctx context.Context, wg *sync.WaitGroup, media bool, 
 	}
 	workers := 2
 	if media {
-		workers = 2
-		a.want = make(chan avatarRequest, 16)
+		workers = previewWorkers
+		a.want = make(chan avatarRequest, 32)
 		a.done = make(chan avatarResult, 8)
 	}
 	for range workers {
@@ -831,10 +850,17 @@ func startImagesWithClient(ctx context.Context, wg *sync.WaitGroup, media bool, 
 						reqCtx = ctx
 					}
 					if reqCtx.Err() != nil {
+						if media && ctx.Err() == nil {
+							wakeUI()
+						}
 						continue
 					}
-					im, permanent := fetchImageResult(reqCtx, client, req.url, media)
+					var nativeStill bool
+					im, permanent := fetchImageSized(reqCtx, client, req.url, media, req.previewSide, &nativeStill)
 					if reqCtx.Err() != nil {
+						if media && ctx.Err() == nil {
+							wakeUI()
+						}
 						continue
 					}
 					if !media && im != nil {
@@ -843,7 +869,7 @@ func startImagesWithClient(ctx context.Context, wg *sync.WaitGroup, media bool, 
 					select {
 					case <-ctx.Done():
 						return
-					case a.done <- avatarResult{url: req.url, gen: req.gen, im: im, permanent: permanent}:
+					case a.done <- avatarResult{url: req.url, gen: req.gen, im: im, permanent: permanent, previewSide: req.previewSide, nativeStill: nativeStill}:
 						wakeUI()
 					}
 				}
@@ -894,10 +920,14 @@ func destroyTextureKey(k key) bool {
 }
 
 func decodePreview(data []byte) *image.NRGBA {
+	return decodePreviewSized(data, 0, nil)
+}
+
+func decodePreviewSized(data []byte, side int, nativeStill *bool) *image.NRGBA {
 	if len(data) == 0 || len(data) > previewMaxBytes {
 		return nil
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width < 1 || cfg.Width > previewMaxDim || cfg.Height < 1 || cfg.Height > previewMaxDim || int64(cfg.Width)*int64(cfg.Height) > previewMaxPixels {
 		return nil
 	}
@@ -910,9 +940,15 @@ func decodePreview(data []byte) *image.NRGBA {
 	if w < 1 || h < 1 || w > previewMaxDim || h > previewMaxDim || int64(w)*int64(h) > previewMaxPixels {
 		return nil
 	}
-	if d := max(w, h); d > previewMaxOutDim {
-		w, h = max(1, w*previewMaxOutDim/d), max(1, h*previewMaxOutDim/d)
+	maxSide := previewMaxOutDim
+	if side > 0 {
+		maxSide = min(side, maxSide)
 	}
+	scale := min(1.0, float64(maxSide)/float64(max(w, h)), math.Sqrt(float64(previewMaxOutPixels)/float64(w*h)))
+	if nativeStill != nil {
+		*nativeStill = scale == 1 && (format == "jpeg" || format == "png")
+	}
+	w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
 	return scaleImageHighQuality(src, b, w, h)
 }
 
@@ -920,25 +956,7 @@ func previewTexture(link string) *tex {
 	if link == "" || previews == nil || !mediaURL(link) {
 		return nil
 	}
-	k := previews.key(link)
-	if t := textures[k]; t != nil {
-		t.frame = frame
-		if previews.recentlyUsed == nil {
-			previews.recentlyUsed = map[string]int{}
-		}
-		previews.recentlyUsed[link] = frame
-		return t
-	}
-	if t := ensureSubMediaTexture(k); t != nil {
-		t.frame = frame
-		if previews.recentlyUsed == nil {
-			previews.recentlyUsed = map[string]int{}
-		}
-		previews.recentlyUsed[link] = frame
-		return t
-	}
-	previews.enqueue(link)
-	return nil
+	return previews.displayPreview(link, 0, true)
 }
 
 func drawPreview(t *tex, x, y, w, h int) {
@@ -1101,9 +1119,11 @@ func (a *avatarCache) invalidate(link string) {
 	if a == nil || link == "" {
 		return
 	}
+	a.finishImagePrefetch(link, a.pending[link])
 	delete(a.pending, link)
 	delete(a.failures, link)
 	delete(a.recentlyUsed, link)
+	delete(a.previewSides, link)
 	a.deleteCPUAvatar(link)
 	destroyTextureKey(a.key(link))
 }
@@ -1130,6 +1150,15 @@ func (a *avatarCache) clear() {
 		return
 	}
 	a.cancelImagePrefetch()
+	for _, req := range a.foregroundImages {
+		req.cancel()
+	}
+	clear(a.foregroundImages)
+	clear(a.previewViews)
+	clear(a.previewSides)
+	a.trimWhenHidden = false
+	a.previewPressure, a.previewMiss = false, false
+	a.previewRetryAt = time.Time{}
 	typ := 6
 	if a.media {
 		typ = 7
@@ -1225,14 +1254,17 @@ func (a *avatarCache) clearCPUAvatars() {
 
 func (a *avatarCache) enqueue(link string) {
 	if a != nil && a.media {
-		// A visible request takes priority and must outlive a later prefetch
-		// toggle or conversation switch. Cancel its speculative predecessor.
+		// Let an already running download finish as an explicit request.
 		a.promotePrefetchedImage(link)
 	}
 	a.enqueueImageRequest(link, nil)
 }
 
 func (a *avatarCache) enqueueImageRequest(link string, reqCtx context.Context) bool {
+	return a.enqueueImageSized(link, reqCtx, 0)
+}
+
+func (a *avatarCache) enqueueImageSized(link string, reqCtx context.Context, side int) bool {
 	if a == nil || a.want == nil || !a.allowed(link) {
 		return false
 	}
@@ -1241,7 +1273,14 @@ func (a *avatarCache) enqueueImageRequest(link string, reqCtx context.Context) b
 	}
 	now := a.clock()
 	if f, failed := a.failures[link]; failed {
-		if f.permanent || f.exhausted || now.Before(f.retryAt) {
+		if f.permanent || f.exhausted {
+			return false
+		}
+		if now.Before(f.retryAt) {
+			// Rearm only from a visible request, never an idle prefetch.
+			if a.media && reqCtx == nil {
+				a.previewRetryAt = earlierDeadline(a.previewRetryAt, f.retryAt)
+			}
 			return false
 		}
 	}
@@ -1254,12 +1293,27 @@ func (a *avatarCache) enqueueImageRequest(link string, reqCtx context.Context) b
 		a.pending = map[string]uint64{}
 	}
 	gen := a.seq + 1
+	var cancel context.CancelFunc
+	if a.media && reqCtx == nil && a.imageContext != nil {
+		reqCtx, cancel = context.WithCancel(a.imageContext)
+	}
 	select {
-	case a.want <- avatarRequest{url: link, gen: gen, ctx: reqCtx}:
+	case a.want <- avatarRequest{url: link, gen: gen, ctx: reqCtx, previewSide: side}:
 		a.seq = gen
 		a.pending[link] = gen
+		if cancel != nil {
+			if a.foregroundImages == nil {
+				a.foregroundImages = make(map[string]imagePrefetchRequest)
+			}
+			a.foregroundImages[link] = imagePrefetchRequest{gen: gen, cancel: cancel}
+			a.previewPressure = len(a.pending) > previewWorkers
+		}
 		return true
 	default:
+		if cancel != nil {
+			cancel()
+			a.previewPressure, a.previewMiss = true, true
+		}
 		return false
 	}
 }
@@ -1285,10 +1339,26 @@ func (a *avatarCache) collect() bool {
 	if a == nil {
 		return false
 	}
+	dirty := false
+	uploaded := false
 	if a.media {
+		a.prioritizeVisiblePreviews()
+		if !a.previewRetryAt.IsZero() && !a.clock().Before(a.previewRetryAt) {
+			a.previewRetryAt = time.Time{}
+			dirty = true
+		}
+		if a.previewMiss && len(a.want) < cap(a.want) {
+			a.previewMiss = false
+			dirty = true
+		}
+		// All uploads in the same pass share the same complete visible set.
+		defer func() {
+			if uploaded || a.trimWhenHidden {
+				a.trimPreviewCache()
+			}
+		}()
 		a.tickImagePrefetch()
 	}
-	dirty := false
 	if !a.media && online != nil && online.syncAvatarSources(a.clock()) {
 		dirty = true
 	}
@@ -1324,7 +1394,8 @@ func (a *avatarCache) collect() bool {
 			delete(a.pending, result.url)
 			now := a.clock()
 			if result.im == nil {
-				if a.recordFailure(result.url, result.permanent, now) && a.notifyFailed(result.url, now) {
+				terminal := a.recordFailure(result.url, result.permanent, now)
+				if a.media || terminal && a.notifyFailed(result.url, now) {
 					dirty = true
 				}
 				continue
@@ -1335,37 +1406,28 @@ func (a *avatarCache) collect() bool {
 			}
 			k := a.key(result.url)
 			a.uploadImage(k, result.im)
+			if a.media && textures[k] != nil {
+				textures[k].nativeStill = result.nativeStill
+			}
 			if a.recentlyUsed == nil {
 				a.recentlyUsed = map[string]int{}
 			}
 			a.recentlyUsed[result.url] = frame
-			limit := avatarTextureLimit
 			if a.media {
-				limit = previewTextureLimit
-			}
-			previewPixels := func() int {
-				if !a.media {
-					return 0
-				}
-				total := 0
-				for u := range a.recentlyUsed {
-					if tx := textures[a.key(u)]; tx != nil {
-						pw, ph := tx.pw, tx.ph
-						if pw <= 0 || ph <= 0 {
-							pw, ph = tx.w, tx.h
-						}
-						total += pw * ph
+				delete(a.previewSides, result.url)
+				if result.previewSide > 0 && !result.nativeStill && max(result.im.Rect.Dx(), result.im.Rect.Dy()) >= result.previewSide-1 {
+					if a.previewSides == nil {
+						a.previewSides = make(map[string]int)
 					}
+					a.previewSides[result.url] = result.previewSide
 				}
-				return total
+				uploaded, dirty = true, true
+				continue
 			}
-			for len(a.recentlyUsed) > limit || (a.media && len(a.recentlyUsed) > 1 && previewPixels() > previewMaxTotalPixels) {
+			for len(a.recentlyUsed) > avatarTextureLimit {
 				oldest := 0
 				var target string
 				for u, f := range a.recentlyUsed {
-					if a.media && (u == expandedPhoto || u == result.url) {
-						continue
-					}
 					if target == "" || f < oldest {
 						target, oldest = u, f
 					}

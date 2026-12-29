@@ -295,18 +295,20 @@ func jumpToMessage(slot int, id model.ID, mid, fallback string) {
 				}
 				return
 			}
+			r := historyMatch{page: page, index: idx}
+			if !r.prepareForDisplay(groups.store, slot, time.Now().UnixMilli()) {
+				d.status = "Tin nhắn không còn trên máy"
+				return
+			}
 			dismissSheet()
 			if slot != selected {
 				focusConversation(slot)
 			}
-			if groups.store != nil {
-				groups.store.ApplyChanges(slot, page)
-			}
-			groups.page = page
-			groups.history = mergeHistory(groups.history, page)
-			groups.pageOffset = idx
+			groups.page = r.page
+			groups.history = mergeHistory(groups.history, r.page)
+			groups.pageOffset = r.index
 			groups.detached = true
-			groups.highlight(page[idx].ID)
+			groups.highlight(r.page[r.index].ID)
 		}, nil
 	})
 }

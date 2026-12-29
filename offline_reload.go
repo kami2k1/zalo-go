@@ -79,6 +79,10 @@ func (n *network) updateReloadSheet() bool {
 	n.reloadDisplayed = p
 	n.offlineDisplayed = received
 	d := n.reloadSheet
+	var selectedAction string
+	if d.at >= 0 && d.at < len(d.rows) && d.rows[d.at].pick != nil {
+		selectedAction = d.rows[d.at].title
+	}
 	clear(d.rows)
 	d.rows = d.rows[:0]
 	title, percent := p.heading()
@@ -116,6 +120,14 @@ func (n *network) updateReloadSheet() bool {
 		closeLabel = "Đóng"
 	}
 	d.add("Close_24_Line", closeLabel, "", dismissSheet)
+	// The retry and error rows appear and disappear asynchronously. Never
+	// transfer keyboard focus to an unrelated action at the same index.
+	if selectedAction != "" {
+		d.at = max(0, slices.IndexFunc(d.rows, func(r sheetRow) bool { return r.pick != nil && r.title == selectedAction }))
+	} else if d.at >= len(d.rows) || d.at >= 0 && d.rows[d.at].pick != nil {
+		d.at = 0
+	}
+	d.scroll = min(d.scroll, max(0, len(d.rows)-d.bounds().shown))
 	return true
 }
 
@@ -405,7 +417,7 @@ func (n *network) fillOfflineGroup(ctx context.Context, s *inbox.Store, pages *i
 			}
 			return offlineFailed
 		}
-		batch, err := convertCloudPage(page, id, n.c.SelfID(), false)
+		batch, err := convertCloudHistoryPage(page, id, n.c.SelfID(), cloudCursor{mid: gap.Next, old: gap.Old})
 		stored := make(map[string]bool)
 		if err != nil || a.inspectHistory(ctx, id, batch.messages, stored) != nil {
 			p.issue = "Không xử lý được trang lịch sử nhóm"
@@ -451,8 +463,7 @@ func (n *network) fillOfflineGroup(ctx context.Context, s *inbox.Store, pages *i
 		}
 		// A previously unknown group has no local boundary. Fetch only its
 		// first non-empty page and let normal scrolling retrieve older history.
-		transition := batch.isOld && !gap.Old && len(batch.messages) == 0
-		if reached || !transition && (!batch.more || gap.After == "" && len(batch.messages) > 0) {
+		if reached || !batch.more || gap.After == "" && len(batch.messages) > 0 {
 			return offlineFinished
 		}
 		next := batch.next.mid

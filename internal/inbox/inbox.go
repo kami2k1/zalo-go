@@ -2215,6 +2215,7 @@ func (s *Store) clearUnreadUpTo(id model.ID, lastMsgID string, remote bool) {
 	var badge UnreadCheckpoint
 	s.lockUnread()
 	defer s.unlockUnread(&badge)
+	previous := s.clearedMsgID[id]
 	s.rememberClear(id, lastMsgID)
 	if remote {
 		delete(s.marks, id)
@@ -2227,7 +2228,7 @@ func (s *Store) clearUnreadUpTo(id model.ID, lastMsgID string, remote bool) {
 		if lastMsgID != "" && g.LastID != "" && compareMsgID(g.LastID, lastMsgID) > 0 {
 			prior := g.Unread
 			s.removeUnreadBefore(g, lastMsgID)
-			if prior != g.Unread {
+			if prior != g.Unread || previous != s.clearedMsgID[id] {
 				badge = s.checkpoint(g)
 			}
 			return
@@ -2244,6 +2245,10 @@ func (s *Store) clearUnreadUpTo(id model.ID, lastMsgID string, remote bool) {
 				g.LastUrgency = 0
 				badge = s.checkpoint(g)
 				s.change()
+			} else if previous != s.clearedMsgID[id] {
+				// Imported history can have no badge yet. Persist a newer read
+				// watermark so a stale reply cannot revive it after restart.
+				badge = s.checkpoint(g)
 			}
 		}
 	}

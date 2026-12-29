@@ -152,22 +152,22 @@ func TestImagePrefetchWaitBoundAndVisiblePromotion(t *testing.T) {
 		t.Fatal("speculative request has no cancellation context")
 	}
 	a.enqueue(first.url)
-	if first.ctx.Err() == nil || len(a.prefetch.requests) != 1 || a.pending[first.url] == first.gen {
-		t.Fatal("visible image did not replace its speculative predecessor")
+	if first.ctx.Err() != nil || len(a.prefetch.requests) != 1 || a.pending[first.url] != first.gen {
+		t.Fatal("visible image restarted the in-flight download")
 	}
-	var visible avatarRequest
 	for len(a.want) > 0 {
 		r := <-a.want
 		if r.url == first.url {
-			visible = r
+			t.Fatal("visible image was queued twice")
 		}
 	}
 	setPreloadImages(false)
-	if len(a.prefetch.requests) != 0 || len(a.pending) != 1 || visible.gen == 0 || visible.ctx != nil {
+	if len(a.prefetch.requests) != 0 || len(a.pending) != 1 || first.ctx.Err() != nil || len(a.foregroundImages) != 1 {
 		t.Fatal("disabling prefetch canceled or lost the explicit visible request")
 	}
-	if a.pending[first.url] != visible.gen {
-		t.Fatal("visible image generation was not preserved")
+	a.finishImagePrefetch(first.url, first.gen)
+	if first.ctx.Err() == nil || len(a.foregroundImages) != 0 {
+		t.Fatal("completed promotion retained its request context")
 	}
 }
 

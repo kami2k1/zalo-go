@@ -706,40 +706,54 @@ func excerpt(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 func (a *archive) globalSearch(ctx context.Context, threads []model.ID, q string, before int64) ([]searchHit, error) {
+	msgs, _, err := a.scanSearch(ctx, threads, q, before, archiveSearchOptions{messages: true})
+	return msgs, err
+}
+
+type archiveSearchOptions struct {
+	messages, files     bool
+	msgThread           model.ID
+	msgSince, fileSince int64
+	fileExt             string
+}
+
+// Search both categories in one pass. A large history can outlive the search
+// timeout, so the File tab must never wait behind a separate message scan.
+func (a *archive) scanSearch(ctx context.Context, threads []model.ID, q string, before int64, opt archiveSearchOptions) ([]searchHit, []searchFileHit, error) {
 	needle := normalizeSearchQuery(q)
-	if needle == "" {
-		return nil, nil
+	if needle == "" || (!opt.messages && !opt.files) || a.reader() == nil {
+		return nil, nil, nil
 	}
 	tags := make(map[string]model.ID, len(threads))
 	for _, id := range threads {
-		if id != "" {
+		if id != "" && (opt.files || opt.msgThread == "" || id == opt.msgThread) {
 			tags[string(a.tag(id.String())[:12])] = id
 		}
 	}
 	if len(tags) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if before <= 0 {
 		before = 1<<63 - 1
 	}
 	now := time.Now().UnixMilli()
-	var hits []searchHit
-	// Release the single SQLite connection between batches. Do not build a
-	// plaintext FTS index of encrypted conversations.
-	for {
+	var msgs []searchHit
+	var files []searchFileHit
+	// Release SQLite between batches and never create a plaintext index.
+	for opt.messages || opt.files {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return msgs, files, err
 		}
-		rows, err := a.db.QueryContext(ctx, "SELECT seq,thread,mid,body FROM history WHERE hidden=0 AND seq<? ORDER BY seq DESC LIMIT 64", before)
+		rows, err := a.reader().QueryContext(ctx, "SELECT seq,thread,mid,body FROM history WHERE hidden=0 AND seq<? ORDER BY seq DESC LIMIT 64", before)
 		if err != nil {
-			return nil, err
+			return msgs, files, err
 		}
 		n := 0
 		for rows.Next() {
 			var tag, mid, enc []byte
 			if e := rows.Scan(&before, &tag, &mid, &enc); e != nil {
 				rows.Close()
-				return nil, e
+				return msgs, files, e
 			}
 			n++
 			id, ok := tags[string(tag)]
@@ -749,32 +763,42 @@ func (a *archive) globalSearch(ctx context.Context, threads []model.ID, q string
 			raw, e := a.aead.Open(nil, nil, enc, append(tag[:len(tag):len(tag)], mid...))
 			if e != nil {
 				rows.Close()
-				return nil, e
+				return nil, nil, e
 			}
 			var m inbox.Message
 			e = json.Unmarshal(raw, &m)
 			clear(raw)
 			if e != nil {
 				rows.Close()
-				return nil, e
+				return nil, nil, e
 			}
-			if !m.Recalled && !m.Transient && m.ID != "" && (m.Expires == 0 || m.Expires > now) && strings.Contains(searchFold(m.Text), needle) {
-				hits = append(hits, searchHit{id, m.ID, excerpt(m.Text), m.At, before})
-				if len(hits) == globalPage {
-					break
+			if !messageSearchable(m, now) || m.Transient || m.ID == "" {
+				continue
+			}
+			if opt.messages && (opt.msgThread == "" || opt.msgThread == id) && (m.At <= 0 || m.At >= opt.msgSince) && strings.Contains(searchFold(m.Text), needle) {
+				msgs = append(msgs, searchHit{id, m.ID, excerpt(m.Text), m.At, before})
+				opt.messages = len(msgs) < globalPage
+			}
+			if opt.files && (m.At <= 0 || m.At >= opt.fileSince) {
+				if file, ok := matchingSearchFile(id, m, before, needle, opt.fileExt); ok {
+					files = append(files, file)
+					opt.files = len(files) < globalPage
 				}
+			}
+			if !opt.messages && !opt.files {
+				break
 			}
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
-			return nil, err
+			return msgs, files, err
 		}
-		if n < 64 || len(hits) == globalPage {
+		if n < 64 {
 			break
 		}
 	}
-	return hits, nil
+	return msgs, files, nil
 }
 func (d *sampleDB) globalSearch(q string, before int64) ([]searchHit, error) {
 	needle := normalizeSearchQuery(q)
@@ -952,8 +976,66 @@ func allResults(q string, before int64) {
 		return func() { show(hits) }, err
 	})
 }
+func jumpTargetAvailable(i int, id model.ID) bool {
+	if groups == nil || i < 0 || i >= len(groups.rows) {
+		return false
+	}
+	r := groups.rows[i]
+	return r.ID == id && !r.Left && !r.Removed && (groups.store == nil || !groups.store.Left(id))
+}
+
+// Leaving or clearing a different group need not change the active chat's
+// sequence. Revalidate the target before applying either a page or an excerpt.
+// The returned closure runs on the SDL thread, never on the lookup worker.
+func messageJumpGuard(d *deskSheet, i int, id model.ID) func() bool {
+	owner, view, store := online, groups, groups.store
+	slot, seq, joined := selected, owner.sequence, owner.membership.generation(id)
+	return func() bool {
+		if sheet != d {
+			return false
+		}
+		if online != owner || owner.closed.Load() || owner.sequence != seq || groups != view || groups.store != store ||
+			selected != slot || !jumpTargetAvailable(i, id) || owner.membership.generation(id) != joined {
+			d.status = "Hội thoại đã thay đổi"
+			return false
+		}
+		if screenLock.open() || !chatAccess(id) {
+			dismissSheet()
+			notice("Mở khóa hội thoại trước khi xem tin nhắn")
+			return false
+		}
+		return true
+	}
+}
+
+func applyMessageJump(d *deskSheet, i int, id model.ID, r historyMatch) {
+	if r.index < 0 || r.index >= len(r.page) || r.page[r.index].ThreadID != "" && r.page[r.index].ThreadID != id.String() {
+		d.status = "Tin nhắn không còn trên máy"
+		return
+	}
+	if !r.prepareForDisplay(groups.store, i, time.Now().UnixMilli()) {
+		d.status = "Tin nhắn đã thu hồi"
+		return
+	}
+	dismissSheet()
+	if i != selected {
+		focusConversation(i)
+	}
+	// choose may refuse a stale or no-longer-accessible row. Do not place
+	// another conversation's history under the current chat header.
+	if i != selected || !jumpTargetAvailable(i, id) || !chatAccess(id) {
+		return
+	}
+	groups.page = r.page
+	groups.pageOffset = r.index
+	groups.noOlder = false
+	groups.detached = true
+	groups.cursors = nil
+	groups.highlight(r.page[r.index].ID)
+}
+
 func jumpMessage(i int, id model.ID, mid, fallback string) {
-	if groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != id || groups.rows[i].Left || groups.rows[i].Removed {
+	if !jumpTargetAvailable(i, id) {
 		notice("Hội thoại đã thay đổi")
 		return
 	}
@@ -1008,10 +1090,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 		}
 		return
 	}
-	owner := online
-	a := owner.archive
-	originSelected := selected
-	originSequence := owner.sequence
+	a := online.archive
 	d := sheet
 	if d == nil {
 		d = newSheet("Tìm tin nhắn", nil)
@@ -1021,6 +1100,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 	}
 	canFetch := (!groups.rows[i].Direct && validID(model.ID(id.StripGroupPrefix())) || isCloudOfMeThread(online.c, id)) && !groups.rows[i].Left && validID(model.ID(mid))
 	store := groups.store
+	current := messageJumpGuard(d, i, id)
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
 		r, err := a.around(ctx, id, mid)
 		if errors.Is(err, sql.ErrNoRows) && canFetch && store != nil && !store.Left(id) {
@@ -1054,8 +1134,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return func() {
-				if !chatAccess(id) {
-					dismissSheet()
+				if !current() {
 					return
 				}
 				if fallback != "" {
@@ -1067,40 +1146,9 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 			}, nil
 		}
 		return func() {
-			if online != owner || owner.sequence != originSequence || selected != originSelected || groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != id {
-				d.status = "Hội thoại đã thay đổi"
-				return
+			if current() {
+				applyMessageJump(d, i, id, r)
 			}
-			if !chatAccess(id) {
-				dismissSheet()
-				notice("Mở khóa hội thoại trước khi xem tin nhắn")
-				return
-			}
-			if r.index < 0 || r.index >= len(r.page) {
-				d.status = "Tin nhắn không còn trên máy"
-				return
-			}
-			if groups.store != nil {
-				groups.store.ApplyChanges(i, r.page)
-			}
-			now := time.Now().UnixMilli()
-			for j := range r.page {
-				r.page[j].Expire(now)
-			}
-			if r.page[r.index].Recalled {
-				d.status = "Tin nhắn đã thu hồi"
-				return
-			}
-			dismissSheet()
-			if i != selected {
-				focusConversation(i)
-			}
-			groups.page = r.page
-			groups.pageOffset = r.index
-			groups.highlight(r.page[r.index].ID)
-			groups.noOlder = false
-			groups.detached = true
-			groups.cursors = nil
 		}, err
 	})
 }
@@ -1176,104 +1224,35 @@ func fileAssetIconName(name string) string {
 }
 
 func (a *archive) searchFiles(ctx context.Context, threads []model.ID, q, extFilter string, sinceMS int64) ([]searchFileHit, error) {
-	needle := normalizeSearchQuery(q)
-	if needle == "" || a == nil || a.reader() == nil {
-		return nil, nil
+	_, files, err := a.scanSearch(ctx, threads, q, 0, archiveSearchOptions{files: true, fileExt: extFilter, fileSince: sinceMS})
+	return files, err
+}
+
+func matchingSearchFile(id model.ID, m inbox.Message, seq int64, needle, extFilter string) (searchFileHit, bool) {
+	c := m.Card()
+	var fname, furl string
+	var fsize int64
+	if c.Type == model.MsgTypeFile && c.FileName != "" {
+		fname = c.FileName
+		fsize = c.Size
+		furl = c.URL
+	} else if strings.HasPrefix(m.Text, "[Tệp] ") {
+		fname = strings.TrimSpace(strings.TrimPrefix(m.Text, "[Tệp] "))
 	}
-	tags := make(map[string]model.ID, len(threads))
-	for _, id := range threads {
-		if id != "" {
-			tags[string(a.tag(id.String())[:12])] = id
-		}
+	if fname == "" || !fileExtFilterMatch(fname, extFilter) || !strings.Contains(searchFold(fname), needle) {
+		return searchFileHit{}, false
 	}
-	if len(tags) == 0 {
-		return nil, nil
-	}
-	before := int64(1<<63 - 1)
-	now := time.Now().UnixMilli()
-	var hits []searchFileHit
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		rows, err := a.reader().QueryContext(ctx, "SELECT seq,thread,mid,body FROM history WHERE hidden=0 AND seq<? ORDER BY seq DESC LIMIT 64", before)
-		if err != nil {
-			return nil, err
-		}
-		n := 0
-		for rows.Next() {
-			var tag, mid, enc []byte
-			if e := rows.Scan(&before, &tag, &mid, &enc); e != nil {
-				rows.Close()
-				return nil, e
-			}
-			n++
-			id, ok := tags[string(tag)]
-			if !ok {
-				continue
-			}
-			raw, e := a.aead.Open(nil, nil, enc, append(tag[:len(tag):len(tag)], mid...))
-			if e != nil {
-				rows.Close()
-				return nil, e
-			}
-			var m inbox.Message
-			e = json.Unmarshal(raw, &m)
-			clear(raw)
-			if e != nil {
-				rows.Close()
-				return nil, e
-			}
-			if m.Recalled || m.Transient || m.ID == "" || (m.Expires > 0 && m.Expires <= now) {
-				continue
-			}
-			if sinceMS > 0 && m.At > 0 && m.At < sinceMS {
-				continue
-			}
-			c := m.Card()
-			fname := ""
-			var fsize int64
-			var furl string
-			if c.Type == model.MsgTypeFile && c.FileName != "" {
-				fname = c.FileName
-				fsize = c.Size
-				furl = c.URL
-			} else if strings.HasPrefix(m.Text, "[Tệp] ") {
-				fname = strings.TrimSpace(strings.TrimPrefix(m.Text, "[Tệp] "))
-			}
-			if fname == "" {
-				continue
-			}
-			if !fileExtFilterMatch(fname, extFilter) {
-				continue
-			}
-			if strings.Contains(searchFold(fname), needle) {
-				hits = append(hits, searchFileHit{
-					thread: id,
-					mid:    m.ID,
-					name:   fname,
-					sender: m.Sender,
-					ext:    strings.ToLower(strings.TrimPrefix(filepath.Ext(fname), ".")),
-					url:    furl,
-					size:   fsize,
-					at:     m.At,
-					seq:    before,
-				})
-				if len(hits) >= globalPage {
-					break
-				}
-			}
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
-		}
-		if n < 64 || len(hits) >= globalPage {
-			break
-		}
-	}
-	return hits, nil
+	return searchFileHit{
+		thread: id,
+		mid:    m.ID,
+		name:   fname,
+		sender: m.Sender,
+		ext:    strings.ToLower(strings.TrimPrefix(filepath.Ext(fname), ".")),
+		url:    furl,
+		size:   fsize,
+		at:     m.At,
+		seq:    seq,
+	}, true
 }
 
 func (d *sampleDB) searchFiles(q, extFilter string, sinceMS int64) ([]searchFileHit, error) {
@@ -1407,6 +1386,7 @@ type globalSearchAsyncResult struct {
 	gen      uint64
 	messages []globalSearchMsg
 	files    []searchFileHit
+	err      error
 }
 
 type globalSearchHit struct {
@@ -1415,6 +1395,11 @@ type globalSearchHit struct {
 	idx      int
 	isAction bool
 	onClick  func()
+}
+
+type searchNavigationRow struct {
+	top, bottom int // content coordinates, including section headers
+	activate    func()
 }
 
 type globalSearchState struct {
@@ -1439,12 +1424,13 @@ type globalSearchState struct {
 
 	asyncGen     uint64
 	asyncRunning bool
+	asyncErr     error
 	asyncCh      chan globalSearchAsyncResult
 	asyncCancel  context.CancelFunc
 	asyncOwner   *network
 
 	hits      []globalSearchHit
-	navigable []func()
+	navigable []searchNavigationRow
 	hoverKey  string
 	totalH    int
 	viewH     int
@@ -1457,6 +1443,9 @@ func searchActive() bool {
 }
 
 func openGlobalSearch() {
+	if searchInChat {
+		closeChatSearch()
+	}
 	globalSearch.active = true
 	focus = "search"
 	searchPreedit = ""
@@ -1592,6 +1581,7 @@ func (gs *globalSearchState) stopLookup() {
 	}
 	gs.asyncCancel, gs.asyncCh, gs.asyncOwner = nil, nil, nil
 	gs.asyncRunning = false
+	gs.asyncErr = nil
 	gs.asyncGen++
 }
 
@@ -1608,6 +1598,15 @@ func (gs *globalSearchState) filterHistoryResults() {
 		}
 	}
 	deleted := func(id model.ID, at int64, mid string) bool {
+		// A single-message delete/recall can arrive after the archive scan
+		// has finished but before the UI consumes the excerpts.
+		if groups.store != nil && mid != "" {
+			marker := []inbox.Message{{ID: mid, At: at}}
+			groups.store.ApplyChanges(allowed[id], marker)
+			if marker[0].DeletedForMe || marker[0].Recalled {
+				return true
+			}
+		}
 		if online == nil || online.archive == nil {
 			return false
 		}
@@ -1635,6 +1634,10 @@ func (gs *globalSearchState) recompute(force bool) {
 	}
 	changed := gs.lastQuery != query || gs.lastFilterSig != sig || gs.asyncRunning && gs.asyncOwner != online
 	gs.hits, gs.navigable = gs.hits[:0], gs.navigable[:0]
+	if changed {
+		gs.selIdx, gs.scrollOff = 0, 0
+		gs.hoverKey = ""
+	}
 	if changed || force {
 		gs.stopLookup()
 		gs.messages, gs.files = nil, nil
@@ -1773,6 +1776,11 @@ func (gs *globalSearchState) recompute(force bool) {
 	}
 
 	// 3. Messages & Files search (sync for local/sample, async for encrypted archive).
+	if gs.tab == searchTabContacts {
+		return
+	}
+	wantMessages := gs.tab == searchTabAll || gs.tab == searchTabMessages
+	wantFiles := gs.tab == searchTabAll || gs.tab == searchTabFiles
 	var msgSinceMS, fileSinceMS int64
 	if gs.msgDateDays > 0 {
 		msgSinceMS = time.Now().AddDate(0, 0, -gs.msgDateDays).UnixMilli()
@@ -1783,7 +1791,8 @@ func (gs *globalSearchState) recompute(force bool) {
 
 	if local != nil && groups != nil {
 		gs.messages = gs.messages[:0]
-		if hits, err := local.globalSearch(trimmed, 0); err == nil {
+		if wantMessages {
+			hits, _ := local.globalSearch(trimmed, 0)
 			for _, h := range hits {
 				slot, err := strconv.Atoi(h.thread.String())
 				if err != nil || slot < 0 || slot >= len(groups.rows) {
@@ -1811,7 +1820,8 @@ func (gs *globalSearchState) recompute(force bool) {
 			}
 		}
 		gs.files = gs.files[:0]
-		if fhits, err := local.searchFiles(trimmed, gs.fileExtFilter, fileSinceMS); err == nil {
+		if wantFiles {
+			fhits, _ := local.searchFiles(trimmed, gs.fileExtFilter, fileSinceMS)
 			for _, fh := range fhits {
 				slot, err := strconv.Atoi(fh.thread.String())
 				if err != nil || slot < 0 || slot >= len(groups.rows) || !searchableHistory(groups.rows[slot]) {
@@ -1851,8 +1861,10 @@ func (gs *globalSearchState) recompute(force bool) {
 		ch := make(chan globalSearchAsyncResult, 1)
 		gs.asyncCh = ch
 		gs.asyncRunning = true
-		convFilter := gs.msgConvFilter
-		extFilter := gs.fileExtFilter
+		opt := archiveSearchOptions{
+			messages: wantMessages, files: wantFiles, msgThread: gs.msgConvFilter,
+			msgSince: msgSinceMS, fileSince: fileSinceMS, fileExt: gs.fileExtFilter,
+		}
 		ctx, cancel := context.WithTimeout(online.backgroundSyncContext(), 6*time.Second)
 		gs.asyncOwner, gs.asyncCancel = online, cancel
 		worker := func() {
@@ -1865,19 +1877,9 @@ func (gs *globalSearchState) recompute(force bool) {
 				return
 			case <-timer.C:
 			}
-			msgThreads := threads
-			if convFilter != "" {
-				msgThreads = nil
-				if _, ok := slots[convFilter]; ok {
-					msgThreads = []model.ID{convFilter}
-				}
-			}
-			rawMsgs, _ := a.globalSearch(ctx, msgThreads, trimmed, 0)
+			rawMsgs, fhits, err := a.scanSearch(ctx, threads, trimmed, 0, opt)
 			msgs := make([]globalSearchMsg, 0, len(rawMsgs))
 			for _, h := range rawMsgs {
-				if msgSinceMS > 0 && h.at > 0 && h.at < msgSinceMS {
-					continue
-				}
 				slot, ok := slots[h.thread]
 				if !ok {
 					continue
@@ -1891,12 +1893,12 @@ func (gs *globalSearchState) recompute(force bool) {
 					at:      h.at,
 				})
 			}
-			fhits, _ := a.searchFiles(ctx, threads, trimmed, extFilter, fileSinceMS)
 			ch <- globalSearchAsyncResult{
 				query:    trimmed,
 				gen:      gen,
 				messages: msgs,
 				files:    fhits,
+				err:      err,
 			}
 			wakeUI()
 		}
@@ -1911,6 +1913,9 @@ func (gs *globalSearchState) recompute(force bool) {
 	// Static/in-memory fallback: match visible previews.
 	gs.messages = gs.messages[:0]
 	gs.files = gs.files[:0]
+	if !wantMessages {
+		return
+	}
 	for i, p := range people {
 		if strings.Contains(searchFold(p.preview), needle) {
 			tid := model.ID(strconv.Itoa(i))
@@ -1946,6 +1951,7 @@ func (gs *globalSearchState) poll() bool {
 		}
 		gs.messages = res.messages
 		gs.files = res.files
+		gs.asyncErr = res.err
 		gs.filterHistoryResults()
 		return true
 	default:
@@ -2133,12 +2139,37 @@ func (gs *globalSearchState) wheel(dy int) bool {
 		return false
 	}
 	maxOff := max(0, gs.totalH-gs.viewH)
-	next := min(maxOff, max(0, gs.scrollOff-dy*40))
+	next := min(maxOff, max(0, gs.scrollOff-normalizeTimelineWheel(dy)*40))
 	if next == gs.scrollOff {
 		return false
 	}
 	gs.scrollOff = next
 	return true
+}
+
+func (gs *globalSearchState) addNavigationRow(r shellRect, startY int, activate func()) {
+	top := r.Y - startY
+	gs.navigable = append(gs.navigable, searchNavigationRow{top, top + r.H, activate})
+}
+
+func (gs *globalSearchState) selectRow(index int) {
+	if len(gs.navigable) == 0 {
+		return
+	}
+	gs.selIdx = min(max(0, index), len(gs.navigable)-1)
+	row := gs.navigable[gs.selIdx]
+	gs.scrollOff = max(0, min(row.top, max(gs.scrollOff, row.bottom-gs.viewH)))
+}
+
+// SDL's renderer clip applies only to pixels. Apply the same bounds to
+// pointer targets so a scrolled row cannot intercept a tab or filter click.
+func (gs *globalSearchState) clipRowHits(first, bodyY int) {
+	for i := first; i < len(gs.hits); i++ {
+		r := &gs.hits[i].rect
+		bottom := min(r.Y+r.H, bodyY+gs.viewH)
+		r.Y = max(r.Y, bodyY)
+		r.H = max(0, bottom-r.Y)
+	}
 }
 
 func (gs *globalSearchState) key(code int, ctrl bool) bool {
@@ -2177,48 +2208,49 @@ func (gs *globalSearchState) key(code int, ctrl bool) bool {
 		gs.recompute(true)
 		return true
 	case code == keyUpArrow:
-		if len(gs.navigable) > 0 {
-			gs.selIdx = max(0, gs.selIdx-1)
-			gs.scrollOff = max(0, min(gs.scrollOff, gs.selIdx*48))
-		}
+		gs.selectRow(gs.selIdx - 1)
 		return true
 	case code == keyDownArrow:
-		if len(gs.navigable) > 0 {
-			gs.selIdx = min(len(gs.navigable)-1, gs.selIdx+1)
-		}
+		gs.selectRow(gs.selIdx + 1)
 		return true
 	case code == keyHome:
 		gs.selIdx = 0
 		gs.scrollOff = 0
 		return true
 	case code == keyEnd:
-		if len(gs.navigable) > 0 {
-			gs.selIdx = len(gs.navigable) - 1
-		}
+		gs.selectRow(len(gs.navigable) - 1)
 		return true
 	case code == 1073741899: // PgUp
-		gs.selIdx = max(0, gs.selIdx-5)
-		gs.scrollOff = max(0, gs.scrollOff-200)
+		gs.selectRow(gs.selIdx - 5)
 		return true
 	case code == 1073741902: // PgDn
-		if len(gs.navigable) > 0 {
-			gs.selIdx = min(len(gs.navigable)-1, gs.selIdx+5)
-		}
-		gs.scrollOff = min(max(0, gs.totalH-gs.viewH), gs.scrollOff+200)
+		gs.selectRow(gs.selIdx + 5)
 		return true
 	case code == 13: // Enter
-		searchPreedit = ""
-		gs.recompute(false)
-		if gs.selIdx >= 0 && gs.selIdx < len(gs.navigable) && gs.navigable[gs.selIdx] != nil {
-			gs.navigable[gs.selIdx]()
+		if searchPreedit != "" {
+			// The IME will commit its candidate with SDL_TEXTINPUT.
 			return true
 		}
-		if len(gs.contacts) > 0 {
+		if gs.selIdx >= 0 && gs.selIdx < len(gs.navigable) {
+			gs.navigable[gs.selIdx].activate()
+			return true
+		}
+		if strings.TrimSpace(query) == "" {
+			return true
+		}
+		gs.recompute(false)
+		// Text and Enter can arrive before the next frame. Only fall back
+		// to results belonging to the tab that is actually open.
+		if (gs.tab == searchTabAll || gs.tab == searchTabContacts) && len(gs.contacts) > 0 {
 			gs.openContact(gs.contacts[0])
 			return true
 		}
-		if len(gs.messages) > 0 {
+		if (gs.tab == searchTabAll || gs.tab == searchTabMessages) && len(gs.messages) > 0 {
 			gs.openMessage(gs.messages[0])
+			return true
+		}
+		if (gs.tab == searchTabAll || gs.tab == searchTabFiles) && len(gs.files) > 0 {
+			gs.openFile(gs.files[0])
 			return true
 		}
 		if strings.TrimSpace(query) != "" {
@@ -2263,6 +2295,7 @@ func drawRecentSearchPane(x, y, w, h int) {
 
 	clipPush(x, bodyY, w, viewH)
 	defer clipPop()
+	defer gs.clipRowHits(len(gs.hits), bodyY)
 	curY := bodyY - gs.scrollOff
 	startY := curY
 	navIdx := 0
@@ -2297,7 +2330,7 @@ func drawRecentSearchPane(x, y, w, h int) {
 			gs.scrollOff = 0
 			gs.recompute(true)
 		}
-		gs.navigable = append(gs.navigable, activate)
+		gs.addNavigationRow(rowRect, startY, activate)
 		if curY+40 > bodyY && curY < y+h {
 			gs.hits = append(gs.hits,
 				globalSearchHit{rect: rowRect, key: rowKey, idx: navIdx, onClick: activate},
@@ -2380,7 +2413,7 @@ func drawRecentSearchPane(x, y, w, h int) {
 				openConversationByID(item.ID)
 			}
 		}
-		gs.navigable = append(gs.navigable, activate)
+		gs.addNavigationRow(rowRect, startY, activate)
 		if curY+pcSearchRowH > bodyY && curY < y+h {
 			gs.hits = append(gs.hits,
 				globalSearchHit{rect: rowRect, key: rowKey, idx: navIdx, onClick: activate},
@@ -2560,6 +2593,7 @@ func drawGlobalSearchResultsPane(x, y, w, h int) {
 	gs.viewH = viewH
 	clipPush(x, bodyY, w, viewH)
 	defer clipPop()
+	defer gs.clipRowHits(len(gs.hits), bodyY)
 
 	curY := bodyY - gs.scrollOff
 	startY := curY
@@ -2594,7 +2628,7 @@ func drawGlobalSearchResultsPane(x, y, w, h int) {
 			}
 		}
 		activate := func() { gs.openContact(contact) }
-		gs.navigable = append(gs.navigable, activate)
+		gs.addNavigationRow(rowRect, startY, activate)
 		if curY+pcSearchRowH > bodyY && curY < y+h {
 			gs.hits = append(gs.hits, globalSearchHit{rect: rowRect, key: rowKey, idx: navIdx, onClick: activate})
 		}
@@ -2631,7 +2665,7 @@ func drawGlobalSearchResultsPane(x, y, w, h int) {
 			strHighlight(x+76, curY+48, pcFontBody, trim(msg.excerpt, w-94, pcFontBody, 0), query, p.sub, p.accent, 0)
 		}
 		activate := func() { gs.openMessage(msg) }
-		gs.navigable = append(gs.navigable, activate)
+		gs.addNavigationRow(rowRect, startY, activate)
 		if curY+pcSearchRowH > bodyY && curY < y+h {
 			gs.hits = append(gs.hits, globalSearchHit{rect: rowRect, key: rowKey, idx: navIdx, onClick: activate})
 		}
@@ -2665,7 +2699,7 @@ func drawGlobalSearchResultsPane(x, y, w, h int) {
 			str(x+70, curY+44, pcFontFootnote, trim(meta, w-88, pcFontFootnote, 0), p.sub, 0)
 		}
 		activate := func() { gs.openFile(fh) }
-		gs.navigable = append(gs.navigable, activate)
+		gs.addNavigationRow(rowRect, startY, activate)
 		if curY+64 > bodyY && curY < y+h {
 			gs.hits = append(gs.hits, globalSearchHit{rect: rowRect, key: rowKey, idx: navIdx, onClick: activate})
 		}
@@ -2716,7 +2750,7 @@ func drawGlobalSearchResultsPane(x, y, w, h int) {
 				str(x+62, curY+40, pcFontBody, phone, p.accent, 1)
 			}
 			activate := func() { gs.openPhoneLookup(phone) }
-			gs.navigable = append(gs.navigable, activate)
+			gs.addNavigationRow(rowRect, startY, activate)
 			if curY+56 > bodyY && curY < y+h {
 				gs.hits = append(gs.hits, globalSearchHit{rect: rowRect, key: rowKey, idx: navIdx, onClick: activate})
 			}
@@ -2777,6 +2811,10 @@ func drawGlobalSearchResultsPane(x, y, w, h int) {
 		msg := "Không tìm thấy kết quả"
 		if gs.asyncRunning {
 			msg = "Đang tìm kiếm…"
+		} else if errors.Is(gs.asyncErr, context.DeadlineExceeded) {
+			msg = "Tìm kiếm đã quá thời gian"
+		} else if gs.asyncErr != nil {
+			msg = "Không đọc được lịch sử"
 		}
 		center(x+w/2, bodyY+48, pcFontBody, msg, p.sub, 0)
 	}

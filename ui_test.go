@@ -20,6 +20,8 @@ func resetUITestState(t *testing.T) {
 	oldSheet, oldMenu, oldHits := sheet, menuItems, hits
 	oldCompact, oldMoreMenu, oldNavPop := compactShowChat, convMoreMenuOpen, navPopover
 	oldTab := activeNavTab
+	oldSearch, oldRestore := searchInChat, wasInfoOpenBeforeSearch
+	searchInChat, wasInfoOpenBeforeSearch = false, false
 	oldSent1, hadSent1 := sent[1]
 
 	dismissSheet()
@@ -82,6 +84,7 @@ func resetUITestState(t *testing.T) {
 		sheet, menuItems, hits = oldSheet, oldMenu, oldHits
 		compactShowChat, convMoreMenuOpen, navPopover = oldCompact, oldMoreMenu, oldNavPop
 		activeNavTab = oldTab
+		searchInChat, wasInfoOpenBeforeSearch = oldSearch, oldRestore
 		closeGlobalSearch()
 		desktopOS.recentSearch.reset()
 		resetRightPanel()
