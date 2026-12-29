@@ -114,7 +114,14 @@ func (n *network) saveDirectory(now time.Time) {
 	names := storedNames(groups.rows)
 	ch := make(chan error, 1)
 	w.pending = ch
-	n.wg.Go(func() { ch <- n.archive.writeSetting(directoryKey, names) })
+	a, store := n.archive, groups.store
+	n.wg.Go(func() {
+		err := a.writeSetting(directoryKey, names)
+		ch <- err
+		if err == nil {
+			n.verifyMissingPreviews(n.ctx, a, store, names)
+		}
+	})
 }
 func (a *archive) restoreDirectory(ctx context.Context, s *inbox.Store) error {
 	names, err := a.loadDirectoryCursors(s)

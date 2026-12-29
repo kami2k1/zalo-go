@@ -70,32 +70,59 @@ func (check groupAvailability) detachUnavailable(code int, notify bool) bool {
 	return true
 }
 
-// A previous run can have a complete local preview for a disbanded group.
-// The directory alone is not authoritative for a departure. Recheck a small
-// number of missing previews using the same group endpoint as the PC panel.
-// Other previews are checked on demand when entering their chat.
+// Each V4 snapshot starts a new round. Only retain group IDs, and reserve
+// each missing preview once even if SQLite restoration and F5 overlap.
+type groupPreviewReview struct {
+	mu      sync.Mutex
+	checked map[model.ID]bool
+}
+
 func (n *network) verifyRestoredGroups(ctx context.Context, a *archive, store *inbox.Store, listed map[string]model.GroupInfo) {
 	if n == nil || n.c == nil || n.c.Group == nil || n.bgSyncActions == nil || n.closed.Load() ||
 		a == nil || a.owner == "" || a.owner != n.c.SelfID() || store == nil || len(listed) == 0 {
 		return
 	}
+	review := &groupPreviewReview{checked: make(map[model.ID]bool, len(listed))}
+	for id := range listed {
+		review.checked[model.ID(id)] = true
+	}
+	n.previewReview.Store(review)
 	var saved []storedThread
-	if a.readSetting(directoryKey, &saved) != nil || len(saved) > inbox.MaxGroups {
+	if a.readSetting(directoryKey, &saved) == nil {
+		n.verifyMissingPreviews(ctx, a, store, saved)
+	}
+}
+
+// A preview can arrive after login from F5 or a phone transfer. Check new
+// rows when the directory writer already has a snapshot. A missing listing
+// never proves departure and a failed lookup can still be retried on click.
+func (n *network) verifyMissingPreviews(ctx context.Context, a *archive, store *inbox.Store, saved []storedThread) {
+	review := n.previewReview.Load()
+	if review == nil || ctx == nil || ctx.Err() != nil || n.closed.Load() || len(saved) > inbox.MaxGroups ||
+		a == nil || store == nil || a != n.currentArchive() || n.c == nil || a.owner != n.c.SelfID() {
 		return
 	}
-	seen := make(map[model.ID]bool)
+	var ids []model.ID
+	review.mu.Lock()
 	for _, row := range saved {
-		if ctx.Err() != nil || len(seen) >= 12 {
+		if len(ids) >= 12 {
 			break
 		}
 		id := row.ID
-		if row.Left || row.Last == "" || !validID(id) || seen[id] || store.Left(id) {
+		if row.Left || row.Last == "" || !validID(id) || review.checked[id] {
 			continue
 		}
-		if _, ok := listed[id.String()]; ok {
+		review.checked[id] = true
+		ids = append(ids, id)
+	}
+	review.mu.Unlock()
+	for _, id := range ids {
+		if ctx.Err() != nil || n.previewReview.Load() != review || n.closed.Load() {
+			return
+		}
+		if store.Left(id) {
 			continue
 		}
-		seen[id] = true
 		joined := n.membership.generation(id)
 		req, cancel := context.WithTimeout(ctx, 5*time.Second)
 		_, err := n.c.Group.GetInfo(req, id)
@@ -106,7 +133,7 @@ func (n *network) verifyRestoredGroups(ctx context.Context, a *archive, store *i
 			continue
 		}
 		n.postTransferCompletion(func() {
-			if online != n || groups == nil || groups.store != store || n.currentArchive() != a {
+			if online != n || groups == nil || groups.store != store || n.currentArchive() != a || n.previewReview.Load() != review {
 				return
 			}
 			check := groupAvailability{owner: n, view: groups, store: store, id: id, joined: joined}

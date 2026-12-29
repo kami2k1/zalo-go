@@ -192,6 +192,7 @@ func extractOfflineFrameMsgIDs(payload json.RawMessage) []model.ID {
 
 type network struct {
 	membership        groupMembershipClock
+	previewReview     atomic.Pointer[groupPreviewReview]
 	groupPolicy       groupPolicyFeed
 	mentionDirectory  mentionDirectoryCache
 	tabs              chatTabSync

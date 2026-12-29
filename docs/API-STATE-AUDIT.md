@@ -30,6 +30,7 @@ Trừ mục đối chiếu 26.12.20, các số dòng dưới đây trỏ tới b
 ## Đối chiếu 26.12.20
 
 - **Rời nhóm** đọc `/api/group/getgi/v2` trước khi đề nghị xác nhận. HTTP 200 vẫn có thể chứa mã nghiệp vụ 161 (nhóm không tồn tại) hoặc 164 (không còn là thành viên). Chỉ gỡ mục cũ nếu phản hồi khớp mã nhóm và tài khoản chưa gia nhập lại trong lúc chờ. Đối chiếu dòng 75130, 239648–239651, 650555–650561, 651451–651460 và 740072–740080. Xem `TestUnavailableGroupPreviewNeverLeavesOrDeletes` và `TestUnavailableGroupInfoClickSDL`.
+- **Danh sách nhóm** dùng mã từ `getlg/v4` để chọn mục cần kiểm tra. Thiếu tên hoặc ảnh từ `getmg-v2` không làm gián đoạn bước này. Khi F5 hoặc đồng bộ điện thoại trả thêm lịch sử, ứng dụng kiểm tra những mục mới trong lần lưu danh sách kế tiếp. Bỏ qua phản hồi cũ nếu đã nhận danh sách mới. Xem `TestUnavailableGroupNameLookupDoesNotGateMembership` và `TestUnavailableGroupArrivesAfterDirectoryScan`.
 - **Tin cũ** dùng cả mã tin và mã toàn cục để đi từ bảng ghim tới đúng dòng. Bỏ qua kết quả về muộn khi người dùng đã đổi cuộc trò chuyện. Với My Documents, kiểm tra lại mốc xóa và thu hồi trước khi hiển thị trang cũ. Xem `TestQAPinJumpMatchesGlobalMessageIDAndKeepsBoardState` và `TestMyDocumentsOlderPageDropsLateHistoryAfterClear`.
 - **Sticker** ở cửa sổ riêng dùng từ điển và cài đặt giống cửa sổ chính, với bản nháp và lựa chọn độc lập. Khi máy chủ chỉ gửi ảnh tĩnh xem trước, ứng dụng lấy chi tiết để phát các khung hình nếu có. Xem dòng 315814, `TestPopoutSuggestionIsolatedSDL` và `TestLiveStickerSuggestionMotionReadOnly`.
 

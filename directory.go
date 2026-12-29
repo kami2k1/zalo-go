@@ -174,6 +174,12 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 	stop()
 	index, ok := directory(raw)
 	authoritative := err == nil && ok
+	// V4 supplies membership IDs even when it contains no names. Do the
+	// individual confirmation reads before optional name/transfer-ID hydration.
+	// An incomplete response to getmg-v2 must not suppress those checks.
+	if authoritative && len(index) > 0 && owner != nil && owner.wg != nil && arch != nil && ctx.Err() == nil {
+		owner.wg.Go(func() { owner.verifyRestoredGroups(ctx, arch, s, index) })
+	}
 	if err != nil || !ok {
 		index = make(map[string]model.GroupInfo)
 		for page := 1; page <= 100; page++ {
@@ -302,11 +308,6 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 				api.identityCache.rememberGroups(transferGroups)
 			}
 		}
-	}
-	// Look up absent previews even when a listed group lacks a transfer ID.
-	// A group-info reply, not the phone sync mapping, confirms membership.
-	if authoritative && !missing && owner != nil && owner.wg != nil && arch != nil && ctx.Err() == nil {
-		owner.wg.Go(func() { owner.verifyRestoredGroups(ctx, arch, s, index) })
 	}
 	if missing {
 		directoryState.Store(partial)

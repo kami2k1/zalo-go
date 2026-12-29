@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,7 +82,7 @@ func TestUnavailableGroupStartupChecksMissingPreviewOnly(t *testing.T) {
 		code                  int
 		rejoin, changeAccount bool
 	}{
-		{"not_found", 161, false, false}, {"not_member", 164, false, false}, {"permission", 166, false, false}, {"rejoined", 161, true, false}, {"new_session", 161, false, true},
+		{"not_found", 161, false, false}, {"not_member", 164, false, false}, {"permission", 166, false, false}, {"rejoined", 161, true, false}, {"new_session", 161, false, true}, {"new_directory", 161, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testSocialState(t)
@@ -129,10 +130,13 @@ func TestUnavailableGroupStartupChecksMissingPreviewOnly(t *testing.T) {
 			if tc.changeAccount {
 				online = &network{}
 			}
+			if tc.name == "new_directory" {
+				n.verifyRestoredGroups(t.Context(), a, s, map[string]model.GroupInfo{"11": {GroupID: "11"}, "12": {GroupID: "12"}})
+			}
 			for len(n.bgSyncActions) > 0 {
 				(<-n.bgSyncActions)()
 			}
-			detach := (tc.code == 161 || tc.code == 164) && !tc.rejoin && !tc.changeAccount
+			detach := (tc.code == 161 || tc.code == 164) && !tc.rejoin && !tc.changeAccount && tc.name != "new_directory"
 			if s.Left("11") != detach || s.Left("12") || selected != 1 || toast != "" {
 				t.Fatal("wrong row, toast or selection changed")
 			}
@@ -159,6 +163,106 @@ func TestUnavailableGroupStartupChecksMissingPreviewOnly(t *testing.T) {
 				t.Fatal("a current directory membership must allow rejoin")
 			}
 		})
+	}
+}
+
+func TestUnavailableGroupNameLookupDoesNotGateMembership(t *testing.T) {
+	var checks atomic.Int32
+	testSocialState(t)
+	c := newSyncP2Client(t, "100", "999", func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/api/group/getlg/v4":
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"gridVerMap":{"g12":"21","g13":"11"}}}`), nil
+		case "/api/group/getmg-v2":
+			// Only one of the two current groups has display metadata.
+			return syncP2JSONResp(r, 200, `{"error_code":0,"data":{"gridInfoMap":{"12":{"name":"Current","creatorId":56}}}}`), nil
+		case "/api/group/getgi/v2":
+			checks.Add(1)
+			return syncP2JSONResp(r, 200, `{"error_code":161}`), nil
+		case "/api/group/leave":
+			t.Error("preview verification attempted a departure")
+		}
+		return syncP2JSONResp(r, 200, `{"error_code":0,"data":{}}`), nil
+	})
+	initial := directoryState.Load()
+	defer directoryState.Store(initial)
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	if err = a.writeSetting(directoryKey, []storedThread{{ID: "11", Last: "21"}, {ID: "13", Last: "31"}}); err != nil {
+		t.Fatal(err)
+	}
+	n := &network{c: c, archive: a, ctx: t.Context(), wg: &sync.WaitGroup{}, bgSyncActions: make(chan func(), 4), hidden: knownHiddenState()}
+	online, live = n, true
+	activeNetworks.Store(c, n)
+	defer activeNetworks.Delete(c)
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.Describe("11", "Stale", 2)
+	s.Describe("12", "Current", 2)
+	installGroups(s, 2)
+	s.SetSink(a)
+	defer s.SetSink(nil)
+	selected = 1
+	loadGroups(n.ctx, n.c, s)
+	n.wg.Wait()
+	for len(n.bgSyncActions) > 0 {
+		(<-n.bgSyncActions)()
+	}
+	if checks.Load() != 1 || !s.Left("11") || s.Left("12") || s.Left("13") || directoryState.Load() != partial {
+		t.Fatalf("checks=%d stale_detached=%v current_detached=%v directory_state=%d", checks.Load(), s.Left("11"), s.Left("13"), directoryState.Load())
+	}
+}
+
+func TestUnavailableGroupArrivesAfterDirectoryScan(t *testing.T) {
+	testSocialState(t)
+	a, err := openArchive(t.TempDir(), "100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.SetSink(a)
+	defer s.SetSink(nil)
+	var count atomic.Int32
+	c, _, _ := newGroupAdminMockClient(t, "100", func(r recordedRequest) (int, string) {
+		if r.Method != "GET" || r.Path != "/api/group/getgi/v2" || r.Params["grid"] != "11" {
+			t.Errorf("unexpected call %s", r.Path)
+		}
+		count.Add(1)
+		return 200, `{"error_code":164}`
+	})
+	n := &network{c: c, archive: a, ctx: t.Context(), wg: &sync.WaitGroup{}, bgSyncActions: make(chan func(), 4), hidden: knownHiddenState()}
+	online, live = n, true
+	s.Describe("12", "Current", 2)
+	installGroups(s, 1)
+	n.verifyRestoredGroups(n.ctx, a, s, map[string]model.GroupInfo{"12": {GroupID: "12"}})
+	if count.Load() != 0 {
+		t.Fatal("checked a nonexistent preview")
+	}
+	// A transfer or F5 can restore a local preview after V4 has returned.
+	s.RestorePreview("11", "Old", false, inbox.Message{ID: "71", At: 500, Text: "keep"})
+	s.RestorePreview("12", "Current", false, inbox.Message{ID: "72", At: 501, Text: "keep"})
+	groups.refresh()
+	n.saveDirectory(time.Now())
+	n.wg.Wait()
+	if s.Left("11") {
+		t.Fatal("worker touched live membership outside SDL")
+	}
+	for len(n.bgSyncActions) > 0 {
+		(<-n.bgSyncActions)()
+	}
+	if count.Load() != 1 || !s.Left("11") || s.Left("12") || selected != 0 {
+		t.Fatalf("late preview checks=%d detached=%v selection=%d", count.Load(), s.Left("11"), selected)
+	}
+	groups.refresh()
+	n.saveDirectory(time.Now().Add(time.Minute))
+	n.wg.Wait()
+	if count.Load() != 1 {
+		t.Fatal("rechecked an already detached preview")
 	}
 }
 
