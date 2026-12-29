@@ -654,17 +654,26 @@ func TestSyncSendACKEchoRacesAndCloudOfMe(t *testing.T) {
 
 func TestSyncKeepAliveStatusAndExtraRoutes(t *testing.T) {
 	restoreSyncGlobals(t)
+	// Do not inherit a store (or its background avatar lookup) from a UI test.
+	groups = nil
+	connectionDown.Store(false)
 	var mu sync.Mutex
 	var routes []string
-	var keepAliveErr error
+	countRoute := func(want string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := 0
+		for _, route := range routes {
+			if route == want {
+				n++
+			}
+		}
+		return n
+	}
 	c := newMockSyncClient(t, "9009001", func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		routes = append(routes, r.Method+" "+r.URL.Path)
-		kaErr := keepAliveErr
 		mu.Unlock()
-		if r.URL.Path == "/keepalive" && kaErr != nil {
-			return nil, kaErr
-		}
 		switch r.URL.Path {
 		case "/api/group/getgi/v2":
 			return mockJSONResponse(r, `{"error_code":0,"data":{"groupId":"44","memberIds":["55","56"]}}`), nil
@@ -712,7 +721,7 @@ func TestSyncKeepAliveStatusAndExtraRoutes(t *testing.T) {
 			t.Fatalf("%s failed: %v", tc.want, err)
 		}
 		mu.Lock()
-		got := routes[start:]
+		got := slices.Clone(routes[start:])
 		mu.Unlock()
 		if !slices.Contains(got, tc.want) {
 			t.Fatalf("action %s expected %s, got %v", tc.op.action, tc.want, got)
@@ -720,16 +729,11 @@ func TestSyncKeepAliveStatusAndExtraRoutes(t *testing.T) {
 	}
 
 	// Cloud of Me typing must be a silent no-op (never hits /api/message/typing).
-	mu.Lock()
-	beforeCloudTyping := len(routes)
-	mu.Unlock()
+	beforeCloudTyping := countRoute("POST /api/message/typing")
 	if _, err := perform(ctx, c, &operation{action: "typing", id: "u9009001", direct: true}); err != nil {
 		t.Fatalf("cloud typing err: %v", err)
 	}
-	mu.Lock()
-	afterCloudTyping := len(routes)
-	mu.Unlock()
-	if afterCloudTyping != beforeCloudTyping {
+	if countRoute("POST /api/message/typing") != beforeCloudTyping {
 		t.Fatal("sent typing indicator to Cloud of Me")
 	}
 
@@ -742,33 +746,30 @@ func TestSyncKeepAliveStatusAndExtraRoutes(t *testing.T) {
 	}
 
 	// Periodic tickKeepAlive skips while connectionDown == true, runs when online.
-	mu.Lock()
-	beforeKA := len(routes)
-	mu.Unlock()
+	const keepAliveRoute = "GET /keepalive"
+	beforeKA := countRoute(keepAliveRoute)
 	connectionDown.Store(true)
-	n.sharing.keepAliveNext = time.Now().Add(-time.Second)
+	due := time.Now().Add(-time.Second)
+	n.sharing.keepAliveNext = due
 	n.tickKeepAlive(time.Now())
-	time.Sleep(25 * time.Millisecond)
-	mu.Lock()
-	if len(routes) != beforeKA {
-		mu.Unlock()
-		t.Fatal("keepalive fired while connectionDown")
+	// A scheduled heartbeat sets both fields synchronously, before dispatch.
+	if n.sharing.keepAliveDone != nil || !n.sharing.keepAliveNext.Equal(due) || countRoute(keepAliveRoute) != beforeKA {
+		t.Fatal("keepalive scheduled or sent while connectionDown")
 	}
-	mu.Unlock()
 
 	connectionDown.Store(false)
-	n.sharing.keepAliveNext = time.Now().Add(-time.Second)
 	n.tickKeepAlive(time.Now())
 	waitUntil(t, 2*time.Second, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(routes) > beforeKA && routes[len(routes)-1] == "GET /keepalive"
+		return countRoute(keepAliveRoute) == beforeKA+1
 	}, "periodic keepalive did not fire")
 	// Reap keepAliveDone result on next tick.
 	waitUntil(t, time.Second, func() bool {
 		n.tickKeepAlive(time.Now())
 		return n.sharing.keepAliveDone == nil
 	}, "keepalive done channel not drained")
+	if countRoute(keepAliveRoute) != beforeKA+1 {
+		t.Fatal("reconnect sent more than one keepalive")
+	}
 }
 
 func TestEventEnterSendAndPrivacyGating(t *testing.T) {

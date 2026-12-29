@@ -29,6 +29,8 @@
 - Theo `full_disk_check` mặc định của bản PC, ổ dưới 100 GiB báo đầy khi còn dưới 1%, ổ lớn hơn hoặc bằng 100 GiB khi còn dưới 1 GiB. Nếu đến ngưỡng này ứng dụng dừng trước khi ghi gói kế tiếp. Ngưỡng được đối chiếu ở các dòng 189813–189830, 190039–190040 và 794361–794370 của renderer đã định dạng.
 - `TestV2RetryAfterHundredUnterminatedBatches` mô phỏng 100 gói thiếu cờ kết thúc bằng dữ liệu thử, kiểm tra mốc thời gian, gói gửi muộn, dữ liệu còn lại và xác nhận cuối. `TestPhoneLargeImportResidentSDL` chạy khi bật `TEST_GPU=1` và `ZALOGO_STRESS_PHONE=1`. Bài này dùng cửa sổ ẩn, kho tạm, 435.454 tin mẫu và 1.024 tin đến sau đó. Khi mở lại cần đủ 436.478 tin. Thời gian đo gồm đọc cài đặt, đọc một trang, cập nhật hộp thoại và vẽ bằng SDL. Không đo mạng hoặc thời gian đóng gói trên điện thoại.
 
+Thay số tin mẫu bằng biến `ZALOGO_STRESS_PHONE_COUNT` trong khoảng 100.000 đến 2.000.000. Ví dụ, đặt `$env:ZALOGO_STRESS_PHONE_COUNT='1527008'` để thử nhập 1.527.008 tin và thêm 1.024 tin mới. Bài thử mở lại kho, kiểm tra số hàng còn hiển thị rồi đọc tin cuối của cả đợt đồng bộ lẫn các tin đến sau bằng hàm phân trang dùng cho khung chat.
+
 ### Đo khi ghi nhiều tin
 
 Ba lượt độc lập ngày 28-12-2026 dùng `a695176`, Windows, `GOWORK=off`, `GOMAXPROCS=4`, SDL phần mềm 1.100 × 800 và kho tạm mới mỗi lượt. Cả ba lần mở lại đều có đủ 436.478 tin. Thời gian giao diện chỉ tính một lần đọc cài đặt, lấy một trang lịch sử, cập nhật hộp thoại và vẽ, không bao gồm thời gian chờ sự kiện. Mẫu bộ nhớ riêng và bộ nhớ thường trú được lấy mỗi 250 ms. Chúng là giá trị cao nhất quan sát được trong tiến trình thử.
@@ -38,6 +40,14 @@ Ba lượt độc lập ngày 28-12-2026 dùng `a695176`, Windows, `GOWORK=off`,
 | 1 | 27,39 giây | 394 | 10,3 ms | 20,7 ms | 78,4 MiB | 52,9 MiB |
 | 2 | 13,89 giây | 218 | 12,1 ms | 25,3 ms | 75,0 MiB | 49,9 MiB |
 | 3 | 13,23 giây | 207 | 10,6 ms | 14,2 ms | 76,1 MiB | 51,0 MiB |
+
+Lượt thử lớn hơn trên Windows ngày 30-12-2026 chạy đồng thời với bộ kiểm thử ứng dụng. Máy có 8 bộ xử lý logic, `GOMAXPROCS=4`, SDL phần mềm 1.100 × 800. Sau khi nhập 1.527.008 tin và ghi thêm 1.024 tin, kho mở lại có 1.528.032 hàng. Hai lần đọc qua giao diện phân trang đều tìm được tin cuối như dự kiến.
+
+| Ghi và xử lý | Mẫu giao diện | Phân vị 95 | Chậm nhất | Bộ nhớ riêng cao nhất | Thường trú cao nhất | CPU trung bình toàn máy của tiến trình thử |
+| --- | --- | --- | --- | --- | --- | --- |
+| 162,55 giây | 2.043 | 13,55 ms | 46,64 ms | 85,7 MiB | 61,2 MiB | 5,61% |
+
+CPU được ước tính từ 73,56 giây CPU trong 163,80 giây chạy tiến trình, chia cho 8 bộ xử lý logic. Có 624 mẫu quan sát bộ nhớ. Lượt thử dùng kho tạm và tin văn bản tạo sẵn, không tải ảnh hoặc truyền gói từ điện thoại.
 
 Trong lần chạy chung với bộ kiểm thử toàn ứng dụng, có một mẫu giao diện mất 210 ms. Các phép đo này dùng dữ liệu tổng hợp và không thể khẳng định độ trễ khi đang dùng tài khoản thật, tải tệp, giải mã gói hay xử lý nhiều sự kiện mạng cùng lúc.
 

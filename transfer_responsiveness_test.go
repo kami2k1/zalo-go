@@ -75,7 +75,14 @@ func TestPhoneLargeImportResidentSDL(t *testing.T) {
 	if err := measure(); err != nil {
 		t.Fatal(err)
 	}
-	const count = 435454
+	count := 435454
+	if value := os.Getenv("ZALOGO_STRESS_PHONE_COUNT"); value != "" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 100000 || n > 2000000 {
+			t.Fatal("expected 100000 to 2000000 synthetic messages")
+		}
+		count = n
+	}
 	const perPackage = 1800
 	const groupsN = 60
 	store := &archiveTransferStore{a: a}
@@ -131,7 +138,7 @@ func TestPhoneLargeImportResidentSDL(t *testing.T) {
 			cancel()
 		}
 		latency = append(latency, time.Since(t0))
-		if folder := os.Getenv("ZALO_SYNC_PREVIEW_DIR"); !saved && folder != "" && m.Snapshot().ImportedMessages >= 250000 {
+		if folder := os.Getenv("ZALO_SYNC_PREVIEW_DIR"); !saved && folder != "" && m.Snapshot().ImportedMessages >= min(250000, count/2) {
 			snap(filepath.Join(folder, "sync-v2-large.png"))
 			saved = true
 		}
@@ -151,6 +158,16 @@ func TestPhoneLargeImportResidentSDL(t *testing.T) {
 	var total int
 	if err := a.reader().QueryRow("SELECT count(*) FROM history WHERE hidden=0").Scan(&total); err != nil || total != count+archivePruneBatch {
 		t.Fatalf("missing rows %d: %v", total, err)
+	}
+	// Row counts alone do not guarantee the regular chat reader can see the
+	// imported history, or that the subsequent live writes were preserved.
+	for _, check := range []struct{ thread, last int }{
+		{200 + (count/900)%groupsN, count}, {333, archivePruneBatch},
+	} {
+		page, err := a.page(ctx, model.ID(strconv.Itoa(check.thread)), inbox.Message{})
+		if err != nil || len(page) == 0 || page[0].ID != strconv.Itoa(check.last) {
+			t.Fatalf("reopened thread %d did not return latest message %d: len=%d err=%v", check.thread, check.last, len(page), err)
+		}
 	}
 	maxFrame := latency[len(latency)-1]
 	t.Logf("imported=%d reopened=%d elapsed=%s ui_samples=%d ui_p95=%s ui_max=%s", count, total, elapsed, len(latency), latency[len(latency)*95/100], maxFrame)
