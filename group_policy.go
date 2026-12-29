@@ -213,6 +213,7 @@ func (n *network) requestUnknownGroupPolicy(id model.ID) {
 	q.loading[id] = true
 	epoch := q.eventEpoch
 	q.mu.Unlock()
+	check := watchGroupAvailability(id)
 	n.wg.Go(func() {
 		defer func() { q.mu.Lock(); delete(q.loading, id); q.mu.Unlock() }()
 		ctx, cancel := context.WithTimeout(n.ctx, 10*time.Second)
@@ -220,6 +221,10 @@ func (n *network) requestUnknownGroupPolicy(id model.ID) {
 		g, err := n.c.Group.GetInfo(ctx, id)
 		if err == nil && g != nil && ctx.Err() == nil {
 			n.stageGroupPolicy(id, *g, epoch)
+		} else if code := missingGroupCode(err); code != 0 && ctx.Err() == nil {
+			n.postTransferCompletion(func() {
+				check.unavailable(code)
+			})
 		}
 	})
 }

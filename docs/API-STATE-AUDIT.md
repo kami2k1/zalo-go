@@ -29,7 +29,26 @@ Trừ mục đối chiếu 26.12.20, các số dòng dưới đây trỏ tới b
 
 ## Đối chiếu 26.12.20
 
+- **Rời nhóm** đọc `/api/group/getgi/v2` trước khi đề nghị xác nhận. HTTP 200 vẫn có thể chứa mã nghiệp vụ 161 (nhóm không tồn tại) hoặc 164 (không còn là thành viên). Chỉ gỡ mục cũ nếu phản hồi khớp mã nhóm và tài khoản chưa gia nhập lại trong lúc chờ. Đối chiếu dòng 75130, 239648–239651, 650555–650561, 651451–651460 và 740072–740080. Xem `TestUnavailableGroupPreviewNeverLeavesOrDeletes` và `TestUnavailableGroupInfoClickSDL`.
+- **Tin cũ** dùng cả mã tin và mã toàn cục để đi từ bảng ghim tới đúng dòng. Bỏ qua kết quả về muộn khi người dùng đã đổi cuộc trò chuyện. Với My Documents, kiểm tra lại mốc xóa và thu hồi trước khi hiển thị trang cũ. Xem `TestQAPinJumpMatchesGlobalMessageIDAndKeepsBoardState` và `TestMyDocumentsOlderPageDropsLateHistoryAfterClear`.
+- **Sticker** ở cửa sổ riêng dùng từ điển và cài đặt giống cửa sổ chính, với bản nháp và lựa chọn độc lập. Khi máy chủ chỉ gửi ảnh tĩnh xem trước, ứng dụng lấy chi tiết để phát các khung hình nếu có. Xem dòng 315814, `TestPopoutSuggestionIsolatedSDL` và `TestLiveStickerSuggestionMotionReadOnly`.
+
 - Bản renderer đã định dạng, dòng 653719–653742 và 654267–654285, tách lời gọi lấy tin mới và lấy mốc người dùng đã đọc. Các lệnh này không gửi biên nhận. Lời gọi `/api/subtab/seen` cũng chỉ cập nhật chấm báo trên thẻ tương ứng. Xem `chat_tabs.go` và `TestSubtabSearchAndForegroundDoNotClearRows`.
 - `main-startup` tại 733113–733865 giới hạn việc thử lại khi tải gói V1. Ở 2761717–2763392, V2 tách thông báo trạng thái với `upload_batch`. Mã 5 có thể xuất hiện khi số byte nhận được vẫn bằng 0.
 - `shared-worker` tại 284535–287040 lọc phiên V2 cũ theo thời gian 24 giờ, giữ trạng thái khi chưa xác nhận đóng và dùng lý do hủy của người dùng cho phiên đọc lại từ đĩa. 289183–290890 xử lý tín hiệu điện thoại, 295022–297750 tạo yêu cầu và nhận từng gói. Máy tính giữ kết quả V1 và V2 riêng để người dùng xem lại. Lịch sử này không mở kết nối với điện thoại. Phiên đã lưu tin và chỉ còn thiếu xác nhận hoàn tất đi theo nhánh riêng.
 - Luồng nhận dữ liệu đã có kiểm thử mô phỏng. Riêng các thao tác đọc hồ sơ, danh sách nhóm, mốc chưa đọc, lịch sử gần nhất và gợi ý sticker đã được thử trên phiên đăng nhập thật. Không đưa phản hồi cá nhân vào kho. Xem thêm [bảng theo màn hình](API-SCREEN-AUDIT.md) và [giới hạn khi đồng bộ](DESKTOP-SYNC-CALL-REVIEW.md).
+
+### Kiểm tra giao diện rời nhóm bằng phiên đã lưu
+
+Chỉ bật kiểm tra này trên tài khoản bạn được phép sử dụng, trong một cửa sổ PowerShell riêng. Thay tên mẫu bằng tên nhóm có trong danh sách trên máy.
+
+```powershell
+$env:TEST_GPU='1'
+$env:SDL_AUDIODRIVER='dummy'
+$env:LIVE_ACCOUNT_READ_PROBE='1'
+$env:LIVE_GROUP_PREVIEW_NAME='Tên nhóm cần kiểm tra'
+$env:LIVE_GROUP_PREVIEW_VISIBLE='1'
+go test -count=1 -run '^TestLiveGroupDeparturePreviewReadOnly$' -v .
+```
+
+Bài thử mở kho ở chế độ chỉ đọc, dùng danh sách riêng trong bộ nhớ và chỉ cho phép ba API đọc thông tin nhóm. Với nhóm còn hoạt động, bài thử dừng ở bước hủy xác nhận. Với nhóm không còn tồn tại, bài thử kiểm tra việc gỡ mục khỏi danh sách trong bộ nhớ. Lệnh rời nhóm và chuyển quyền chỉ được thử với máy chủ mô phỏng.

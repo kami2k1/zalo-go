@@ -378,6 +378,8 @@ func groupCodeMessage(code int) string {
 		return "Nhóm không tồn tại"
 	case 162:
 		return "Loại nhóm không hợp lệ"
+	case 164:
+		return "Bạn không còn là thành viên của nhóm này"
 	case 166:
 		return "Chỉ có trưởng/phó nhóm thực hiện được tính năng này."
 	case 168, 171:
@@ -2261,6 +2263,10 @@ func leaveGroupChecked(ctx context.Context, c *zalo.Client, gid model.ID, silent
 }
 
 func markLeft(gid model.ID) {
+	removeGroupFromSidebar(gid, true)
+}
+
+func removeGroupFromSidebar(gid model.ID, selectNext bool) {
 	if groups == nil || groups.store == nil {
 		return
 	}
@@ -2276,6 +2282,10 @@ func markLeft(gid model.ID) {
 	}
 	groups.refresh()
 	if selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == gid {
+		if !selectNext {
+			clearDepartedConversation(gid)
+			return
+		}
 		// Raw store order also contains hidden conversations. A departure must
 		// never select one implicitly or open its PIN prompt as a side effect.
 		for _, slot := range groups.visible() {

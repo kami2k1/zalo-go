@@ -13,6 +13,7 @@ type chatReadView struct {
 	hits        []messageHit
 	reactions   []messageHit
 	low, bottom int
+	suggestions shellRect
 	latest      bool
 }
 
@@ -38,6 +39,16 @@ func acknowledgeRestoredChatAt(x, y int) {
 	}
 }
 
+// Child windows render with their own copy of the composer and pin board.
+// The main window's overlay state has been restored by the time we inspect
+// a presented frame, so only the focused child's controls are relevant here.
+func (pc *popoutChatWindow) timelineCovered() bool {
+	c := &pc.comp
+	return c.sheet != nil || len(c.menuItems) > 0 || c.dragDropOverlay.active ||
+		pc.tl.pinOpen && len(pc.tl.board) > 0 ||
+		c.mentionPop.open || c.quickPop.open || c.composerBarPop.open || c.quickEmojiPop.open || c.rtfBar.subPop != ""
+}
+
 func (n *network) focusedReadView() (chatReadView, bool) {
 	if n == nil || groups == nil || screenLock.open() {
 		return chatReadView{}, false
@@ -47,10 +58,11 @@ func (n *network) focusedReadView() (chatReadView, bool) {
 			continue
 		}
 		if pc.slot < 0 || pc.slot >= len(groups.rows) || groups.rows[pc.slot].ID != pc.threadID ||
-			!chatAccess(pc.threadID) || pc.comp.sheet != nil || len(pc.comp.menuItems) > 0 {
+			!chatAccess(pc.threadID) || pc.timelineCovered() {
 			return chatReadView{}, false
 		}
 		v := chatReadView{slot: pc.slot, row: groups.rows[pc.slot], hits: pc.hits.hits, reactions: pc.hits.reactionHits, low: top, bottom: pc.hits.visibleBottom, latest: pc.atLatest()}
+		v.suggestions = pc.comp.suggestions.presented
 		if len(pc.tl.board) > 0 {
 			v.low += 58
 		}
@@ -61,6 +73,7 @@ func (n *network) focusedReadView() (chatReadView, bool) {
 		return chatReadView{}, false
 	}
 	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, reactions: reactionHits, low: top + networkBannerHeight(), bottom: H - composerHeight(), latest: groups.atLatest()}
+	v.suggestions = stickerSuggestions.presented
 	if len(groups.board) > 0 {
 		v.low += 58
 	}
@@ -68,20 +81,31 @@ func (n *network) focusedReadView() (chatReadView, bool) {
 }
 
 func (v chatReadView) visible(h messageHit) bool {
+	// Suggestions cover only part of the timeline. A bubble entirely behind
+	// the strip has not yet been presented to the reader.
+	if r := v.suggestions; r.W > 0 && h.x >= r.X && h.x+h.w <= r.right() &&
+		max(h.y, v.low) >= r.Y && min(h.y+h.h, v.bottom) <= r.Y+r.H {
+		return false
+	}
 	return h.h > 0 && h.y+h.h > v.low && h.y < v.bottom &&
-		(h.m.ThreadID == "" || h.m.ThreadID == v.row.ID.String()) && !h.m.Recalled && !h.m.Expired
+		(h.m.ThreadID == "" || h.m.ThreadID == v.row.ID.String()) && !h.m.Recalled && !h.m.Expired && !h.m.DeletedForMe
 }
 
 func (v chatReadView) showsUnreadHead(h messageHit) bool {
-	if !v.visible(h) {
+	if h.m.Self || !v.visible(h) {
 		return false
 	}
 	mid, client := v.row.LastID, v.row.LastClientID
-	if v.row.LastRecalled && len(v.row.UnreadReceipts) > 0 {
-		// Recalled rows are hidden on disk. Opening at the bottom must
-		// still clear and acknowledge the last surviving incoming bubble.
+	if v.row.LastSelf || v.row.LastSkipUnread || v.row.LastRecalled {
+		// A newer outgoing, silent or recalled preview can push the last
+		// unread bubble off screen. It may only appear after scrolling up.
+		if len(v.row.UnreadReceipts) == 0 {
+			return false
+		}
 		last := v.row.UnreadReceipts[len(v.row.UnreadReceipts)-1]
 		mid, client = last.Global.String(), last.Client
+	} else if !v.latest {
+		return false
 	}
 	return h.m.ID == mid && (client == "" || h.m.ClientID == client)
 }
@@ -90,7 +114,7 @@ func (v chatReadView) showsUnreadHead(h messageHit) bool {
 // latest bubble to reach the screen before clearing badges or sending seen.
 func (n *network) readPresentedChat() bool {
 	v, ok := n.focusedReadView()
-	if !ok || !v.latest || v.row.Unread == 0 || v.row.MarkOnly || v.row.LastID == "" || groups.store == nil {
+	if !ok || v.row.Unread == 0 || v.row.MarkOnly || v.row.LastID == "" || groups.store == nil {
 		return false
 	}
 	for _, h := range v.hits {

@@ -11,6 +11,122 @@ import (
 	"zalo-go/internal/inbox"
 )
 
+// A restored preview is not proof of current membership. Only use an
+// explicit group-info or leave error for this ID, never the group's name,
+// a partial directory, a timeout or an error about another member.
+type groupAvailability struct {
+	owner  *network
+	view   *groupView
+	store  *inbox.Store
+	id     model.ID
+	joined uint64
+}
+
+func watchGroupAvailability(gid model.ID) groupAvailability {
+	check := groupAvailability{owner: online, view: groups, id: normalizeGroupID(gid)}
+	if check.view != nil {
+		check.store = check.view.store
+	}
+	if check.owner != nil {
+		check.joined = check.owner.membership.generation(check.id)
+	}
+	return check
+}
+
+func (check groupAvailability) current() bool {
+	return check.id != "" && check.owner != nil && online == check.owner && !check.owner.closed.Load() &&
+		groups == check.view && groups != nil && check.store != nil && groups.store == check.store && !check.store.Left(check.id) &&
+		check.owner.membership.generation(check.id) == check.joined
+}
+
+func missingGroupCode(err error) int {
+	switch code := apiErrorCode(err); code {
+	case 161, 164:
+		return code
+	}
+	return 0
+}
+
+// SDL only. Keep the encrypted history and any draft. Do not silently
+// select a second, possibly identically named group behind the dialog.
+func (check groupAvailability) unavailable(code int) bool {
+	return check.detachUnavailable(code, true)
+}
+
+func (check groupAvailability) detachUnavailable(code int, notify bool) bool {
+	if (code != 161 && code != 164) || !check.current() {
+		return false
+	}
+	active := groups.activeThreadID() == check.id
+	removeGroupFromSidebar(check.id, false)
+	if check.owner.restore == check.id {
+		check.owner.restore = ""
+	}
+	check.owner.directory.next = time.Time{}
+	check.owner.saver.dirty = true
+	if notify || active {
+		notice(groupCodeMessage(code))
+	}
+	return true
+}
+
+// A previous run can have a complete local preview for a disbanded group.
+// The directory alone is not authoritative for a departure. Recheck a small
+// number of missing previews using the same group endpoint as the PC panel.
+// Other previews are checked on demand when entering their chat.
+func (n *network) verifyRestoredGroups(ctx context.Context, a *archive, store *inbox.Store, listed map[string]model.GroupInfo) {
+	if n == nil || n.c == nil || n.c.Group == nil || n.bgSyncActions == nil || n.closed.Load() ||
+		a == nil || a.owner == "" || a.owner != n.c.SelfID() || store == nil || len(listed) == 0 {
+		return
+	}
+	var saved []storedThread
+	if a.readSetting(directoryKey, &saved) != nil || len(saved) > inbox.MaxGroups {
+		return
+	}
+	seen := make(map[model.ID]bool)
+	for _, row := range saved {
+		if ctx.Err() != nil || len(seen) >= 12 {
+			break
+		}
+		id := row.ID
+		if row.Left || row.Last == "" || !validID(id) || seen[id] || store.Left(id) {
+			continue
+		}
+		if _, ok := listed[id.String()]; ok {
+			continue
+		}
+		seen[id] = true
+		joined := n.membership.generation(id)
+		req, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := n.c.Group.GetInfo(req, id)
+		expired := req.Err() != nil
+		cancel()
+		code := missingGroupCode(err)
+		if expired || code == 0 {
+			continue
+		}
+		n.postTransferCompletion(func() {
+			if online != n || groups == nil || groups.store != store || n.currentArchive() != a {
+				return
+			}
+			check := groupAvailability{owner: n, view: groups, store: store, id: id, joined: joined}
+			check.detachUnavailable(code, false)
+		})
+	}
+}
+
+func (check groupAvailability) failedDeparture(d *deskSheet, err error) (func(), error) {
+	if code := missingGroupCode(err); code != 0 {
+		return func() {
+			if sheet == d && online == check.owner && groups == check.view {
+				dismissSheet()
+				check.unavailable(code)
+			}
+		}, nil
+	}
+	return departureError(d, err, false)
+}
+
 // Resolve membership before showing the modal. The owner chooses a successor
 // before confirmation. Neither changing the owner nor leaving is a preview.
 func beginGroupDeparture(gid model.ID) {
@@ -20,6 +136,7 @@ func beginGroupDeparture(gid model.ID) {
 		return
 	}
 	d := newSheet("Rời nhóm", nil)
+	check := watchGroupAvailability(gid)
 	var peers []personChoice
 	for j, r := range view.rows {
 		if r.Direct && j < len(people) {
@@ -29,10 +146,10 @@ func beginGroupDeparture(gid model.ID) {
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
 		g, err := c.Group.GetInfo(ctx, gid)
 		if err != nil {
-			return nil, err
+			return check.failedDeparture(d, err)
 		}
 		if g == nil || g.GroupID.StripGroupPrefix() != gid.String() || !validID(c.SelfID()) || !validID(g.CreatorID) {
-			return nil, errGroupIdentity
+			return departureError(d, errGroupIdentity, false)
 		}
 		last := groupMemberCount(g) == 1
 		choose := g.CreatorID == c.SelfID() && !last
@@ -45,7 +162,7 @@ func beginGroupDeparture(gid model.ID) {
 			if online != owner || groups != view || sheet != d {
 				return
 			}
-			if view.store.Left(gid) {
+			if !check.current() {
 				dismissSheet()
 				return
 			}
@@ -65,7 +182,7 @@ func beginGroupDeparture(gid model.ID) {
 			}
 			for _, p := range members {
 				d.add("tab-contact", p.name, p.role, func() {
-					if sheet != d || online != owner || groups != view {
+					if sheet != d || !check.current() {
 						return
 					}
 					showGroupDeparture(gid, g, p, isCommunityGroup(g), false)
@@ -139,6 +256,10 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 				err = leaveGroupChecked(ctx, c, gid, silent)
 			}
 			if err != nil {
+				if !changed {
+					check := groupAvailability{owner: owner, view: view, store: store, id: gid, joined: joined}
+					return check.failedDeparture(d, err)
+				}
 				return departureError(d, err, changed)
 			}
 			// deleteGroup on PC disables a second synced deletion request.

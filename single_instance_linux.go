@@ -17,6 +17,10 @@ import (
 
 const singleInstanceMaxPayload = 4096
 
+func lockProfileRegistryFile(f *os.File) error {
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+}
+
 func currentOSThreadID() int64 {
 	return int64(syscall.Gettid())
 }
@@ -39,8 +43,12 @@ func defaultLinuxSingleInstanceSocket() string {
 	return filepath.Join(os.TempDir(), "zalo-go-single-instance.sock")
 }
 
-func acquireSingleInstance(forwardMsg string, onMessage func(string)) (*singleInstanceLock, bool, error) {
-	return acquireSingleInstanceNamed("", defaultLinuxSingleInstanceSocket(), forwardMsg, onMessage)
+func acquireProfileInstance(suffix, forwardMsg string, onMessage func(string)) (*singleInstanceLock, bool, error) {
+	socket := defaultLinuxSingleInstanceSocket()
+	if suffix != "" {
+		socket = filepath.Join(filepath.Dir(socket), "zalo-go"+suffix+".sock")
+	}
+	return acquireSingleInstanceNamed("", socket, forwardMsg, onMessage)
 }
 
 func acquireSingleInstanceNamed(_, sockPath, forwardMsg string, onMessage func(string)) (*singleInstanceLock, bool, error) {

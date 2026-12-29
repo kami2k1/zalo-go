@@ -39,12 +39,12 @@ func TestDocumentWheelAcrossArchiveWindowsSDL(t *testing.T) {
 	if err := a.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	checkDocumentWheelSDL(t, a, id)
+	checkDocumentWheelSDL(t, a, id, false)
 }
 
 // This helper can also run against the opt-in, read-only account probe.
 // Do not start a listener, send receipts, fetch media, or print identifiers.
-func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID) {
+func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) {
 	t.Helper()
 	var expected []string
 	var edge inbox.Message
@@ -69,8 +69,11 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID) {
 	timelineTestReset(t)
 	online, local, live = nil, nil, false
 	W, H = 1100, 800
-	initSDL(true)
+	initSDL(!visible)
 	defer shutdown()
+	if visible {
+		api.SetWindowTitle(win, "Zalo Go · Kiểm tra cuộn My Documents (chỉ đọc)")
+	}
 	s := inbox.NewPrivate()
 	defer s.Close()
 	s.Describe(id, "My Documents", 0)
@@ -119,8 +122,12 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID) {
 		drawn := map[string]bool{}
 		frames := 0
 		for {
-			groups.drawChat(split(), H-composerH)
-			if frames%128 == 0 {
+			if visible && frames%16 == 0 {
+				scene()
+			} else {
+				groups.drawChat(split(), H-composerH)
+			}
+			if frames%128 == 0 || visible && frames%16 == 0 {
 				api.RenderPresent(renderer)
 			}
 			frames++

@@ -1857,6 +1857,9 @@ func (c *stickerMediaCache) collect() bool {
 		case res := <-c.done:
 			c.mu.Lock()
 			delete(c.pending, res.url)
+			if res.im != nil {
+				delete(c.failed, res.url)
+			}
 			if res.webpAnim != nil && len(res.webpAnim.frames) > 1 {
 				c.webpAnims[res.url] = res.webpAnim
 			}
@@ -3101,11 +3104,19 @@ func hydrateStickerMetaListCore(ctx context.Context, c *zalo.Client, items []sti
 	return hydrateStickerMeta(ctx, c, items, lookupStickerMetaInMemory)
 }
 
-// A suggestion can include only a poster even when the service has
-// explicitly advertised multiple sprite frames. Keep the poster as a
-// fallback, but resolve the missing strip just as for an ID-only result.
+// A pack sticker can arrive as a poster with no frame count. In particular,
+// stickerWebpUrl is a thumbnail, even for ext=2. Resolve the missing sprite
+// before deciding whether to play it. A known single-frame PNG needs no lookup.
 func (m stickerMeta) needsStickerMediaDetail() bool {
-	return m.spriteURL() == "" && (m.staticURL() == "" || (m.TotalFrames > 1 && !m.isWebPAnim()))
+	if m.spriteURL() != "" {
+		return false
+	}
+	thumb := m.staticURL()
+	if thumb == "" {
+		return true
+	}
+	unknownFrames := m.TotalFrames == 0 && (m.Item.Type == 7 || m.Item.Type == 8)
+	return !isGIFURL(thumb) && (m.TotalFrames > 1 || m.Ext == stickerExtWebP || unknownFrames)
 }
 
 // A background suggestion lookup must not read the live SDL panel or another

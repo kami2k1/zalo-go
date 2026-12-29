@@ -103,9 +103,8 @@ func (n *network) refreshTransferredHistoryWithDone(done func(error)) {
 	load = func(directory bool) {
 		id := transferViewThread(g)
 		var anchor inbox.Message
-		if id != "" && !g.atLatest() && len(g.page) != 0 {
-			edge := g.page[min(max(0, g.pageOffset), len(g.page)-1)]
-			anchor = inbox.Message{ID: edge.ID, At: edge.At}
+		if id != "" {
+			anchor = g.transferPageAnchor()
 		}
 		n.wg.Go(func() {
 			var directoryErr, pageErr error
@@ -131,9 +130,10 @@ func (n *network) refreshTransferredHistoryWithDone(done func(error)) {
 					if directory && done != nil {
 						n.refreshPreviews()
 					}
-					// Selection may change while reading disk. Read the new
-					// target independently, without restoring every row again.
-					if transferViewThread(g) != id {
+					// A chat switch or paging away from the original window can
+					// invalidate the read. Retarget the page without repeating
+					// the directory scan or moving the user's scroll position.
+					if transferViewThread(g) != id || id != "" && pageErr == nil && g.transferPageAnchor().ID != "" && !g.hasTransferAnchor(anchor) {
 						load(false)
 						return
 					}
@@ -168,6 +168,18 @@ func transferViewThread(g *groupView) model.ID {
 
 const transferHistoryWarning = "Đã lưu tin nhắn nhưng chưa cập nhật được lịch sử trò chuyện. Hãy thử tải lại."
 
+func (g *groupView) transferPageAnchor() inbox.Message {
+	if g.atLatest() || len(g.page) == 0 {
+		return inbox.Message{}
+	}
+	edge := g.page[min(max(0, g.pageOffset), len(g.page)-1)]
+	return inbox.Message{ID: edge.ID, At: edge.At}
+}
+
+func (g *groupView) hasTransferAnchor(anchor inbox.Message) bool {
+	return anchor.ID != "" && slices.ContainsFunc(g.page, func(m inbox.Message) bool { return m.ID == anchor.ID && m.At == anchor.At })
+}
+
 func (g *groupView) showTransferredPage(a *archive, id model.ID, newest []inbox.Message, anchor inbox.Message, older []inbox.Message) error {
 	// A local delete or recall can race the read. Keep the same protections
 	// as the normal history path, including live messages received meanwhile.
@@ -185,7 +197,7 @@ func (g *groupView) showTransferredPage(a *archive, id model.ID, newest []inbox.
 	// Never mix a disconnected latest window into a detached older page.
 	// Fill only from a boundary still present in the visible history, and
 	// leave pagination, the pixel offset and the live unread counter alone.
-	if anchor.ID != "" && slices.ContainsFunc(g.page, func(m inbox.Message) bool { return m.ID == anchor.ID && m.At == anchor.At }) {
+	if g.hasTransferAnchor(anchor) {
 		g.captureScrollAnchor()
 		older = a.afterDeletion(id, older)
 		g.store.ApplyChanges(selected, older)

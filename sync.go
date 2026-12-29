@@ -1610,15 +1610,38 @@ func (n *network) fetch() {
 			deliver(r)
 			return
 		}
-		persistBatch := func(batch cloudBatch, anchorEndMID string) bool {
+		var recalled map[string]bool
+		persistBatch := func(batch *cloudBatch, anchorEndMID string) bool {
+			// A filtered page may carry only an undo for a later page.
+			// The asynchronous archive writer need not have committed it yet.
+			applyCloudRecalls(batch.messages, recalled)
+			for _, mid := range batch.recalls {
+				if recalled == nil {
+					recalled = make(map[string]bool)
+				}
+				recalled[mid] = true
+			}
 			if cache == nil {
 				return true
 			}
 			batch.messages = cache.afterDeletion(id, batch.messages)
-			if err := cache.redact(ctx, id, batch.messages); err != nil {
+			// The cached page may already be on screen. Revalidate a copy
+			// alongside the response in case a deletion committed in flight.
+			nCloud := len(batch.messages)
+			checked := append(batch.messages, r.history...)
+			if err := cache.redact(ctx, id, checked); err != nil {
 				r.cacheError = true
+				r.history = nil
 				return false
 			}
+			deleted := func(m inbox.Message) bool { return m.DeletedForMe }
+			batch.messages = slices.DeleteFunc(checked[:nCloud:nCloud], deleted)
+			if len(batch.messages) == 0 && !batch.more {
+				batch.exhausted = true
+			}
+			r.history = checked[nCloud:]
+			applyCloudRecalls(r.history, recalled)
+			r.history = slices.DeleteFunc(r.history, deleted)
 			for _, mid := range batch.recalls {
 				cache.Forget(id, mid)
 			}
@@ -1644,7 +1667,7 @@ func (n *network) fetch() {
 				batch, err := fetchCloudHistoryPage(req, n.c, id, cloudCursor{mid: zalo.MaxCloudMsgID, old: false}, collectLocalGlobalMsgIDs(localPage))
 				cancel()
 				if err == nil {
-					if persistBatch(batch, "") {
+					if persistBatch(&batch, "") {
 						n.recentChecked.Store(id, true)
 						n.setCloudCursor(id, cloudThreadCursor{
 							nextMID:   batch.next.mid,
@@ -1727,7 +1750,7 @@ func (n *network) fetch() {
 				cloudErr = err
 				break
 			}
-			if !persistBatch(batch, cur.mid) {
+			if !persistBatch(&batch, cur.mid) {
 				cloudErr = errors.New("archive redact failed")
 				break
 			}
@@ -1735,20 +1758,15 @@ func (n *network) fetch() {
 				fetched = mergeHistory(batch.messages, fetched)
 			}
 			nextOld := cur.old || batch.isOld
-			transitionToOld := !cur.old && batch.isOld && len(fetched) == 0
+			transitionToOld := !cur.old && batch.isOld && batch.more && len(fetched) == 0
 			n.setCloudCursor(id, cloudThreadCursor{
 				nextMID:   batch.next.mid,
 				isOld:     nextOld,
 				exhausted: batch.exhausted && !transitionToOld,
 			})
-			// Automatic tier transition: FetchRecentV2 signaled IsOld==true with no
-			// messages -> immediately switch to FetchOldV2 (isOld=1).
+			// A tier change can legitimately reuse the same numeric cursor.
 			if transitionToOld {
-				nextMID := batch.next.mid
-				if nextMID == "" || nextMID == "0" {
-					nextMID = cur.mid
-				}
-				cur = cloudCursor{mid: nextMID, old: true}
+				cur = batch.next
 				continue
 			}
 			if batch.exhausted {
@@ -1765,7 +1783,7 @@ func (n *network) fetch() {
 		case len(fetched) > 0:
 			r.history = mergeHistory(fetched, r.history)
 			r.historyOK = true
-		case len(localPage) > 0:
+		case len(r.history) > 0:
 			r.historyOK = !r.cacheError
 		case cloudErr != nil:
 			// Keep historyOK=false on transient errors or 404 so noOlder is NOT set.
@@ -2611,7 +2629,9 @@ func (n *network) submit(op operation) bool {
 		notice("Mở khóa hội thoại trước khi thao tác")
 		return false
 	}
-	if !op.direct && n.left(op.id) {
+	// The per-message "delete" worker always sends OnlyMe=1. The user can
+	// still remove their own copy of an archived message after departure.
+	if !op.direct && op.action != "delete" && n.left(op.id) {
 		notice("Bạn đã rời nhóm này")
 		return false
 	}

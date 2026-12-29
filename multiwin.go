@@ -502,7 +502,13 @@ func (sub *sdlSubWindow) raise() {
 	}
 	sub.hidden = false
 	if sub.win != 0 && !shouldHideSubWindowOSInTests() {
-		if sub.minimized && api.RestoreWindow != nil {
+		// A taskbar minimize can reach SDL before its queued window event
+		// reaches the Go loop. Show/Raise alone won't restore an iconic window.
+		minimized := sub.minimized
+		if !minimized && api.GetWindowFlags != nil {
+			minimized = api.GetWindowFlags(sub.win)&sdlWindowFlagMinimized != 0
+		}
+		if minimized && api.RestoreWindow != nil {
 			api.RestoreWindow(sub.win)
 			sub.minimized = false
 		}

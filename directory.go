@@ -303,6 +303,11 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 			}
 		}
 	}
+	// Look up absent previews even when a listed group lacks a transfer ID.
+	// A group-info reply, not the phone sync mapping, confirms membership.
+	if authoritative && !missing && owner != nil && owner.wg != nil && arch != nil && ctx.Err() == nil {
+		owner.wg.Go(func() { owner.verifyRestoredGroups(ctx, arch, s, index) })
+	}
 	if missing {
 		directoryState.Store(partial)
 	} else {

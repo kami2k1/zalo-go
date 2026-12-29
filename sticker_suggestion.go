@@ -155,6 +155,7 @@ type stickerSuggestionState struct {
 	selected         int
 	hovered          int
 	players          map[int]*stickerSpritePlayer
+	presented        shellRect
 	scroll           int
 	pending, visible bool
 	due              time.Time
@@ -166,26 +167,33 @@ var stickerSuggestions stickerSuggestionState
 
 func stickerSuggestionEligible() (model.ID, bool) {
 	if !settingsUI.prefs.SuggestSticker || local != nil || online == nil || online.c == nil || online.c.Sticker == nil ||
-		focus != "draft" || childChatContext != nil || isPopoutChatRenderTarget() || groups == nil || selected < 0 || selected >= len(groups.rows) || selected >= len(people) ||
+		focus != "draft" || childChatContext == nil && isPopoutChatRenderTarget() || groups == nil || selected < 0 || selected >= len(groups.rows) || selected >= len(people) ||
 		screenLock.open() || settingsModalOpen() || mentionPop.open || quickPop.open || online.c.ChatDisplayConfig().SuggestedStickers == 0 ||
 		sheet != nil || modalTitle != "" || composerReadOnly() || groups.picking() || selectedBlocked() || editor.composing() || replyTo != nil || composerTrayCount() != 0 {
 		return "", false
 	}
 	r := groups.rows[selected]
+	if pc := childChatContext; pc != nil && (pc.sub == nil || pc.sub.closing || pc.threadID != r.ID || !chatAccess(r.ID)) {
+		return "", false
+	}
 	if r.Left || r.Blocked || r.IsE2EE || r.LastE2EE || r.ID == "" || online.isE2EE(r.ID) {
 		return "", false
 	}
 	return r.ID, true
 }
 
-func stickerSuggestionHide() {
-	if stickerSuggestions.cancel != nil {
-		stickerSuggestions.cancel()
+func (s *stickerSuggestionState) cancelLookup() {
+	if s.cancel != nil {
+		s.cancel()
 	}
-	stickerSuggestions = stickerSuggestionState{selected: -1}
+	*s = stickerSuggestionState{selected: -1}
+}
+
+func stickerSuggestionHide() {
+	stickerSuggestions.cancelLookup()
 }
 func stickerSuggestionOnDraftChanged() {
-	if childChatContext != nil || isPopoutChatRenderTarget() {
+	if childChatContext == nil && isPopoutChatRenderTarget() {
 		return
 	}
 	id, ok := stickerSuggestionEligible()
@@ -280,19 +288,63 @@ func (s *stickerSuggestionState) replay(i int, now time.Time) {
 	}
 }
 
+func suggestionWindowExposed() bool {
+	if pc := childChatContext; pc != nil {
+		return pc.sub != nil && pc.sub.focused && !pc.sub.minimized && !pc.sub.hidden && !pc.sub.closing &&
+			!screenLock.open() && !dragDropOverlay.active && len(menuItems) == 0 && !anyComposerInlinePopoverOpen()
+	}
+	return mainChatExposed()
+}
+
 func (s *stickerSuggestionState) motionDeadline() time.Time {
-	if !s.visible || len(s.players) == 0 || !s.current() || !mainChatExposed() || stickerSuggestionRect().W <= 0 {
+	if !s.visible || !s.current() || !suggestionWindowExposed() {
 		return time.Time{}
 	}
-	var dl time.Time
+	r := stickerSuggestionRect()
+	if r.W <= 0 {
+		return time.Time{}
+	}
+	dl := s.retryDeadline(r)
 	for _, p := range s.players {
 		dl = earlierDeadline(dl, p.nextTick)
 	}
 	return dl
 }
 
+// A failed sprite leaves only the poster and no player to wake SDL. Retry
+// visible sprites at the cache's backoff deadline, never while fetching.
+func (s *stickerSuggestionState) retryDeadline(r shellRect) time.Time {
+	c := stickerMedia
+	if c == nil || online == nil || online.ctx == nil || online.wg == nil || online.ctx.Err() != nil {
+		return time.Time{}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.failed) == 0 {
+		return time.Time{}
+	}
+	var dl time.Time
+	for i := suggestionOffset(r) / stickerSuggestionStep; i < len(s.items); i++ {
+		if suggestionTile(r, i).X >= r.right() {
+			break
+		}
+		m := s.items[i]
+		if s.players[i] != nil || !m.isAnimated() {
+			continue
+		}
+		url := m.spriteURL()
+		if url == "" {
+			url = m.staticURL()
+		}
+		if f, ok := c.failed[url]; ok && !f.exhausted && !c.pending[url] {
+			dl = earlierDeadline(dl, f.retryAt)
+		}
+	}
+	return dl
+}
+
 func (s *stickerSuggestionState) tickMotion(now time.Time) bool {
-	if !s.visible || !mainChatExposed() {
+	if !s.visible || !suggestionWindowExposed() {
 		return false
 	}
 	r := stickerSuggestionRect()
@@ -305,6 +357,9 @@ func (s *stickerSuggestionState) tickMotion(now time.Time) bool {
 	if changed {
 		s.hovered = hovered
 		s.replay(hovered, now)
+	}
+	if retry := s.retryDeadline(r); !retry.IsZero() && !now.Before(retry) {
+		changed = true
 	}
 	for i, p := range s.players {
 		tile := suggestionTile(r, i)
@@ -389,6 +444,7 @@ func suggestionHit(x, y int) int {
 
 func drawStickerSuggestionStrip() {
 	s := &stickerSuggestions
+	s.presented = shellRect{}
 	if !s.visible || !s.current() {
 		return
 	}
@@ -396,11 +452,12 @@ func drawStickerSuggestionStrip() {
 	if r.W <= 0 {
 		return
 	}
+	s.presented = r
 	box(r.X, r.Y, r.W, r.H, 4, theme.bg)
 	strokeBox(r.X, r.Y, r.W, r.H, 4, theme.line)
 	clipPush(r.X+1, r.Y+1, r.W-2, r.H-2)
 	defer clipPop()
-	play := mainChatExposed()
+	play := suggestionWindowExposed()
 	now := stickerMedia.clock()
 	for i := suggestionOffset(r) / stickerSuggestionStep; i < len(s.items); i++ {
 		tile := suggestionTile(r, i)
@@ -411,6 +468,14 @@ func drawStickerSuggestionStrip() {
 			box(tile.X, tile.Y, tile.W, tile.H, 4, theme.btnTonal)
 		}
 		meta := hydrateStickerMetaOnDemand(s.items[i])
+		// A cached suggestion may predate a successful pack/detail fetch.
+		// Upgrade the visible copy without modifying the shared keyword cache.
+		if meta.needsStickerMediaDetail() {
+			if cached, ok := stickerDetails.get(meta.Item.ID); ok && cached.spriteURL() != "" {
+				meta = mergeStickerMeta(cached, meta)
+			}
+		}
+		s.items[i] = meta
 		p := s.players[i]
 		if p == nil && play {
 			if p = startStickerVisualPlayer(meta, now, wakeUI); p != nil {

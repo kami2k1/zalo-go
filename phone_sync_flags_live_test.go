@@ -16,7 +16,7 @@ func TestLivePhoneSyncFlagsReadOnly(t *testing.T) {
 	if os.Getenv("LIVE_SYNC_CONFIG_PROBE") != "1" {
 		t.Skip("opt-in read-only feature configuration probe")
 	}
-	cfg, err := clientConfig(true)
+	cfg, err := readOnlySavedConfig()
 	if err != nil {
 		t.Fatal("cannot configure saved session")
 	}
@@ -61,7 +61,7 @@ func TestLivePhoneSyncClientVersionComparisonReadOnly(t *testing.T) {
 	if os.Getenv("LIVE_SYNC_CONFIG_PROBE") != "1" {
 		t.Skip("opt-in read-only client feature comparison")
 	}
-	cfg, err := clientConfig(true)
+	cfg, err := readOnlySavedConfig()
 	if err != nil {
 		t.Fatal("cannot configure saved session")
 	}

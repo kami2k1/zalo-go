@@ -12,6 +12,7 @@ import (
 var (
 	kernel32TIDOnce sync.Once
 	kernel32TIDProc uintptr
+	testSDLRuntime  string // set only by the Windows test harness
 )
 
 func currentOSThreadID() int64 {
@@ -33,6 +34,9 @@ func library() uintptr {
 	p, e := os.Executable()
 	must(e)
 	dllPath := filepath.Join(filepath.Dir(p), "SDL2.dll")
+	if testSDLRuntime != "" {
+		dllPath = testSDLRuntime
+	}
 	h, e := syscall.LoadLibrary(dllPath)
 	if e != nil {
 		must(fmt.Errorf("load %s: %w", dllPath, e))

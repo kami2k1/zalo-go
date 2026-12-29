@@ -107,6 +107,30 @@ func isLinuxPickerCancelled(err error) bool {
 	return false
 }
 
+func chooseFolder() (string, error) {
+	var cmd *exec.Cmd
+	if path, err := exec.LookPath("zenity"); err == nil {
+		cmd = exec.Command(path, "--file-selection", "--directory", "--title=Chọn thư mục")
+	} else if path, err := exec.LookPath("kdialog"); err == nil {
+		home, _ := os.UserHomeDir()
+		cmd = exec.Command(path, "--title", "Chọn thư mục", "--getexistingdirectory", home)
+	} else {
+		return "", errors.New("missing folder dialog")
+	}
+	out, err := cmd.Output()
+	if isLinuxPickerCancelled(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	paths, err := pickerParseOutput(out, false, "")
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
+}
+
 func chooseFiles(photo, multiple bool) ([]string, error) {
 	var tool, binPath string
 	if path, e := exec.LookPath("zenity"); e == nil {

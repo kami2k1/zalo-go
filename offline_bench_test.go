@@ -49,9 +49,16 @@ func BenchmarkOfflineReloadResidentSDL(b *testing.B) {
 	runtime.KeepAlive(resident)
 }
 
+func BenchmarkOfflineReloadManyGroups(b *testing.B) {
+	benchmarkOfflineReloadSize(b, false, 300, 1, 3)
+}
+
 func benchmarkOfflineReload(b *testing.B, render bool) {
-	const groupsN, pages, size = 25, 10, 50
-	const count = groupsN * pages * size
+	benchmarkOfflineReloadSize(b, render, 25, 10, 50)
+}
+
+func benchmarkOfflineReloadSize(b *testing.B, render bool, groupsN, pages, size int) {
+	count := groupsN * pages * size
 	var heads []string
 	bodies := make(map[string][]string, groupsN)
 	for group := 1; group <= groupsN; group++ {
@@ -163,7 +170,7 @@ func benchmarkOfflineReload(b *testing.B, render bool) {
 		p := n.reloadProgress.Load()
 		b.ReportMetric(float64(s.Stats().Unread), "unread/op")
 		b.ReportMetric(float64(p.added), "added/op")
-		if !ok || p.added != count || p.pages != groupsN*pages || s.Stats().Unread != count {
+		if !ok || p.added != count || p.pages != groupsN*pages || s.Stats().Unread != uint64(count) {
 			b.Fatalf("reload=%+v unread=%v", p, s.Stats().Unread)
 		}
 		var archived int
@@ -175,7 +182,7 @@ func benchmarkOfflineReload(b *testing.B, render bool) {
 		a.close()
 		b.StartTimer()
 	}
-	b.ReportMetric(count, "messages/op")
+	b.ReportMetric(float64(count), "messages/op")
 	b.ReportMetric(float64(wakes.Load())/float64(b.N), "inbox-wakes/op")
 	if render {
 		b.ReportMetric(float64(frames)/float64(b.N), "frames/op")

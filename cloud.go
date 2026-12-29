@@ -313,7 +313,7 @@ func convertCloudPage(page zalo.CloudHistoryPage, id, self model.ID, jump bool) 
 
 	nowMS := time.Now().UnixMilli()
 	seen := map[model.ID]bool{}
-	undone := map[model.ID]bool{}
+	undone := map[string]bool{}
 	for _, m := range page.Messages {
 		if m.IsE2EE {
 			continue
@@ -330,8 +330,8 @@ func convertCloudPage(page zalo.CloudHistoryPage, id, self model.ID, jump bool) 
 		}
 		if m.MsgType == model.MsgTypeUndo {
 			var u struct{ GlobalMsgID model.ID }
-			if json.Unmarshal(m.RawContent, &u) == nil && u.GlobalMsgID != "" && len(u.GlobalMsgID) <= 128 {
-				undone[u.GlobalMsgID] = true
+			if json.Unmarshal(m.RawContent, &u) == nil && !u.GlobalMsgID.IsEmpty() && u.GlobalMsgID != "0" && len(u.GlobalMsgID) <= 128 {
+				undone[u.GlobalMsgID.String()] = true
 				b.recalls = append(b.recalls, u.GlobalMsgID.String())
 			}
 			continue
@@ -364,11 +364,7 @@ func convertCloudPage(page zalo.CloudHistoryPage, id, self model.ID, jump bool) 
 		trackMID(v.GlobalMsgID())
 		b.messages = append(b.messages, v)
 	}
-	for i, v := range b.messages {
-		if undone[model.ID(v.ID)] || (v.GlobalID != "" && undone[model.ID(v.GlobalID)]) {
-			b.messages[i].Recall()
-		}
-	}
+	applyCloudRecalls(b.messages, undone)
 	b.exhausted = !jump && !page.HasMore && len(b.messages) == 0
 	if b.more {
 		if b.next.mid == "" || b.next.mid == "0" {
@@ -383,6 +379,17 @@ func convertCloudPage(page zalo.CloudHistoryPage, id, self model.ID, jump bool) 
 		}
 	}
 	return b, nil
+}
+
+func applyCloudRecalls(messages []inbox.Message, undone map[string]bool) {
+	if len(undone) == 0 {
+		return
+	}
+	for i, m := range messages {
+		if undone[m.ID] || (m.GlobalID != "" && undone[m.GlobalID]) {
+			messages[i].Recall()
+		}
+	}
 }
 
 func (b cloudBatch) segment(anchorEndMID string) (cloudSegment, bool) {
@@ -471,7 +478,20 @@ func fetchCloudHistoryPage(ctx context.Context, c *zalo.Client, id model.ID, cur
 	if err != nil {
 		return cloudBatch{}, err
 	}
-	return convertCloudPage(page, id, c.SelfID(), false)
+	// Old history pages can omit isOld. Once we have switched endpoints,
+	// keep the next checkpoint on the old endpoint too.
+	page.IsOld = page.IsOld || cur.old
+	batch, err := convertCloudPage(page, id, c.SelfID(), false)
+	if err != nil {
+		return cloudBatch{}, err
+	}
+	// A recent tier can end on an empty page with a separate old-history
+	// cursor. Never invent a cursor or retry a terminal old page.
+	if !cur.old && batch.isOld && batch.exhausted && validCheckpointMID(batch.next.mid) &&
+		compareMID(batch.next.mid, globalMID.String()) < 0 {
+		batch.more, batch.exhausted = true, false
+	}
+	return batch, nil
 }
 
 func fetchCloudRangeV2(ctx context.Context, c *zalo.Client, a *archive, id model.ID, targetMID string, msgJump bool, localMsgIDs []string) (cloudBatch, error) {

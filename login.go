@@ -607,12 +607,16 @@ func runLive(c *zalo.Client) {
 		applyAudio(audioChoices{})
 
 		if remember {
-			cache, err := openArchive(filepath.Dir(sessionPath), curClient.SelfID())
+			root, self := filepath.Dir(sessionPath), curClient.SelfID()
+			cache, err := awaitLoginArchive(sessionCtx, func(ctx context.Context) (*archive, error) {
+				return openArchiveContext(ctx, root, self)
+			})
 			if err == nil {
 				err = screenLock.load(cache)
 			}
 			if err != nil {
 				sessionCancel()
+				online.close()
 				unbind()
 				_ = curClient.Close()
 				wg.Wait()
@@ -625,7 +629,9 @@ func runLive(c *zalo.Client) {
 				_ = s.Close()
 				resetThreadPolicies()
 				online = nil
-				api.ShowSimpleMessageBox(0x10, "Zalo", "Không đọc được lịch sử hoặc cài đặt mã khóa. Phiên đã lưu chưa được mở. Dữ liệu cũ vẫn được giữ nguyên.", win)
+				if err != context.Canceled {
+					api.ShowSimpleMessageBox(0x10, "Zalo", "Không đọc được lịch sử hoặc cài đặt mã khóa. Phiên đã lưu chưa được mở. Dữ liệu cũ vẫn được giữ nguyên.", win)
+				}
 				return
 			}
 			online.attachArchive(cache)

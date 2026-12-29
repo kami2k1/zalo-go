@@ -21,6 +21,8 @@ go build -trimpath .
 
 Trên Windows, chạy `.\build.ps1` bằng PowerShell với Python 3 để lấy SDL2 đã kiểm tra SHA-256 và tạo gói trong `dist`. Chạy `.\dist\Du-lieu-mau.cmd` để thử ngoại tuyến. Trên Linux, cài SDL2 rồi chạy `./zalo-go sample`.
 
+Sau khi có `dist\SDL2.dll` từ bản build, có thể chạy lại `go test -count=1 ./...` trên Windows. Đặt `$env:TEST_GPU='1'` và `$env:SDL_AUDIODRIVER='dummy'` để chạy thêm các bài kiểm thử cửa sổ SDL. Các bài dùng tài khoản thật cần bật riêng.
+
 Bản này dùng trực tiếp [bộ tài nguyên trong repo](docs/LOCAL-ASSETS.md), gồm logo, phông chữ, biểu tượng, ảnh mẫu, emoji, âm báo và WASM cho đồng bộ V2. Không cần cài Zalo PC hay chép thêm tài nguyên để build. Trên Windows, `.\build.ps1` tạo cả biểu tượng EXE. Nếu tự chạy `go build`, chạy `go run ./tools/icons` trước để tạo tài nguyên Windows.
 
 Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài nguyên bên thứ ba](THIRD_PARTY.md) và [nguồn ảnh mẫu](photos.md).
@@ -34,6 +36,8 @@ Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài ngu
 Nếu đồng bộ dừng ở 0 byte, chọn **Sao chép chẩn đoán** để xem các lệnh, thời điểm, mã trạng thái và bộ đếm. Xem [cách đọc tín hiệu và các giới hạn](https://github.com/kami2k1/zalo-go/blob/main/docs/DESKTOP-SYNC-CALL-REVIEW.md). V1 đọc được JSON và SQLite `ChatContent`. Container `$zdb/ZDB4` cần addon native x86 chính thức nên bản Go sẽ báo rõ và gợi ý thử V2. WASM cho V2 đã có sẵn trong repo.
 
 **Tin cũ và My Documents.** V1 tải gói sao lưu từ điện thoại. V2 lấy danh sách hội thoại rồi nhận tin theo từng lô. Ứng dụng kiểm tra các lô, lưu dữ liệu và gửi xác nhận. Trước khi báo thành công trên màn hình, ứng dụng còn cập nhật danh sách chat, trang tin đang mở và lịch sử My Documents. Tải lại phần hiển thị không gửi lại xác nhận đồng bộ.
+
+Số gói đã nhận và số tin đã lưu có thể tăng khi điện thoại vẫn đang truyền. Nếu thiếu số thứ tự gói hoặc chưa nhận được dấu kết thúc cần thiết, PC giữ các tin đã ghi và báo phần còn thiếu. Xác nhận hoàn tất chỉ áp dụng cho phạm vi điện thoại trả về trong lượt đó.
 
 Khi đăng nhập, ứng dụng tự kiểm tra dữ liệu V2 từ các bản cũ. Nếu tin được lưu theo mã điện thoại thay vì mã hội thoại trên PC, ứng dụng sẽ ghép lại trong nền theo từng trang. Kho lớn có thể mất nhiều phút. Có thể đóng ứng dụng và mở lại để tiếp tục. Nhóm chưa xác minh được tư cách thành viên vẫn được giữ riêng. Quá trình này tôn trọng mốc xóa hội thoại và tin đã thu hồi.
 
@@ -118,6 +122,7 @@ Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc 
 
 - Hai mục **Ưu tiên / Khác** dùng trạng thái trên tài khoản. Menu chuột phải có thể chuyển hội thoại giữa hai mục.
 - **Quản lý nhóm → Thành viên** có chọn nhiều người để xóa hoặc chặn tham gia nhóm. Danh sách chờ duyệt có chọn nhiều để đồng ý hoặc từ chối. Danh sách chặn có phân trang và chọn nhiều để bỏ chặn. Quyền được đọc lại trước thao tác hàng loạt. Trưởng nhóm có thêm mục giải tán sau khi nhập chính xác tên nhóm. Menu nhóm có rời nhóm trong im lặng.
+- Khi mở **Rời nhóm**, ứng dụng kiểm tra theo mã nhóm. Nếu máy chủ xác nhận nhóm đã giải tán hoặc tài khoản đã rời nhóm, mục cũ được ẩn khỏi danh sách và lịch sử trên máy vẫn được giữ. Lỗi mạng hoặc nhóm trùng tên không làm thay đổi tư cách thành viên.
 - **Tùy chọn liên hệ → Mời vào nhiều nhóm** cho chọn nhiều nhóm và xem kết quả từng nhóm. Khi máy chủ chưa trả xác nhận cho một nhóm, ứng dụng giữ trạng thái chưa xác nhận.
 - **… → Bảng tin** có danh sách ghi chú, nhắc hẹn và bình chọn, xem phản hồi, tham gia hoặc từ chối nhắc hẹn. Có thể sửa ghi chú và nhắc hẹn đơn giản của mình. **Quản lý ghim** hỗ trợ đổi thứ tự và chọn nhiều để bỏ ghim. Với tin nhóm chưa có trên máy, mở tin ghim hoặc trích dẫn sẽ thử tải đoạn tin tương ứng.
 - Bảng emoji có nhóm, tìm bằng từ khóa tiếng Việt, mục gần đây và yêu thích. Chuột phải để thêm hoặc bỏ yêu thích. Mục gần đây và yêu thích lưu riêng từng tài khoản.
@@ -145,8 +150,9 @@ Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc 
 ## Dữ liệu trên máy
 
 - Windows lưu trong `%LOCALAPPDATA%\ZaloGo`. Tệp cookies.json chứa phiên do Windows DPAPI bảo vệ theo người dùng. Khóa mã hóa lịch sử cũng dùng DPAPI.
-- Có thể chạy nhiều profile độc lập. Ví dụ `ZaloGo.cmd --profile 1`, `ZaloGo.cmd --profile 2` hoặc `ZaloGo.exe --profile=work --data-dir D:\ZaloData\Work`. Mỗi profile có phiên đăng nhập, lịch sử mã hóa, bản nháp và cài đặt riêng. Không dùng chung một profile ở hai tiến trình.
-- Trong **Cài đặt → Quản lý dữ liệu → Đổi thư mục**, nhập thư mục đích trống còn ít nhất 1 GiB. Ứng dụng chỉ sao chép sau lần khởi động lại kế tiếp, khi SQLite đã đóng. Nếu sao chép lỗi, thư mục cũ vẫn được giữ nguyên. Không xóa thư mục cũ thủ công trước khi mở lại thành công.
+- Mở `ZaloGo.cmd --profile 1` và `ZaloGo.cmd --profile 2` để chạy hai hồ sơ riêng. Có thể thêm `--profile 1` sau đường dẫn EXE trong ô **Target** của lối tắt Windows. Mỗi hồ sơ có phiên đăng nhập, lịch sử, bản nháp và cài đặt riêng. Hai lối tắt trỏ cùng thư mục sẽ dùng chung một tiến trình. Mở ứng dụng không có tham số để dùng hồ sơ mặc định.
+- Trong **Cài đặt → Quản lý dữ liệu → Đổi thư mục**, bấm **Chọn thư mục** hoặc nhập đường dẫn tới thư mục trống. Ổ đích cần đủ dung lượng cho bản sao và còn dư ít nhất 1 GiB. Bấm **Lưu**, thoát hoàn toàn rồi mở lại. Ứng dụng sao chép riêng hồ sơ hiện tại khi cơ sở dữ liệu đã đóng. Nếu đích đầy hoặc không còn truy cập được, ứng dụng báo lỗi và tiếp tục dùng thư mục cũ. Hãy kiểm tra lịch sử ở đích mới trước khi tự dọn bản cũ.
+- Tham số `--data-dir` chỉ định trực tiếp thư mục dùng cho lần chạy này, chẳng hạn `ZaloGo.exe --profile=work --data-dir D:\ZaloData\Work`. Bỏ tham số này nếu muốn chuyển dữ liệu qua Cài đặt.
 - Linux lưu trong `$XDG_CONFIG_HOME/ZaloGo` hoặc `~/.config/ZaloGo`. Tệp phiên và khóa có quyền 0600. Phiên Linux là JSON chưa mã hóa. Người có quyền đọc thư mục này có thể sử dụng phiên hoặc khóa.
 - Lịch sử mỗi tài khoản có thư mục riêng. Nội dung bản ghi và bản nháp dùng AES-GCM. Thời điểm và thông tin chỉ mục vẫn có thể đọc được trong cơ sở dữ liệu. Không gửi thư mục dữ liệu cho người khác.
 - Bộ nhớ tạm RAM giữ khoảng 2 MiB tin gần nhất. SQLite mặc định giữ toàn bộ lịch sử đã tải. Trong **Lịch sử trên máy** có thể giới hạn bộ nhớ đệm ở khoảng 100.000 tin. Khi đó ứng dụng chỉ dọn theo lô các tin nhóm cũ tải từ máy chủ, giữ lại tin đã đồng bộ từ điện thoại, trò chuyện riêng và Cloud của tôi. Lựa chọn giới hạn đã lưu vẫn có hiệu lực. Việc đổi giới hạn không khôi phục các tin đã dọn trước đó. Bản nháp và tùy chọn được tự lưu định kỳ và lưu lại khi đóng bình thường. Nội dung bản nháp giữ định dạng, người được nhắc và mức ưu tiên. Với tin trả lời thông thường, ứng dụng chỉ lưu mã tin gốc rồi tra lại nội dung khi mở bản nháp. Tin đã thu hồi hoặc không còn trong lịch sử sẽ không khôi phục được phần trích dẫn. Lịch sử hoàn tác chỉ ở trong bộ nhớ. Tin tự hết hạn và tin E2EE không được đưa vào lịch sử này. Sau khi gửi, bản xem trước từ biên nhận chỉ nằm trong RAM đến khi nhận sự kiện đầy đủ hoặc đồng bộ được tin. Tin chưa xác nhận có thể thiếu trong lịch sử khi mở lại.

@@ -944,6 +944,9 @@ func mainChatExposed() bool {
 	if selectedPopout() != nil || !windowHasInputFocus() {
 		return false
 	}
+	if dragDropOverlay.active || pinOpen && groups != nil && len(groups.board) > 0 || anyComposerInlinePopoverOpen() {
+		return false
+	}
 	if screenLock.open() || selectedBlocked() || isFullWidthNavTab(currentNavTab()) || isCompactLayout(W) && !compactShowChat {
 		return false
 	}

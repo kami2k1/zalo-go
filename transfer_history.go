@@ -18,7 +18,7 @@ type phoneResultRecord struct {
 	SignalMS, Bytes                   int64
 	WaitStartedMS, WaitDeadlineMS     int64
 	RequestErrorCode                  int
-	Chunks, Imported                  int
+	Chunks, TotalChunks, Imported     int
 	Confirmed, Bypass, Committed, Ack bool
 }
 
@@ -75,6 +75,8 @@ func transferFailureStep(detail string) string {
 		{"unresolved direct partition", "V2 · chưa xác định được hội thoại"},
 		{"unanswered message partitions", "V2 · thiếu dữ liệu hội thoại"},
 		{"incomplete Sync V2 transfer", "V2 · thiếu gói dữ liệu"},
+		{"missing Sync V2 final boundary", missingV2EndStep},
+		{"inconsistent transfer chunk boundary", "Số thứ tự và tổng số gói không khớp"},
 	} {
 		if strings.HasPrefix(detail, step.prefix) || detail == step.stage {
 			return step.stage
@@ -84,10 +86,13 @@ func transferFailureStep(detail string) string {
 }
 
 func (r phoneResultRecord) saved() savedPhoneResult {
-	return savedPhoneResultFrom(TransferCheckpoint{Mode: r.Mode, State: r.State, UpdatedAtMS: r.UpdatedMS, LastErrorCode: r.Code, LastError: r.Step,
+	last := savedPhoneResultFrom(TransferCheckpoint{Mode: r.Mode, State: r.State, UpdatedAtMS: r.UpdatedMS, LastErrorCode: r.Code, LastError: r.Step,
 		LastSignal: r.Signal, LastSignalCode: r.SignalCode, LastSignalMS: r.SignalMS, ReceivedBytes: r.Bytes, PriorChunks: r.Chunks, ImportedMessages: r.Imported,
 		WaitStartedMS: r.WaitStartedMS, WaitDeadlineMS: r.WaitDeadlineMS, RequestErrorCode: r.RequestErrorCode,
 		Confirmed: r.Confirmed, BypassConfirmed: r.Bypass, ImportedCommitted: r.Committed, AckSent: r.Ack})
+	// The inert record already stores aggregate counts, without a chunk map.
+	last.snapshot.TotalChunks = r.TotalChunks
+	return last
 }
 
 func summaryOfPhoneResult(cp TransferCheckpoint) *phoneResultRecord {
@@ -97,7 +102,7 @@ func summaryOfPhoneResult(cp TransferCheckpoint) *phoneResultRecord {
 	}
 	s := savedPhoneResultFrom(cp).snapshot
 	return &phoneResultRecord{UpdatedMS: cp.UpdatedAtMS, Mode: cp.Mode, State: s.State, Code: s.ErrorCode, Step: s.FailureStep,
-		Signal: s.LastControlEvent, SignalCode: s.LastControlCode, SignalMS: s.LastControlAtMS, Bytes: s.ReceivedBytes, Chunks: s.ReceivedChunks,
+		Signal: s.LastControlEvent, SignalCode: s.LastControlCode, SignalMS: s.LastControlAtMS, Bytes: s.ReceivedBytes, Chunks: s.ReceivedChunks, TotalChunks: s.TotalChunks,
 		WaitStartedMS: s.WaitStartedMS, WaitDeadlineMS: s.WaitDeadlineMS, RequestErrorCode: cp.RequestErrorCode,
 		Imported: s.ImportedMessages, Confirmed: s.MobileConfirmed, Bypass: s.BypassConfirmed, Committed: cp.ImportedCommitted, Ack: cp.AckSent}
 }

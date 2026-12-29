@@ -59,18 +59,20 @@ func (h rightHit) contains(x, y int) bool {
 }
 
 type rpGeneralResult struct {
-	threadID    model.ID
-	media       []inbox.Message
-	files       []inbox.Message
-	links       []inbox.Message
-	groupInfo   *model.GroupInfo
-	linkDetail  *model.GroupLink
-	pendingCnt  int
-	mutualCnt   int
-	mutualKnown bool
-	cloudUsed   int64
-	hasCloud    bool
-	e2eeOn      bool
+	threadID     model.ID
+	availability groupAvailability
+	missingCode  int
+	media        []inbox.Message
+	files        []inbox.Message
+	links        []inbox.Message
+	groupInfo    *model.GroupInfo
+	linkDetail   *model.GroupLink
+	pendingCnt   int
+	mutualCnt    int
+	mutualKnown  bool
+	cloudUsed    int64
+	hasCloud     bool
+	e2eeOn       bool
 }
 
 type rpMembersResult struct {
@@ -940,6 +942,9 @@ func rightPanelPoll() bool {
 			rp.generalCh = nil
 			rp.generalLoad = false
 			if res.threadID == rp.threadID {
+				if res.missingCode != 0 && res.availability.id == res.threadID && res.availability.unavailable(res.missingCode) {
+					return true
+				}
 				rp.generalLoaded = true
 				rp.mediaPrev = res.media
 				rp.filePrev = res.files
@@ -1381,6 +1386,7 @@ func (rp *rightPanelState) loadGeneralAsync(slot int, row inbox.Row) {
 	ch := make(chan rpGeneralResult, 1)
 	rp.generalCh = ch
 	baseCtx := rp.activeCtx()
+	check := watchGroupAvailability(tid)
 	online.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 12*time.Second)
 		defer cancel()
@@ -1401,6 +1407,11 @@ func (rp *rightPanelState) loadGeneralAsync(slot int, row inbox.Row) {
 						res.pendingCnt = cnt
 					}
 				}
+			} else if code := missingGroupCode(err); code != 0 && ctx.Err() == nil {
+				res.availability, res.missingCode = check, code
+				ch <- res
+				wakeUI()
+				return
 			}
 			if ld, err := c.Group.GetLinkDetail(ctx, tid); err == nil {
 				res.linkDetail = ld

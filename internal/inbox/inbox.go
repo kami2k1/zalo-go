@@ -68,6 +68,7 @@ type Row struct {
 type group struct {
 	membershipChanged bool
 	deleted           DeletionBoundary
+	deletedAtOpen     func(string) bool
 	Row
 	// Friend directory data stays in memory, outside Row, snapshots and
 	// the message journal. Local aliases must never become a shared name.
@@ -96,6 +97,11 @@ type Stats struct {
 type Sink interface {
 	Put(model.ID, Message)
 	Forget(model.ID, string)
+}
+
+// Implementations must use only in-memory state under the snapshot lock.
+type messageDeletionSource interface {
+	DeletedMessageFilter(model.ID) func(string) bool
 }
 
 // StatusSink is an optional extension of Sink that persists monotonic
@@ -128,6 +134,7 @@ const (
 
 type Store struct {
 	sink                Sink
+	deletedSource       messageDeletionSource
 	writer              sync.Mutex
 	outOfOrder          bool
 	reactions           map[identity][]Reactor
@@ -208,6 +215,16 @@ func (s *Store) SetSink(sink Sink) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	s.sink = sink
+	s.mu.Lock()
+	s.deletedSource, _ = sink.(messageDeletionSource)
+	for i := range s.groups {
+		g := &s.groups[i]
+		g.deletedAtOpen = nil
+		if s.deletedSource != nil {
+			g.deletedAtOpen = s.deletedSource.DeletedMessageFilter(g.ID)
+		}
+	}
+	s.mu.Unlock()
 	if src, ok := sink.(membershipSink); ok {
 		changes := src.MembershipChanges()
 		s.mu.Lock()
@@ -551,6 +568,9 @@ func (s *Store) register(id model.ID) int {
 	}
 	i := len(s.groups)
 	s.groups = append(s.groups, group{Row: Row{ID: id, Direct: strings.HasPrefix(id.String(), "u")}, prev: s.last, next: -1, tail: -1})
+	if s.deletedSource != nil {
+		s.groups[i].deletedAtOpen = s.deletedSource.DeletedMessageFilter(id)
+	}
 	if s.last >= 0 {
 		s.groups[s.last].next = i
 	} else {
@@ -944,12 +964,14 @@ func (s *Store) removeMessage(id, msg model.ID, onlyMe bool) {
 	}
 	g := &s.groups[i]
 	key = g.ID
-	// The undo payload can identify the original by its cloud ID. Resolve
-	// it while the head or the retained unread batch still knows both IDs.
+	// Only server undo can identify the original by its cloud ID. A private
+	// deletion already targets the exact original ID selected in the UI.
 	s.rememberRecalled(i, msg)
-	if mid := g.originalMessageID(msg); mid != msg {
-		msg = mid
-		s.rememberRecalled(i, msg)
+	if !onlyMe {
+		if mid := g.originalMessageID(msg); mid != msg {
+			msg = mid
+			s.rememberRecalled(i, msg)
+		}
 	}
 	if onlyMe {
 		if s.deletedMessages == nil {
@@ -1028,8 +1050,15 @@ func (s *Store) messageDeleted(i int, m Message) bool {
 	if s.groups[i].deleted.Covers(m.At, m.ID) {
 		return true
 	}
-	_, ok := s.deletedMessages[identity{i, model.ID(m.ID)}]
-	return ok
+	return s.deletedForMe(i, model.ID(m.ID))
+}
+
+func (s *Store) deletedForMe(i int, id model.ID) bool {
+	if _, ok := s.deletedMessages[identity{i, id}]; ok {
+		return true
+	}
+	check := s.groups[i].deletedAtOpen
+	return check != nil && check(id.String())
 }
 
 func (s *Store) rememberRecalled(i int, msg model.ID) {
@@ -1055,7 +1084,7 @@ func (s *Store) recalledMessage(i int, m Message) bool {
 	}
 	if m.GlobalID != "" && m.GlobalID != m.ID {
 		_, ok := s.recalled[identity{i, model.ID(m.GlobalID)}]
-		return ok
+		return ok && !s.deletedForMe(i, model.ID(m.GlobalID))
 	}
 	return false
 }
@@ -1880,12 +1909,15 @@ func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) 
 	if at == 0 && !v.Timestamp.IsZero() {
 		at = v.Timestamp.UnixMilli()
 	}
-	if at == 0 {
-		at = time.Now().UnixMilli()
-	}
-	if _, deleted := s.deletedMessages[key]; deleted || g.deleted.Covers(at, v.MsgID.String()) {
+	// With no server timestamp, compare known original IDs before assigning
+	// the local arrival time. An undated replay is not necessarily new.
+	comparable := at != 0 || g.deleted.ID != "" && v.MsgID != ""
+	if comparable && g.deleted.Covers(at, v.MsgID.String()) || s.deletedForMe(i, v.MsgID) {
 		s.stats.Duplicates++
 		return
+	}
+	if at == 0 {
+		at = time.Now().UnixMilli()
 	}
 	isSendToMe := s.isSendToMeLocked(g.ID)
 	if strings.HasPrefix(g.ID.String(), "u") {
@@ -2320,7 +2352,7 @@ func (s *Store) Page(i int, cursor int64, limit int) ([]Message, int64, error) {
 		}
 	}
 	s.decorate(i, page)
-	if len(s.deletedMessages) > 0 {
+	if len(s.deletedMessages) > 0 || s.groups[i].deletedAtOpen != nil {
 		page = slices.DeleteFunc(page, func(m Message) bool { return m.DeletedForMe })
 	}
 	return page, next, err

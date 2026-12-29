@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,10 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func lockProfileRegistryFile(f *os.File) error {
+	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &windows.Overlapped{})
+}
 
 const (
 	defaultSingleInstanceMutex = `Local\ZaloGoSingleInstance`
@@ -26,8 +31,8 @@ type singleInstanceLock struct {
 	closeOnce sync.Once
 }
 
-func acquireSingleInstance(forwardMsg string, onMessage func(string)) (*singleInstanceLock, bool, error) {
-	return acquireSingleInstanceNamed(defaultSingleInstanceMutex, defaultSingleInstancePipe, forwardMsg, onMessage)
+func acquireProfileInstance(suffix, forwardMsg string, onMessage func(string)) (*singleInstanceLock, bool, error) {
+	return acquireSingleInstanceNamed(defaultSingleInstanceMutex+suffix, defaultSingleInstancePipe+suffix, forwardMsg, onMessage)
 }
 
 func acquireSingleInstanceNamed(mutexName, pipeName, forwardMsg string, onMessage func(string)) (*singleInstanceLock, bool, error) {

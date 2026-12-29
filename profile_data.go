@@ -29,6 +29,7 @@ var (
 	launchProfile           string
 	launchDataDir           string
 	profileMigrationAllowed = true
+	profileMigrationWarning error
 	profileConfigMu         sync.Mutex
 )
 
@@ -56,12 +57,40 @@ func profileKey() string {
 	return p
 }
 
+func (r profileDataRegistry) currentKey() string {
+	key := profileKey()
+	// "default" was already the persisted key for launches without a name.
+	// A colon cannot occur in a user-supplied profile name.
+	if launchProfile != "" && profileNameEqual(key, "default") {
+		key = "profile:" + key
+	}
+	if _, ok := r.Profiles[key]; !ok && runtime.GOOS == "windows" {
+		for existing := range r.Profiles {
+			if strings.EqualFold(existing, key) {
+				return existing
+			}
+		}
+	}
+	return key
+}
+
+func profileNameEqual(a, b string) bool {
+	return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b)
+}
+
 func cleanProfileName(raw string) (string, error) {
 	p := strings.TrimSpace(raw)
 	if p == "" {
 		return "", nil
 	}
-	if p == "." || p == ".." || strings.ContainsAny(p, `/\\:*?"<>|`) || filepath.Base(p) != p {
+	stem, _, _ := strings.Cut(p, ".")
+	stem = strings.TrimRight(stem, " ")
+	reserved := strings.ToUpper(stem)
+	isReserved := reserved == "CON" || reserved == "PRN" || reserved == "AUX" || reserved == "NUL" ||
+		(len(reserved) == 4 && (strings.HasPrefix(reserved, "COM") || strings.HasPrefix(reserved, "LPT")) &&
+			reserved[3] >= '1' && reserved[3] <= '9')
+	if p == "." || !filepath.IsLocal(p) || strings.ContainsAny(p, `/\\:*?"<>|`) || filepath.Base(p) != p ||
+		runtime.GOOS == "windows" && (strings.HasSuffix(p, ".") || isReserved || stem != "" && !filepath.IsLocal(stem)) {
 		return "", errors.New("profile không hợp lệ")
 	}
 	return p, nil
@@ -73,6 +102,26 @@ func profilePathInside(parent, child string) bool {
 		return err == nil
 	}
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
+// Resolve the existing prefix too. A junction pointing into the source
+// would otherwise make the staging directory appear inside its own copy.
+func validateProfileMoveTarget(src, dst string) error {
+	a, err := canonicalProfileDir(src)
+	if err != nil {
+		return err
+	}
+	b, err := canonicalProfileDir(dst)
+	if err != nil {
+		return err
+	}
+	if profileNameEqual(a, b) {
+		return errors.New("thư mục mới trùng thư mục hiện tại")
+	}
+	if profilePathInside(a, b) || profilePathInside(src, dst) {
+		return errors.New("thư mục mới không được nằm bên trong thư mục hiện tại")
+	}
+	return nil
 }
 
 func profileRegistryPath() (string, error) {
@@ -128,6 +177,42 @@ func writeProfileRegistry(r profileDataRegistry) error {
 	return nil
 }
 
+// Different profiles can run in different processes. Serialize the short
+// read-modify-rename operation on a stable file, never the archive copy.
+func updateProfileRegistry(change func(profileDataRegistry) error) error {
+	path, err := profileRegistryPath()
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := lockProfileRegistryFile(f); err != nil {
+		return err
+	}
+	r, err := readProfileRegistry()
+	if err != nil {
+		return err
+	}
+	if err := change(r); err != nil {
+		return err
+	}
+	return writeProfileRegistry(r)
+}
+
+func isSharedProfilePath(rel string) bool {
+	if runtime.GOOS == "windows" {
+		rel = strings.ToLower(rel)
+	}
+	return rel == "profiles" || rel == profileDataRegistryName ||
+		rel == profileDataRegistryName+".lock" || strings.HasPrefix(rel, profileDataRegistryName+".tmp-")
+}
+
 func configuredProfileDir() (string, profileDataEntry, error) {
 	if launchDataDir != "" {
 		path, err := filepath.Abs(os.ExpandEnv(strings.TrimSpace(launchDataDir)))
@@ -141,7 +226,7 @@ func configuredProfileDir() (string, profileDataEntry, error) {
 	if err != nil {
 		return "", profileDataEntry{}, err
 	}
-	if entry, ok := r.Profiles[profileKey()]; ok && strings.TrimSpace(entry.DataDir) != "" {
+	if entry, ok := r.Profiles[r.currentKey()]; ok && strings.TrimSpace(entry.DataDir) != "" {
 		path, e := filepath.Abs(os.ExpandEnv(entry.DataDir))
 		return filepath.Clean(path), entry, e
 	}
@@ -152,6 +237,16 @@ func configuredProfileDir() (string, profileDataEntry, error) {
 }
 
 func copyProfileTree(src, dst string) error {
+	base, err := defaultAppDir()
+	if err != nil {
+		return err
+	}
+	sharedRoot := profileNameEqual(filepath.Clean(src), filepath.Clean(base))
+	spacePath, spaceErr := existingProfileParent(dst)
+	if spaceErr != nil {
+		return spaceErr
+	}
+	total, free := archiveVolumeSpace(spacePath)
 	return filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
@@ -160,7 +255,7 @@ func copyProfileTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		if rel == profileDataRegistryName {
+		if sharedRoot && isSharedProfilePath(rel) {
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
@@ -172,6 +267,12 @@ func copyProfileTree(src, dst string) error {
 		}
 		if !info.Mode().IsRegular() {
 			return nil
+		}
+		if total != 0 {
+			if !profileMoveFits(free, uint64(info.Size())) {
+				return errors.New("ổ đĩa đích không đủ chỗ để sao chép và giữ trống 1 GiB")
+			}
+			free -= uint64(info.Size())
 		}
 		in, err := os.Open(path)
 		if err != nil {
@@ -201,6 +302,9 @@ func migrateProfileData(src, dst string) error {
 	if src == dst {
 		return nil
 	}
+	if err := validateProfileMoveTarget(src, dst); err != nil {
+		return err
+	}
 	if info, err := os.Stat(src); err != nil || !info.IsDir() {
 		return fmt.Errorf("thư mục dữ liệu cũ không tồn tại")
 	}
@@ -220,12 +324,15 @@ func migrateProfileData(src, dst string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if err := checkProfileMoveSpace(dst); err != nil {
+		return err
+	}
 	parent := filepath.Dir(dst)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
-	tmp := dst + fmt.Sprintf(".moving-%d", time.Now().UnixNano())
-	if err := os.MkdirAll(tmp, 0700); err != nil {
+	tmp, err := os.MkdirTemp(parent, "."+filepath.Base(dst)+".moving-")
+	if err != nil {
 		return err
 	}
 	if err := copyProfileTree(src, tmp); err != nil {
@@ -259,16 +366,24 @@ func resolveProfileDir() (string, error) {
 	}
 	if entry.MigrateFrom != "" && filepath.Clean(entry.MigrateFrom) != filepath.Clean(path) {
 		if err := migrateProfileData(entry.MigrateFrom, path); err != nil {
+			// A full destination must not lock the user out of the old archive.
+			// Leave the move pending so Settings can redirect it or a restart can retry.
+			if info, statErr := os.Stat(entry.MigrateFrom); statErr == nil && info.IsDir() {
+				profileMigrationWarning = err
+				return filepath.Clean(entry.MigrateFrom), nil
+			}
 			return "", err
 		}
-		r, err := readProfileRegistry()
-		if err != nil {
-			return "", err
-		}
-		entry.MigrateFrom = ""
-		r.Profiles[profileKey()] = entry
-		if err := writeProfileRegistry(r); err != nil {
-			return "", err
+		if err := updateProfileRegistry(func(r profileDataRegistry) error {
+			key := r.currentKey()
+			if r.Profiles[key] != entry {
+				return errors.New("thư mục đã được thay đổi ở phiên khác")
+			}
+			r.Profiles[key] = profileDataEntry{DataDir: entry.DataDir}
+			return nil
+		}); err != nil {
+			profileMigrationWarning = err
+			return filepath.Clean(entry.MigrateFrom), nil
 		}
 	}
 	if err := os.MkdirAll(path, 0700); err != nil {
@@ -289,7 +404,45 @@ func profileDataDirLabel() string {
 	return path
 }
 
+// The selected directory and any number of its parents may not exist yet.
+// Use the nearest existing directory on the target volume without creating it.
+func existingProfileParent(path string) (string, error) {
+	for {
+		info, err := os.Stat(path)
+		if err == nil {
+			if !info.IsDir() {
+				return "", errors.New("đích dữ liệu không phải thư mục")
+			}
+			return path, nil
+		}
+		parent := filepath.Dir(path)
+		if !errors.Is(err, os.ErrNotExist) || parent == path {
+			return "", err
+		}
+		path = parent
+	}
+}
+
+func profileMoveFits(free, size uint64) bool {
+	return free >= minimumDataFreeBytes && size <= free-minimumDataFreeBytes
+}
+
+func checkProfileMoveSpace(path string) error {
+	parent, err := existingProfileParent(path)
+	if err != nil {
+		return err
+	}
+	total, free := archiveVolumeSpace(parent)
+	if total != 0 && !profileMoveFits(free, 0) {
+		return errors.New("ổ đĩa đích còn dưới 1 GiB")
+	}
+	return nil
+}
+
 func saveProfileDataDir(raw string) error {
+	if launchDataDir != "" {
+		return errors.New("thư mục do --data-dir chỉ định. Hãy bỏ tham số này trước khi đổi trong Cài đặt")
+	}
 	path, err := filepath.Abs(os.ExpandEnv(strings.TrimSpace(raw)))
 	if err != nil || strings.TrimSpace(raw) == "" {
 		return errors.New("hãy nhập thư mục dữ liệu hợp lệ")
@@ -299,11 +452,8 @@ func saveProfileDataDir(raw string) error {
 	if err != nil {
 		return err
 	}
-	if path == filepath.Clean(current) {
-		return errors.New("thư mục mới trùng thư mục hiện tại")
-	}
-	if profilePathInside(current, path) {
-		return errors.New("thư mục mới không được nằm bên trong thư mục hiện tại")
+	if err := validateProfileMoveTarget(current, path); err != nil {
+		return err
 	}
 	if info, statErr := os.Stat(path); statErr == nil {
 		if !info.IsDir() {
@@ -319,26 +469,42 @@ func saveProfileDataDir(raw string) error {
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return statErr
 	}
-	check := path
-	if _, statErr := os.Stat(check); errors.Is(statErr, os.ErrNotExist) {
-		check = filepath.Dir(check)
-	}
-	_, free := archiveVolumeSpace(check)
-	if free > 0 && free < minimumDataFreeBytes {
-		return errors.New("ổ đĩa đích còn dưới 1 GiB")
-	}
-	r, err := readProfileRegistry()
-	if err != nil {
+	if err := checkProfileMoveSpace(path); err != nil {
 		return err
 	}
-	if r.Profiles == nil {
-		r.Profiles = make(map[string]profileDataEntry)
-	}
-	r.Profiles[profileKey()] = profileDataEntry{DataDir: path, MigrateFrom: current}
-	return writeProfileRegistry(r)
+	return updateProfileRegistry(func(r profileDataRegistry) error {
+		key := r.currentKey()
+		target, err := canonicalProfileDir(path)
+		if err != nil {
+			return err
+		}
+		for other, entry := range r.Profiles {
+			if profileNameEqual(key, other) {
+				continue
+			}
+			for _, dir := range []string{entry.DataDir, entry.MigrateFrom} {
+				if dir == "" {
+					continue
+				}
+				existing, err := canonicalProfileDir(dir)
+				if err != nil {
+					existing = filepath.Clean(dir)
+				}
+				if profilePathInside(existing, target) || profilePathInside(target, existing) {
+					return errors.New("thư mục trùng hoặc lồng với dữ liệu của hồ sơ khác")
+				}
+			}
+		}
+		r.Profiles[key] = profileDataEntry{DataDir: path, MigrateFrom: current}
+		return nil
+	})
 }
 
 func openProfileDataLocationForm() {
+	openProfileDataLocationPicker(chooseFolder)
+}
+
+func openProfileDataLocationPicker(pick func() (string, error)) {
 	current := profileDataDirLabel()
 	var d *deskSheet
 	d = form("Thư mục dữ liệu", "D:\\ZaloGo", current, "Lưu", func() {}, func(raw string) {
@@ -346,9 +512,29 @@ func openProfileDataLocationForm() {
 			d.status = err.Error()
 			return
 		}
-		d.status = "Đã lưu. Khởi động lại Zalo Go để di chuyển dữ liệu an toàn."
+		d.status = ""
+		d.rows = nil
+		d.add("Info_24_Line", "Đã lưu thư mục mới", "Khởi động lại Zalo Go để chuyển dữ liệu.", nil)
+		d.hint, d.input = "", ""
 		d.ok = "Đóng"
 		d.accept = nil
 	})
-	d.add("Info_24_Line", "Profile hiện tại: "+profileKey(), "Mỗi profile có cookies và lịch sử riêng", nil)
+	if launchDataDir != "" {
+		d.hint, d.input, d.ok, d.accept = "", "", "Đóng", nil
+		d.add("Info_24_Line", "Đang dùng thư mục do --data-dir chỉ định", "Bỏ tham số này khi mở lại để đổi thư mục tại đây", nil)
+	} else {
+		d.add("Folder_24_Line", "Chọn thư mục", "Chọn thư mục trống và giữ dư ít nhất 1 GiB sau khi chép", func() {
+			path, err := pick()
+			if sheet != d {
+				return
+			}
+			if err != nil {
+				d.status = "Không mở được hộp chọn. Bạn có thể nhập đường dẫn."
+			} else if path != "" {
+				d.input, d.status, d.inputBlur = path, "", false
+				d.entryEditor()
+			}
+		})
+	}
+	d.add("Info_24_Line", "Hồ sơ "+profileKey(), current, nil)
 }

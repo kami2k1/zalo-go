@@ -22,6 +22,15 @@ func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 		state = TransferAckPending
 	}
 	m.setStateLocked(state, cp.LastErrorCode, transferFailureStep(cp.LastError))
+	total := cp.TotalChunks
+	if cp.Mode == ModePhoneTransferV2 {
+		// A V2 checkpoint counts only its current request. Earlier requests
+		// contribute to the final total only after the full run succeeds.
+		total = 0
+		if state == TransferCompleted && cp.TotalChunks > 0 {
+			total = cp.PriorChunks + cp.TotalChunks
+		}
+	}
 	s := TransferSnapshot{
 		Mode: cp.Mode, State: state, ErrorCode: cp.LastErrorCode, FailureStep: transferFailureStep(cp.LastError),
 		StatusLabel:   m.transferLabelLocked(),
@@ -29,7 +38,7 @@ func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 		ImportedCommitted: cp.ImportedCommitted, AckSent: cp.AckSent,
 		MobileConfirmed: m.mobileConfirmed, BypassConfirmed: m.bypassConfirmed, MobileStatus: m.mobileStatus,
 		LastControlEvent: m.lastControlEvent, LastControlCode: m.lastControlCode, LastControlAtMS: transferMillis(m.lastControlAt),
-		ReceivedBytes: m.receivedBytes, ReceivedChunks: m.previousChunks + len(m.seenChunks), ImportedMessages: m.importedMessages,
+		ReceivedBytes: m.receivedBytes, ReceivedChunks: m.previousChunks + len(m.seenChunks), TotalChunks: total, ImportedMessages: m.importedMessages,
 	}
 	return savedPhoneResult{updated: cp.UpdatedAtMS, snapshot: s}
 }

@@ -196,7 +196,9 @@ func (n *network) reloadMessages(s *inbox.Store, a *archive, overflow map[string
 		}
 	}
 	p.received, p.added = result.received, result.added
-	if a != nil && n.ctx.Err() == nil {
+	// A preview may already be queued for SQLite when the window closes. Keep
+	// its original boundary even if cancellation prevents any network work.
+	if a != nil {
 		enqueue := func(id model.ID, latest string, overflowed bool) {
 			if !validID(id) || isCloudOfMeThread(n.c, id) {
 				return
@@ -225,10 +227,20 @@ func (n *network) reloadMessages(s *inbox.Store, a *archive, overflow map[string
 			enqueue(id, mid, false)
 		}
 		if len(work.Queues) > 0 {
+			// Keep preview gaps recoverable while overflow discovery is in flight.
+			if len(result.groups) > 0 {
+				if err := a.writeSetting(offlineWorkKey, work); err != nil {
+					p.failed++
+					p.issue = "Chưa lưu được tiến độ trên máy"
+				}
+			}
 			p.stage = "Đang tìm nhóm có tin ngoại tuyến"
 			n.publishReload(p)
 		}
 		for k, last := range work.Queues {
+			if n.ctx.Err() != nil {
+				break
+			}
 			if !groupMessageQueue(k) {
 				delete(work.Queues, k)
 				continue
@@ -275,7 +287,7 @@ func (n *network) reloadMessages(s *inbox.Store, a *archive, overflow map[string
 				p.failed++
 			}
 		}
-		if p.total > 0 {
+		if p.total > 0 && n.ctx.Err() == nil {
 			p.stage = "Đang tải bù lịch sử nhóm"
 			n.publishReload(p)
 			// Reconcile to the cursor captured before the preview changed.

@@ -964,10 +964,20 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 	if i == selected {
 		now := time.Now().UnixMilli()
 		for j, m := range groups.page {
-			if m.ID == mid && mid != "" && messageSearchable(m, now) {
+			if (m.ID == mid || m.GlobalID == mid) && mid != "" && messageSearchable(m, now) {
 				dismissSheet()
 				groups.pageOffset = j
-				groups.highlight(mid)
+				groups.highlight(m.ID)
+				return
+			}
+		}
+		for j, m := range groups.history {
+			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, now) {
+				dismissSheet()
+				groups.page = slices.Clone(groups.history)
+				groups.pageOffset = j
+				groups.detached = true
+				groups.highlight(m.ID)
 				return
 			}
 		}
@@ -980,7 +990,9 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 			return
 		}
 		dismissSheet()
-		focusConversation(i)
+		if i != selected {
+			focusConversation(i)
+		}
 		groups.dbOffset = n / 64 * 64
 		groups.pageOffset = n % 64
 		groups.cursors = make([]int64, groups.dbOffset/64)
@@ -996,7 +1008,10 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 		}
 		return
 	}
-	a := online.archive
+	owner := online
+	a := owner.archive
+	originSelected := selected
+	originSequence := owner.sequence
 	d := sheet
 	if d == nil {
 		d = newSheet("Tìm tin nhắn", nil)
@@ -1052,7 +1067,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 			}, nil
 		}
 		return func() {
-			if groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != id {
+			if online != owner || owner.sequence != originSequence || selected != originSelected || groups == nil || i < 0 || i >= len(groups.rows) || groups.rows[i].ID != id {
 				d.status = "Hội thoại đã thay đổi"
 				return
 			}
@@ -1077,7 +1092,9 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 				return
 			}
 			dismissSheet()
-			focusConversation(i)
+			if i != selected {
+				focusConversation(i)
+			}
 			groups.page = r.page
 			groups.pageOffset = r.index
 			groups.highlight(r.page[r.index].ID)

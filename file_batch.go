@@ -284,15 +284,15 @@ func expandDroppedPaths(paths []string, limit int) []string {
 }
 
 func selectFolderAttachments() {
-	paths, e := chooseFiles(false, true)
+	path, e := chooseFolder()
 	if e != nil {
 		notice("Không mở được hộp chọn thư mục. Bạn có thể kéo thả thư mục trực tiếp vào khung chat.")
 		return
 	}
-	if len(paths) == 0 {
+	if path == "" {
 		return
 	}
-	prepareFilesInline(paths, false, false)
+	prepareFilesInline([]string{path}, false, false)
 }
 
 func openComposerTextFileModal(slot int) {

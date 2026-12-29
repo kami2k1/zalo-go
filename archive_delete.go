@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,9 @@ func (a *archive) DeletionBoundaries() map[model.ID]inbox.DeletionBoundary {
 }
 
 func (a *archive) loadDeletions() error {
+	if err := a.loadDeletedMessages(); err != nil {
+		return err
+	}
 	rows, err := a.db.Query("SELECT thread,body FROM thread_deletions")
 	if err != nil {
 		return err
@@ -54,6 +58,55 @@ func (a *archive) loadDeletions() error {
 		a.deletions.Store(d.ID, d.Cut)
 	}
 	return rows.Err()
+}
+
+// A live event does not go through the cloud page's SQLite redaction step.
+// Keep only the keyed IDs of private deletions, in index order, so neither
+// event handlers nor the renderer have to query disk.
+func (a *archive) loadDeletedMessages() error {
+	rows, err := a.db.Query("SELECT thread,mid FROM history WHERE hidden=2 ORDER BY thread,mid")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var tags map[[12]byte][][16]byte
+	for rows.Next() {
+		var thread, mid []byte
+		if err := rows.Scan(&thread, &mid); err != nil {
+			return err
+		}
+		if len(thread) != 12 || len(mid) != 16 {
+			return errors.New("invalid private deletion tag")
+		}
+		if tags == nil {
+			tags = make(map[[12]byte][][16]byte)
+		}
+		key := [12]byte(thread)
+		tags[key] = append(tags[key], [16]byte(mid))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	a.deletedAtOpen = tags
+	return nil
+}
+
+// DeletedMessageFilter is bound once per thread. Unaffected threads pay no
+// hashing cost on delivery or while paging through the timeline.
+func (a *archive) DeletedMessageFilter(id model.ID) func(string) bool {
+	if len(a.deletedAtOpen) == 0 {
+		return nil
+	}
+	mids := a.deletedAtOpen[[12]byte(a.tag(id.String()))]
+	if len(mids) == 0 {
+		return nil
+	}
+	return func(mid string) bool {
+		_, found := slices.BinarySearchFunc(mids, a.tag(mid), func(v [16]byte, key []byte) int {
+			return bytes.Compare(v[:], key)
+		})
+		return found
+	}
 }
 
 func (a *archive) ClearThreadHistory(id model.ID) error {

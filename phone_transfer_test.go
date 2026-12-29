@@ -397,7 +397,8 @@ func mustSealTestChunk(t *testing.T, aesKey []byte, pubKey string, payload Trans
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := WrapTransferKey(pubKey, aesKey)
+	// Integration fixtures use the same wrapping as the mobile sender.
+	wrapped, err := WrapTransferKeyPKCS1v15(pubKey, aesKey)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -218,7 +218,7 @@ func fetchOffPageMessages(ctx context.Context, c *zalo.Client, id model.ID, mid 
 	}
 	idx := -1
 	for j, m := range page {
-		if m.ID == mid {
+		if m.ID == mid || m.GlobalID == mid {
 			idx = j
 			break
 		}
@@ -241,20 +241,20 @@ func jumpToMessage(slot int, id model.ID, mid, fallback string) {
 	now := time.Now().UnixMilli()
 	if slot == selected && mid != "" {
 		for j, m := range groups.page {
-			if m.ID == mid && messageSearchable(m, now) {
+			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, now) {
 				dismissSheet()
 				groups.pageOffset = j
-				groups.highlight(mid)
+				groups.highlight(m.ID)
 				return
 			}
 		}
 		for j, m := range groups.history {
-			if m.ID == mid && messageSearchable(m, now) {
+			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, now) {
 				dismissSheet()
 				groups.page = slices.Clone(groups.history)
 				groups.pageOffset = j
 				groups.detached = true
-				groups.highlight(mid)
+				groups.highlight(m.ID)
 				return
 			}
 		}
@@ -277,10 +277,12 @@ func jumpToMessage(slot int, id model.ID, mid, fallback string) {
 		d = newSheet("Xem tin nhắn gốc", nil)
 	}
 	n := online
+	originSelected := selected
+	originSequence := n.sequence
 	d.asyncFor(false, 12*time.Second, func(ctx context.Context, c *zalo.Client) (func(), error) {
 		page, idx, ok := fetchOffPageMessages(ctx, c, id, mid)
 		return func() {
-			if online != n || groups == nil || slot < 0 || slot >= len(groups.rows) || groups.rows[slot].ID != id || !chatAccess(id) {
+			if online != n || n.sequence != originSequence || selected != originSelected || groups == nil || slot < 0 || slot >= len(groups.rows) || groups.rows[slot].ID != id || !chatAccess(id) {
 				dismissSheet()
 				return
 			}
@@ -294,7 +296,9 @@ func jumpToMessage(slot int, id model.ID, mid, fallback string) {
 				return
 			}
 			dismissSheet()
-			focusConversation(slot)
+			if slot != selected {
+				focusConversation(slot)
+			}
 			if groups.store != nil {
 				groups.store.ApplyChanges(slot, page)
 			}

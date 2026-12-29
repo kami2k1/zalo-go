@@ -165,6 +165,7 @@ type popoutChatComposerState struct {
 	lockHoverKey     string
 	rtfBar           rtfToolsState
 	mentionPop       mentionPopoverState
+	suggestions      stickerSuggestionState
 	quickPop         quickMsgPopoverState
 	composerBarPop   composerBarPopState
 	quickEmojiPop    quickEmojiSettingState
@@ -305,6 +306,9 @@ func pruneClosedPopoutChats() {
 	n := 0
 	for _, pc := range popoutChats {
 		if pc == nil || pc.sub == nil || pc.sub.closing {
+			if pc != nil {
+				pc.comp.suggestions.cancelLookup()
+			}
 			continue
 		}
 		popoutChats[n] = pc
@@ -743,6 +747,7 @@ func closePopoutChat(pc *popoutChatWindow) {
 
 	flushPopoutChatDraft(pc)
 	returnSelectedComposer(pc)
+	pc.comp.suggestions.cancelLookup()
 
 	if timer := pc.comp.mentionPop.next.timer; timer != nil {
 		timer.Stop()
@@ -962,6 +967,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	prevLockHoverKey := composerLockHoverKey
 	prevRTFBar := rtfBar
 	prevMentionPop := mentionPop
+	prevSuggestions := stickerSuggestions
 	prevQuickPop := quickPop
 	prevComposerBarPop := composerBarPop
 	prevQuickEmojiPop := quickEmojiPop
@@ -1108,6 +1114,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	composerLockHoverKey = pc.comp.lockHoverKey
 	rtfBar = pc.comp.rtfBar
 	mentionPop = pc.comp.mentionPop
+	stickerSuggestions = pc.comp.suggestions
 	quickPop = pc.comp.quickPop
 	composerBarPop = pc.comp.composerBarPop
 	quickEmojiPop = pc.comp.quickEmojiPop
@@ -1234,6 +1241,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		pc.comp.lockHoverKey = composerLockHoverKey
 		pc.comp.rtfBar = rtfBar
 		pc.comp.mentionPop = mentionPop
+		pc.comp.suggestions = stickerSuggestions
 		pc.comp.quickPop = quickPop
 		pc.comp.composerBarPop = composerBarPop
 		pc.comp.quickEmojiPop = quickEmojiPop
@@ -1417,6 +1425,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		composerLockHoverKey = prevLockHoverKey
 		rtfBar = prevRTFBar
 		mentionPop = prevMentionPop
+		stickerSuggestions = prevSuggestions
 		quickPop = prevQuickPop
 		composerBarPop = prevComposerBarPop
 		quickEmojiPop = prevQuickEmojiPop
@@ -1743,6 +1752,11 @@ func handoffPopoutToMain(threadID model.ID, action string) {
 	if mw := mainWindowPtr(); mw != 0 && api.RaiseWindow != nil {
 		api.RaiseWindow(mw)
 	}
+	if action == "sticker-settings" {
+		openSettingsModal(settingsTabUtilities)
+		popoutMainDirty = true
+		return
+	}
 	setActiveNavTab(TabMessages)
 	choose(slot)
 	if isCompactLayout(W) {
@@ -1789,6 +1803,22 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		return false
 	}
 	val := func(pos int) int { return int(int32(binary.LittleEndian.Uint32(ev[pos:]))) }
+
+	// SDL may still have queued input for the previous window. Keep key-up
+	// and mouse-up for cleanup, and allow a click to activate a visible chat
+	// before its focus-gained event arrives.
+	keyboardActive := sub.focused && !sub.hidden && !sub.minimized
+	switch evType {
+	case 0x300, 0x302, 0x303: // key down, IME preedit and text
+		endingComposition := evType == 0x302 && ev[12] == 0
+		if !keyboardActive && !endingComposition {
+			return false
+		}
+	case 0x400, 0x401, 0x403: // motion, button down and wheel
+		if sub.hidden || sub.minimized {
+			return false
+		}
+	}
 
 	switch evType {
 	case 0x200: // SDL_WINDOWEVENT
@@ -1928,7 +1958,9 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		withRenderTarget(sub, func() {
 			withChildChatContext(pc, func() {
 				if setComposition(sdlCString(ev[12:44]), val(44), val(48)) {
-					syncTextInputRect()
+					if keyboardActive {
+						syncTextInputRect()
+					}
 					changed = true
 				}
 			})
@@ -2006,6 +2038,12 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					currentDraft().mouse(mx, my, true, false)
 					syncTextInputRect()
 					dirty = true
+					return
+				}
+				if !leftHeld && stickerSuggestions.visible && stickerSuggestions.current() && stickerSuggestionRect().contains(mx, my) {
+					timelineHasHover = false
+					setSystemCursor(sdlCursorHand)
+					dirty = stickerSuggestions.tickMotion(stickerMedia.clock())
 					return
 				}
 				if leftHeld {
@@ -2172,6 +2210,10 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					if sheetRightClick(mx, my) {
 						return
 					}
+					if stickerSuggestions.visible && stickerSuggestions.current() && stickerSuggestionRect().contains(mx, my) {
+						stickerSuggestionHide()
+						return
+					}
 					if !composerReadOnly() && !groups.picking() && composerShowQuickEmoji() {
 						_, sendR := composerActionRects(0, W, H)
 						if sendR.contains(mx, my) {
@@ -2200,6 +2242,18 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 				if composerInlinePopoverClick(mx, my) {
 					syncTextInputRect()
 					return
+				}
+				if stickerSuggestions.visible && stickerSuggestions.current() {
+					r := stickerSuggestionRect()
+					if r.contains(mx, my) && suggestionSetting(r).contains(mx, my) {
+						stickerSuggestionHide()
+						handoffMain = "sticker-settings"
+						return
+					}
+					if stickerSuggestionClick(mx, my) {
+						syncTextInputRect()
+						return
+					}
 				}
 
 				// Header region: route Info / Search / Member Panel cleanly to Main Window.
@@ -2354,7 +2408,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					dirty = true
 					return
 				}
-				if timelinePinWheel(mx, my, dy) {
+				if stickerSuggestionWheel(mx, my, dy) || timelinePinWheel(mx, my, dy) {
 					dirty = true
 					return
 				}
@@ -2446,6 +2500,9 @@ func handlePopoutChatKey(pc *popoutChatWindow, code int, ctrl, shift, alt bool) 
 		return true
 	}
 	if composerInlinePopoverKey(code, ctrl, shift) {
+		return true
+	}
+	if !ctrl && !shift && !alt && stickerSuggestionKey(code) {
 		return true
 	}
 	if !composerReadOnly() && !selectedBlocked() && selected >= 0 && len(people) > 0 && ctrl && shift && !alt && (code == 'x' || code == 'X') {
@@ -2621,6 +2678,13 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 		}
 		if !pc.sub.hidden && !pc.sub.minimized && pc.sub.focused {
 			withChildChatContext(pc, func() {
+				if stickerSuggestions.owner != nil {
+					withRenderTarget(pc.sub, func() {
+						if stickerSuggestionPoll() {
+							pc.sub.dirty = true
+						}
+					})
+				}
 				if pollComposerPopovers() {
 					pc.sub.dirty = true
 				}
@@ -2667,6 +2731,17 @@ func popoutChatNextDeadline(now time.Time) time.Time {
 		}
 		if pc.hits.hoverGraceMsg != "" && !pc.hits.hoverGraceUntil.IsZero() {
 			dl = earlierDeadline(dl, pc.hits.hoverGraceUntil)
+		}
+		if pc.sub.focused && !pc.sub.closing && pc.comp.suggestions.owner != nil {
+			if pc.comp.suggestions.pending {
+				dl = earlierDeadline(dl, pc.comp.suggestions.due)
+			} else if pc.comp.suggestions.visible {
+				withRenderTarget(pc.sub, func() {
+					withChildChatContext(pc, func() {
+						dl = earlierDeadline(dl, stickerSuggestions.motionDeadline())
+					})
+				})
+			}
 		}
 	}
 	_ = now

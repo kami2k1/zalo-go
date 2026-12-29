@@ -15,6 +15,51 @@ type progressDownloadAPI interface {
 	DownloadChunkProgress(context.Context, string, func(received, total int64)) ([]byte, error)
 }
 
+// An initial response may be a subset of the stream. Only an explicit
+// count or final index establishes its boundary, regardless of order.
+func initialTransferCount(chunks []TransferChunkDescriptor) int {
+	total := 0
+	for _, c := range chunks {
+		total = max(total, c.TotalChunks)
+		if c.IsLast && c.ChunkIndex >= 0 && c.ChunkIndex < MaxTransferChunks {
+			total = max(total, c.ChunkIndex+1)
+		}
+	}
+	return total
+}
+
+// A count is a zero-based index boundary, not just a target map size.
+// Called under m.mu before the chunk can mark a checkpoint as committed.
+func (m *PhoneTransferManager) acceptTransferCountLocked(index, count int, last bool) error {
+	if count > MaxTransferChunks {
+		return &TransferError{Code: TransferErrSizeLimit, Message: "total chunks exceeds safety bound", Err: ErrTransferSizeLimit}
+	}
+	if last && count == 0 {
+		count = index + 1
+	}
+	total := max(count, m.totalChunks)
+	if count < 0 || count > 0 && m.totalChunks > 0 && count != m.totalChunks ||
+		last && count != index+1 || total > 0 && index >= total {
+		return &TransferError{Code: TransferErrPayloadInvalid, Message: "inconsistent transfer chunk boundary"}
+	}
+	if count > 0 {
+		m.totalChunks = count
+	}
+	return nil
+}
+
+func completeTransferIndices(seen map[int]string, expected int) bool {
+	if expected <= 0 || len(seen) != expected {
+		return false
+	}
+	for i := range expected {
+		if _, ok := seen[i]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (m *PhoneTransferManager) downloadWithProgress(ctx context.Context, url string) ([]byte, error) {
 	m.traceCall("download_chunk")
 	api, ok := m.api.(progressDownloadAPI)

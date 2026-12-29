@@ -2458,12 +2458,26 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 		notice("Hội thoại đã thay đổi")
 		return
 	}
+	if !chatAccess(id) {
+		notice("Mở khóa hội thoại trước khi xem tin nhắn")
+		return
+	}
 	if mid != "" && i == selected {
 		for j, m := range groups.page {
-			if m.ID == mid && !m.Recalled {
+			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, time.Now().UnixMilli()) {
 				dismissSheet()
 				groups.pageOffset = j
-				groups.highlight(mid)
+				groups.highlight(m.ID)
+				return
+			}
+		}
+		for j, m := range groups.history {
+			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, time.Now().UnixMilli()) {
+				dismissSheet()
+				groups.page = slices.Clone(groups.history)
+				groups.pageOffset = j
+				groups.detached = true
+				groups.highlight(m.ID)
 				return
 			}
 		}
@@ -2480,6 +2494,7 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 		}
 		return
 	}
+	owner, view, originSelected, originSequence := online, groups, selected, online.sequence
 	d := sheet
 	if d == nil {
 		d = newSheet("Tìm tin nhắn", nil)
@@ -2503,8 +2518,13 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 			}, nil
 		}
 		return func() {
-			if i >= len(groups.rows) || groups.rows[i].ID != id {
+			if online != owner || owner.sequence != originSequence || groups != view || selected != originSelected || i >= len(groups.rows) || groups.rows[i].ID != id {
 				d.status = "Hội thoại đã thay đổi"
+				return
+			}
+			if !chatAccess(id) {
+				dismissSheet()
+				notice("Mở khóa hội thoại trước khi xem tin nhắn")
 				return
 			}
 			if groups.store != nil {
@@ -2515,10 +2535,12 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 				return
 			}
 			dismissSheet()
-			focusConversation(i)
+			if i != selected {
+				focusConversation(i)
+			}
 			groups.page = page
 			groups.pageOffset = idx
-			groups.highlight(mid)
+			groups.highlight(page[idx].ID)
 			groups.noOlder = false
 			groups.detached = true
 			groups.cursors = nil
@@ -2540,7 +2562,7 @@ func fetchMissingMessagePage(ctx context.Context, c *zalo.Client, id model.ID, m
 			}
 			page := mergeHistory(batch.messages, nil)
 			for j, m := range page {
-				if m.ID == mid {
+				if m.ID == mid || m.GlobalID == mid {
 					return page, j, m.Recalled, nil
 				}
 			}
@@ -2559,7 +2581,7 @@ func fetchMissingMessagePage(ctx context.Context, c *zalo.Client, id model.ID, m
 	}
 	page = mergeHistory(page, nil)
 	for j, m := range page {
-		if m.ID == mid {
+		if m.ID == mid || m.GlobalID == mid {
 			return page, j, m.Recalled, nil
 		}
 	}

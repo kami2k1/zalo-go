@@ -1501,7 +1501,9 @@ func (g *groupView) scrollWheel(delta int) {
 	}
 
 	g.scrollPixels -= distance
-	for g.scrollPixels < 0 {
+	// refresh defers new messages while the reader is scrolled up. Landing
+	// exactly at the bottom must reload them just like scrolling past it.
+	for g.scrollPixels < 0 || g.atLatest() {
 		if g.pageOffset > 0 {
 			g.pageOffset--
 			g.scrollPixels += g.timelineScrollExtent(g.pageOffset)
@@ -4268,11 +4270,26 @@ func (g *groupView) drawChat(right, bottom int) {
 	var anyDateNearTop bool
 
 	startIdx := min(max(0, g.pageOffset), len(page)-1)
+	widthChanged := timelineState.measuredThread == curRow.ID && timelineState.measuredWidth != right-paneLeft
 	if timelineState.measured == nil || timelineState.measuredThread != curRow.ID || timelineState.measuredWidth != right-paneLeft || len(timelineState.measured) > 2*historyWindow {
 		timelineState.measured = make(map[string]int)
 		timelineState.measuredThread, timelineState.measuredWidth = curRow.ID, right-paneLeft
 	}
 	previousID, previousBottom := "", y
+	// Reflow can make the anchor shorter than its old pixel offset. Clamp
+	// before painting, moving both edges so its measured height stays exact.
+	keepAnchorVisible := func(index int) {
+		if !widthChanged || index != startIdx || g.scrollPixels <= 1 {
+			return
+		}
+		height := previousBottom - y
+		if g.scrollPixels >= height {
+			excess := g.scrollPixels - max(1, height-1)
+			g.scrollPixels -= excess
+			previousBottom -= excess
+			y -= excess
+		}
+	}
 	for i := startIdx; i < len(page) && y > topEdge; i++ {
 		if previousID != "" {
 			timelineState.measured[previousID] = previousBottom - y
@@ -4335,6 +4352,7 @@ func (g *groupView) drawChat(right, bottom int) {
 		// Centered cards (system events, note/pin, ecard, group polls, group reminders).
 		if card != nil && card.centered {
 			y -= card.h
+			keepAnchorVisible(i)
 			px := middle - card.w/2
 			if px < paneLeft+chatPad {
 				px = paneLeft + chatPad
@@ -4451,6 +4469,7 @@ func (g *groupView) drawChat(right, bottom int) {
 				x = right - chatPad - w
 			}
 			y -= card.h
+			keepAnchorVisible(i)
 			cardY := y
 			drawJumpWash(cardY, card.h)
 			if sender {
@@ -4673,6 +4692,7 @@ func (g *groupView) drawChat(right, bottom int) {
 			x = right - chatPad - w
 		}
 		y -= h
+		keepAnchorVisible(i)
 
 		drawJumpWash(y, h)
 

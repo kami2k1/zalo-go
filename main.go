@@ -163,7 +163,11 @@ func main() {
 			fwd = "FOCUS"
 		}
 		lock, isPrimary, lockErr := acquireSingleInstance(fwd, handleSingleInstanceIPC)
-		if lockErr == nil && !isPrimary {
+		if lockErr != nil {
+			fmt.Fprintln(os.Stderr, "Không thể khóa thư mục dữ liệu:", lockErr)
+			return
+		}
+		if !isPrimary {
 			return
 		}
 		if lock != nil {
@@ -194,6 +198,9 @@ func main() {
 	}
 	initSDL(opts.hidden)
 	defer shutdown()
+	if profileMigrationWarning != nil {
+		api.ShowSimpleMessageBox(0x30, "Zalo Go", "Chưa chuyển được dữ liệu. Ứng dụng vẫn dùng thư mục cũ.\n"+profileMigrationWarning.Error(), win)
+	}
 	if live || (sampleMode && !opts.sampleSnap) {
 		desktopOS.startRuntime()
 		defer desktopOS.shutdown()

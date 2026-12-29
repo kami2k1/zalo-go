@@ -594,12 +594,18 @@ func (l *screenLockState) draw() {
 	cx, cy := W/2, H/2
 	fill(0, 0, W, H, p.bg)
 
-	// .titlebar.locked uses the chat title height and omits the padlock.
-	fill(0, 0, W, titleH, p.titleBar)
 	tbTitle := "Zalo"
 	if strings.TrimSpace(profileName) != "" {
 		tbTitle = "Zalo - " + strings.TrimSpace(profileName)
 	}
+	l.drawWindowCaption(tbTitle)
+	l.drawLockBody(cx, cy)
+}
+
+// The pre-unlock window never offers a second padlock control.
+func (l *screenLockState) drawWindowCaption(tbTitle string) {
+	p := theme
+	fill(0, 0, W, titleH, p.titleBar)
 	str(12, titleH/2, 12, trim(tbTitle, max(80, W-3*pcTitleBtnW-24), 12, 1), p.fg, 1)
 
 	minX := W - 3*pcTitleBtnW
@@ -623,7 +629,10 @@ func (l *screenLockState) draw() {
 		clsInk = p.onColor
 	}
 	ico("Close_24_Line", clsX+pcTitleBtnW/2, titleH/2, pcTitleIconSz, clsInk)
+}
 
+func (l *screenLockState) drawLockBody(cx, cy int) {
+	p := theme
 	// .app-lock__logo
 	k := key{5, 85, 32, "logo-new.svg"}
 	logo := textures[k]

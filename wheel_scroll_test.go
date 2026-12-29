@@ -3,9 +3,13 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"os"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/kami2k1/zalo-api/event"
 	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
@@ -111,6 +115,114 @@ func TestTimelineWheelLargePhotoUsesPixelProgress(t *testing.T) {
 	if groups.pageOffset != 0 || groups.scrollPixels != 0 || !groups.atLatest() {
 		t.Fatalf("reverse wheel did not restore latest pixel position: offset=%d pixels=%d", groups.pageOffset, groups.scrollPixels)
 	}
+}
+
+func TestTimelineWheelExactReturnShowsNewMessages(t *testing.T) {
+	testSocialState(t)
+	timelineTestReset(t)
+	s := inbox.NewPrivate()
+	defer s.Close()
+	s.Describe("77", "Wheel", 2)
+	message := func(id string, at int64) event.GroupMessage {
+		return event.GroupMessage{GroupID: "77", Message: model.Message{
+			MsgID: model.ID(id), UIDFrom: "42", TimestampMS: at, MsgType: model.MsgTypeText, Content: "Tin " + id,
+		}}
+	}
+	s.Add(message("101", 1000))
+	s.Add(message("102", 2000))
+	live = true
+	installGroups(s, 1)
+	groups.scrollWheel(1)
+	if groups.atLatest() || groups.scrollPixels != timelineWheelPixels || timelineState.anchorID != "102" {
+		t.Fatalf("first tick did not anchor latest message: offset=%d px=%d anchor=%q", groups.pageOffset, groups.scrollPixels, timelineState.anchorID)
+	}
+	s.Add(message("103", 3000))
+	groups.refresh()
+	if groups.page[groups.pageOffset].ID != "102" || groups.scrollPixels != timelineWheelPixels {
+		t.Fatal("incoming message moved the viewport")
+	}
+	groups.scrollWheel(-1)
+	groups.refresh()
+	if !groups.atLatest() || len(groups.page) != 3 || groups.page[0].ID != "103" || groups.incomingAtBottom != groups.rows[selected].Incoming {
+		t.Fatalf("exact return left a stale page: latest=%v incoming=%d/%d page=%+v", groups.atLatest(), groups.incomingAtBottom, groups.rows[selected].Incoming, groups.page)
+	}
+
+	// F5 replay can also update the store while the first message is only
+	// partially scrolled. Cross a whole row on the way back this time.
+	groups.scrollWheel(2)
+	if groups.pageOffset != 1 || timelineState.anchorID != "102" {
+		t.Fatal("did not cross the first message")
+	}
+	s.NewPageReplay(0).ReplayPage([]event.GroupMessage{message("104", 4000)}, "103")
+	groups.refresh()
+	if groups.page[groups.pageOffset].ID != "102" {
+		t.Fatal("replay moved the viewport")
+	}
+	groups.scrollWheel(-2)
+	if !groups.atLatest() || len(groups.page) != 4 || groups.page[0].ID != "104" {
+		t.Fatalf("exact return missed replayed message: latest=%v page=%+v", groups.atLatest(), groups.page)
+	}
+}
+
+func TestTimelineWheelExactReturnKeepsOlderPage(t *testing.T) {
+	timelineTestReset(t)
+	online, local, selected = nil, nil, 0
+	for _, g := range []*groupView{{detached: true}, {cursors: []int64{11}}} {
+		g.rows = []inbox.Row{{ID: "77"}}
+		g.page = []inbox.Message{{ID: "101"}}
+		g.scrollPixels = timelineWheelPixels
+		g.captureScrollAnchor()
+		g.scrollWheel(-1)
+		if g.atLatest() || g.scrollPixels != 0 || timelineState.anchorID != "101" {
+			t.Fatalf("exact return jumped out of history: detached=%v cursors=%v anchor=%q", g.detached, g.cursors, timelineState.anchorID)
+		}
+	}
+}
+
+func TestTimelineWheelResizeKeepsWrappedAnchorVisibleSDL(t *testing.T) {
+	if os.Getenv("TEST_GPU") != "1" {
+		t.Skip("hidden SDL")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	timelineTestReset(t)
+	online, local, live, infoOpen = nil, nil, false, false
+	W, H = 1440, 860
+	initSDL(true)
+	defer shutdown()
+	selected = 0
+	people = []thread{{name: "Wheel"}}
+	groups = &groupView{
+		rows: []inbox.Row{{ID: "77"}},
+		page: []inbox.Message{
+			{ID: "102", Plain: true, Text: strings.Repeat("Nội dung tin nhắn ", 25)},
+			{ID: "101", Plain: true, Text: "Tin cũ"},
+		},
+	}
+	bottom := H - composerH
+	W = 780
+	groups.drawChat(split(), bottom)
+	narrow := groups.timelineScrollExtent(0)
+	for i := 0; i < (narrow-1)/timelineWheelPixels; i++ {
+		groups.scrollWheel(1)
+	}
+	groups.drawChat(split(), bottom)
+	b, ok := timelineFindBubble("102")
+	if !ok || b.y >= bottom || timelineState.anchorID != "102" {
+		t.Fatalf("invalid initial anchor: narrow=%d pixels=%d bubble=%+v", narrow, groups.scrollPixels, b)
+	}
+	W = 1440
+	groups.drawChat(split(), bottom)
+	b, ok = timelineFindBubble("102")
+	if !ok || b.y >= bottom || b.y+b.h <= top || timelineState.anchorID != "102" || groups.atLatest() || groups.scrollPixels >= groups.timelineScrollExtent(0) {
+		t.Fatalf("resize lost anchor: narrow=%d wide=%d pixels=%d top=%d bottom=%d", narrow, groups.timelineScrollExtent(0), groups.scrollPixels, b.y, bottom)
+	}
+	wide := groups.timelineScrollExtent(0)
+	groups.drawChat(split(), bottom)
+	if next, ok := timelineFindBubble("102"); !ok || next.y != b.y || groups.timelineScrollExtent(0) != wide {
+		t.Fatal("anchor geometry changed on the frame after resize")
+	}
+	t.Logf("narrow=%d wide=%d pixels=%d top=%d bottom=%d", narrow, wide, groups.scrollPixels, b.y, bottom)
 }
 
 func TestTimelineWheelMainAndPopoutArchiveIsolation(t *testing.T) {

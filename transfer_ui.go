@@ -271,7 +271,13 @@ func transferWaitDetail(s TransferSnapshot) string {
 		if confirm {
 			return "WS 590 → transfer_status"
 		}
+		if s.ErrorCode == TransferErrReceiveTimeout && s.FailureStep == missingV2EndStep {
+			return "Chưa nhận được tín hiệu kết thúc · upload_batch"
+		}
 		if s.ReceivedChunks > 0 {
+			if s.ErrorCode == TransferErrReceiveTimeout {
+				return "Chưa nhận được gói tiếp theo · upload_batch"
+			}
 			return "Đang chờ gói tiếp theo · upload_batch"
 		}
 		return "Chưa có transfer_sync2/upload_batch"

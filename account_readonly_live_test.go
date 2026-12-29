@@ -25,12 +25,35 @@ import (
 // Responses, credentials and identifiers must never appear in test output.
 type accountReadTransport struct{ next http.RoundTripper }
 
+// Inspection must not create a profile or carry out a pending move while
+// the desktop process might be writing to the original directory.
+func readOnlySavedConfig() (zalo.Config, error) {
+	cfg, err := clientConfig(false)
+	if err != nil {
+		return cfg, err
+	}
+	dir, entry, err := configuredProfileDir()
+	if err != nil {
+		return cfg, err
+	}
+	if entry.MigrateFrom != "" {
+		dir = entry.MigrateFrom
+	}
+	cfg.SessionFile = filepath.Join(dir, "cookies.json")
+	cfg.SessionCodec = sessionProtection()
+	return cfg, nil
+}
+
 func (p accountReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method == http.MethodPost && req.URL.Scheme == "https" && req.URL.Path == "/api/group/getmg-v2" && os.Getenv("LIVE_MY_DOCUMENTS_READ_PROBE") == "1" {
 		return p.next.RoundTrip(req)
 	}
 	if req.Method == http.MethodGet && req.URL.Scheme == "https" {
 		switch req.URL.Path {
+		case "/api/message/sticker/category/sticker_detail", "/api/message/sticker/sticker_detail":
+			if os.Getenv("LIVE_STICKER_MOTION_READ_PROBE") == "1" {
+				return p.next.RoundTrip(req)
+			}
 		case "/api/friendboard/list", "/api/pinconvers/list", "/api/cm/getoldv2", "/api/gid/encrypt", "/api/gid/decrypt":
 			if os.Getenv("LIVE_MY_DOCUMENTS_READ_PROBE") == "1" {
 				return p.next.RoundTrip(req)
@@ -46,7 +69,7 @@ func TestLiveSavedAccountReadOnly(t *testing.T) {
 	if os.Getenv("LIVE_ACCOUNT_READ_PROBE") != "1" {
 		t.Skip("opt-in read-only saved account probe")
 	}
-	cfg, err := clientConfig(true)
+	cfg, err := readOnlySavedConfig()
 	if err != nil {
 		t.Fatal("cannot locate app session")
 	}
@@ -211,7 +234,7 @@ func TestLiveSavedTransferStatusReadOnly(t *testing.T) {
 	if os.Getenv("LIVE_ACCOUNT_READ_PROBE") != "1" {
 		t.Skip("opt-in read-only application status")
 	}
-	cfg, err := clientConfig(true)
+	cfg, err := readOnlySavedConfig()
 	if err != nil {
 		t.Fatal("no app configuration")
 	}
@@ -329,7 +352,7 @@ func TestLiveMyDocumentsReadOnly(t *testing.T) {
 	if os.Getenv("LIVE_ACCOUNT_READ_PROBE") != "1" || os.Getenv("LIVE_MY_DOCUMENTS_READ_PROBE") != "1" {
 		t.Skip("opt-in My Documents read-only comparison")
 	}
-	cfg, err := clientConfig(true)
+	cfg, err := readOnlySavedConfig()
 	if err != nil {
 		t.Fatal("app configuration unavailable")
 	}
@@ -362,7 +385,7 @@ func TestLiveMyDocumentsReadOnly(t *testing.T) {
 	}
 	compareMyDocumentsHistory(t, c, a)
 	if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_WHEEL") == "1" {
-		checkDocumentWheelSDL(t, a, cloudOfMeThreadID(c))
+		checkDocumentWheelSDL(t, a, cloudOfMeThreadID(c), os.Getenv("LIVE_DOCS_WHEEL_VISIBLE") == "1")
 	} else if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_SDL") == "1" {
 		checkReadOnlyTimeline(t, t.Context(), a, cloudOfMeThreadID(c))
 	}
@@ -381,12 +404,12 @@ func compareMyDocumentsHistory(t *testing.T, c *zalo.Client, a *archive) {
 	senders := map[string]bool{}
 	byClient := map[string]inbox.Message{}
 	allLocal := map[string]inbox.Message{}
-	remoteClients := map[string]bool{}
+	remoteClients := map[string][]inbox.Message{}
 	observeRemote := func(m inbox.Message) {
 		delete(allLocal, m.ID)
 		delete(allLocal, m.GlobalMsgID())
 		if m.ClientID != "" && m.ClientID != "0" {
-			remoteClients[m.ClientID] = true
+			remoteClients[m.ClientID] = append(remoteClients[m.ClientID], m)
 		}
 	}
 	timestamps := map[int64]bool{}
@@ -565,15 +588,42 @@ func compareMyDocumentsHistory(t *testing.T, c *zalo.Client, a *archive) {
 	t.Logf("matching client IDs: local_fallback=%d server_fallback=%d same_kind=%d same_global=%d long_client=%d", localOnlyID, serverClientID, equalKind, sharedGlobal, nontrivialClient)
 	if !b.more {
 		temp, shared := 0, 0
+		var same, paired, exact, fallback, sameAlias, multi, closeTime int
 		for _, m := range allLocal {
 			if m.ID == m.ClientID {
 				temp++
 			}
-			if remoteClients[m.ClientID] {
+			peers := remoteClients[m.ClientID]
+			if len(peers) > 0 {
 				shared++
+			}
+			if len(peers) > 1 {
+				multi++
+				continue
+			}
+			for _, cloud := range peers {
+				if m.GlobalMsgID() == cloud.ID || m.GlobalMsgID() == cloud.GlobalMsgID() {
+					sameAlias++
+				}
+				if sameDocumentFallback(m, cloud, id, c.SelfID()) {
+					fallback++
+				}
+				if m.At > 0 && cloud.At > 0 && max(m.At, cloud.At)-min(m.At, cloud.At) <= 60000 {
+					closeTime++
+				}
+				if m.Kind() == cloud.Kind() {
+					same++
+					if m.Text != "" && m.Text == cloud.Text {
+						paired++
+						if m.At == cloud.At {
+							exact++
+						}
+					}
+				}
 			}
 		}
 		t.Logf("local-only documents=%d temporary_id=%d overlaps_client=%d", len(allLocal), temp, shared)
+		t.Logf("local-only checks multi_client=%d same_kind=%d same_kind_text=%d same_time_kind_text=%d within_minute=%d global_alias=%d fallback=%d", multi, same, paired, exact, closeTime, sameAlias, fallback)
 	}
 	checkLiveArchiveBindings(t, ctx, c, a)
 }

@@ -578,8 +578,9 @@ func (DefaultTransferCodec) VerifyChecksum(ciphertext []byte, expected string) e
 }
 
 // UnwrapKey decrypts a base64-encoded RSA-wrapped symmetric key.
-// Real Zalo PC (main-startup.js@641229) uses RSA_PKCS1_PADDING (PKCS1v15), so
-// PKCS1v15 is attempted first with RSA-OAEP-SHA256 fallback for legacy/test fixtures.
+// The old fixture and mobile envelopes have no format tag. Resolve the
+// explicitly labelled OAEP fixture first so it cannot be mistaken for an
+// unlabelled mobile envelope. Mobile sends PKCS1v15 (main-startup.js@641229).
 func (DefaultTransferCodec) UnwrapKey(priv *rsa.PrivateKey, encryptedKeyB64 string) ([]byte, error) {
 	if priv == nil {
 		return nil, &TransferError{Code: TransferErrDecryptFailed, Message: "missing session private key", Err: ErrTransferDecryptFailed}
@@ -588,9 +589,9 @@ func (DefaultTransferCodec) UnwrapKey(priv *rsa.PrivateKey, encryptedKeyB64 stri
 	if err != nil {
 		return nil, &TransferError{Code: TransferErrDecryptFailed, Message: "invalid base64 encrypted key", Err: errors.Join(ErrTransferDecryptFailed, err)}
 	}
-	key, err := rsa.DecryptPKCS1v15(rand.Reader, priv, raw)
+	key, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, priv, raw, []byte("zalo-transfer-key-v1"))
 	if err != nil {
-		key, err = rsa.DecryptOAEP(sha256.New(), rand.Reader, priv, raw, []byte("zalo-transfer-key-v1"))
+		key, err = rsa.DecryptPKCS1v15(rand.Reader, priv, raw)
 		if err != nil {
 			return nil, &TransferError{Code: TransferErrDecryptFailed, Message: "RSA key unwrap failed", Err: errors.Join(ErrTransferDecryptFailed, err)}
 		}
@@ -4525,27 +4526,14 @@ func parseChunksFromResponse(raw json.RawMessage, sessionID string, fallbackAcco
 	}
 	resolvedID := firstTransferNonEmpty(env.SyncID, env.SyncSession, sessionID)
 	if len(env.Chunks) > 0 {
-		declaredTotal := 0
-		uniqueIdx := make(map[int]struct{}, len(env.Chunks))
-		for _, c := range env.Chunks {
-			if c.TotalChunks > declaredTotal {
-				declaredTotal = c.TotalChunks
-			}
-			uniqueIdx[c.ChunkIndex] = struct{}{}
-		}
-		if declaredTotal == 0 {
-			declaredTotal = len(uniqueIdx)
-		}
+		declaredTotal := initialTransferCount(env.Chunks)
 		out := make([]TransferChunkDescriptor, 0, len(env.Chunks))
-		for i, c := range env.Chunks {
+		for _, c := range env.Chunks {
 			if c.SessionID == "" {
 				c.SessionID = resolvedID
 			}
 			if c.TotalChunks == 0 {
 				c.TotalChunks = declaredTotal
-			}
-			if i == len(env.Chunks)-1 && !c.IsLast {
-				c.IsLast = true
 			}
 			out = append(out, c)
 		}
@@ -4604,17 +4592,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 	// Collect either pre-returned chunks or streaming chunks delivered via HandleControlEvent / PushChunk.
 	queue := slices.Clone(initial)
 	if len(queue) > 0 {
-		declared := 0
-		uniqueIdx := make(map[int]struct{}, len(queue))
-		for _, c := range queue {
-			if c.TotalChunks > declared {
-				declared = c.TotalChunks
-			}
-			uniqueIdx[c.ChunkIndex] = struct{}{}
-		}
-		if declared == 0 {
-			declared = len(uniqueIdx)
-		}
+		declared := initialTransferCount(queue)
 		m.mu.Lock()
 		m.totalChunks = max(m.totalChunks, declared)
 		m.mu.Unlock()
@@ -4681,12 +4659,11 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		normChecksum := strings.ToLower(strings.TrimSpace(desc.Checksum))
 		m.mu.Lock()
 		prevChecksum, alreadySeen := m.seenChunks[desc.ChunkIndex]
-		if desc.TotalChunks > m.totalChunks {
-			m.totalChunks = desc.TotalChunks
-		} else if desc.IsLast && desc.ChunkIndex+1 > m.totalChunks {
-			m.totalChunks = desc.ChunkIndex + 1
-		}
+		err = m.acceptTransferCountLocked(desc.ChunkIndex, desc.TotalChunks, desc.IsLast)
 		m.mu.Unlock()
+		if err != nil {
+			return err
+		}
 		if alreadySeen {
 			if prevChecksum == normChecksum && normChecksum != "" {
 				m.mu.Lock()
@@ -4780,6 +4757,13 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		// Import transactionally with dedup + checkpoint in the same SQLite tx.
 		m.transition(TransferImporting)
 		m.mu.Lock()
+		// Some streaming descriptors omit the count. The verified package
+		// can supply it, but must never contradict an earlier boundary.
+		if err := m.acceptTransferCountLocked(desc.ChunkIndex, payload.TotalChunks, false); err != nil {
+			m.mu.Unlock()
+			_ = os.Remove(stageFile)
+			return err
+		}
 		cp := m.buildCheckpointLocked()
 		if cp.ReceivedChunks == nil {
 			cp.ReceivedChunks = make(map[int]string)
@@ -4791,9 +4775,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		if payload.MinSeq > 0 && (cp.MinSeq == 0 || payload.MinSeq < cp.MinSeq) {
 			cp.MinSeq = payload.MinSeq
 		}
-		if m.totalChunks > 0 && len(cp.ReceivedChunks) >= m.totalChunks {
-			cp.ImportedCommitted = true
-		}
+		cp.ImportedCommitted = len(queue) == 0 && completeTransferIndices(cp.ReceivedChunks, m.totalChunks)
 		m.mu.Unlock()
 
 		rep, err := m.store.ImportTransferBatch(ctx, m.selfID, payload.Messages, &cp)
@@ -4808,13 +4790,11 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 		m.importedMessages += rep.Imported
 		m.deduplicatedMsgs += rep.Deduplicated
 		m.recallsApplied += rep.RecallsApplied
-		if m.totalChunks > 0 && len(m.seenChunks) >= m.totalChunks {
-			m.importedCommitted = true
-		}
+		m.importedCommitted = cp.ImportedCommitted
 		m.mu.Unlock()
 		m.emitSnapshot()
 
-		if len(queue) == 0 && m.totalChunks > 0 && len(m.seenChunks) >= m.totalChunks {
+		if cp.ImportedCommitted {
 			break
 		}
 	}
@@ -4822,11 +4802,10 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImport(ctx context.Context, m
 	m.mu.Lock()
 	received := len(m.seenChunks)
 	expected := m.totalChunks
-	if received > 0 && expected > 0 && received >= expected {
-		m.importedCommitted = true
-	}
+	complete := completeTransferIndices(m.seenChunks, expected)
+	m.importedCommitted = complete
 	m.mu.Unlock()
-	if expected == 0 || received < expected {
+	if !complete {
 		return &TransferError{Code: TransferErrPayloadInvalid, Message: fmt.Sprintf("incomplete transfer: received %d/%d chunks", received, expected)}
 	}
 	_ = mode
@@ -5201,17 +5180,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 
 	queue := slices.Clone(initial)
 	if len(queue) > 0 {
-		declared := 0
-		uniqueIdx := make(map[int]struct{}, len(queue))
-		for _, c := range queue {
-			if c.TotalChunks > declared {
-				declared = c.TotalChunks
-			}
-			uniqueIdx[c.ChunkIndex] = struct{}{}
-		}
-		if declared == 0 {
-			declared = len(uniqueIdx)
-		}
+		declared := initialTransferCount(queue)
 		m.mu.Lock()
 		m.totalChunks = max(m.totalChunks, declared)
 		m.mu.Unlock()
@@ -5331,6 +5300,14 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 	for {
 		desc, ok, err := nextChunk()
 		if err != nil {
+			if classifyTransferErr(err) == TransferErrReceiveTimeout {
+				m.mu.Lock()
+				missingEnd := len(m.seenChunks) > 0 && m.totalChunks == 0
+				m.mu.Unlock()
+				if missingEnd {
+					err = &TransferError{Code: TransferErrReceiveTimeout, Message: "missing Sync V2 final boundary", Err: err}
+				}
+			}
 			return nil, err
 		}
 		if !ok {
@@ -5363,12 +5340,11 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 		if !alreadySeen {
 			prevKey, alreadySeen = pendingChecksums[desc.ChunkIndex]
 		}
-		if desc.TotalChunks > m.totalChunks {
-			m.totalChunks = desc.TotalChunks
-		} else if desc.IsLast && desc.ChunkIndex+1 > m.totalChunks {
-			m.totalChunks = desc.ChunkIndex + 1
-		}
+		err = m.acceptTransferCountLocked(desc.ChunkIndex, desc.TotalChunks, desc.IsLast)
 		m.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
 
 		var cipherBytes []byte
 		if alreadySeen {
@@ -5509,10 +5485,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 	m.mu.Lock()
 	received := len(m.seenChunks)
 	expected := m.totalChunks
-	complete := expected > 0 && received == expected
-	for idx := 0; complete && idx < expected; idx++ {
-		_, complete = m.seenChunks[idx]
-	}
+	complete := completeTransferIndices(m.seenChunks, expected)
 	m.mu.Unlock()
 	if !complete {
 		return nil, &TransferError{Code: TransferErrPayloadInvalid, Message: fmt.Sprintf("incomplete Sync V2 transfer: received %d/%d chunks", received, expected)}

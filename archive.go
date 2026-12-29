@@ -29,7 +29,8 @@ import (
 type archive struct {
 	membershipMu  sync.Mutex
 	membership    map[model.ID]bool
-	deletions     sync.Map // model.ID -> inbox.DeletionBoundary, published after commit
+	deletions     sync.Map                // model.ID -> inbox.DeletionBoundary, published after commit
+	deletedAtOpen map[[12]byte][][16]byte // immutable per-thread tags loaded at startup
 	keepAll       atomic.Bool
 	owner         model.ID
 	db            *sql.DB
@@ -166,8 +167,8 @@ func sqliteReadOnlyDSN(dbPath string) string {
 	return u.String()
 }
 
-func migrateArchiveSchema(db *sql.DB) error {
-	rows, err := db.Query("PRAGMA table_info(history)")
+func migrateArchiveSchema(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "PRAGMA table_info(history)")
 	if err != nil {
 		return err
 	}
@@ -195,25 +196,32 @@ func migrateArchiveSchema(db *sql.DB) error {
 	}
 	rows.Close()
 	if !hasKind {
-		if _, err = db.Exec("ALTER TABLE history ADD COLUMN kind INTEGER NOT NULL DEFAULT 0"); err != nil {
+		if _, err = db.ExecContext(ctx, "ALTER TABLE history ADD COLUMN kind INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return err
 		}
 	}
 	if !hasGlobal {
-		if _, err = db.Exec("ALTER TABLE history ADD COLUMN global_mid BLOB"); err != nil {
+		if _, err = db.ExecContext(ctx, "ALTER TABLE history ADD COLUMN global_mid BLOB"); err != nil {
 			return err
 		}
 	}
 	// The optional cloud alias uses the same keyed tag as mid, scoped by
 	// thread. A late cloud page or phone import cannot revive a recalled row.
-	_, err = db.Exec(`
+	_, err = db.ExecContext(ctx, `
 CREATE INDEX IF NOT EXISTS hist_global ON history(thread,global_mid) WHERE global_mid IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hist_deleted_for_me ON history(thread,mid) WHERE hidden=2;
 CREATE TRIGGER IF NOT EXISTS hist_prevent_replay BEFORE INSERT ON history
 WHEN NEW.hidden=0 AND NEW.global_mid IS NOT NULL AND EXISTS(
  SELECT 1 FROM history WHERE thread=NEW.thread AND mid=NEW.global_mid AND hidden=1
 ) BEGIN SELECT RAISE(IGNORE); END;
 CREATE TRIGGER IF NOT EXISTS hist_recall_alias AFTER INSERT ON history
 WHEN NEW.hidden=1 BEGIN
+ UPDATE history SET hidden=1,body=NULL WHERE thread=NEW.thread AND global_mid=NEW.mid AND hidden=0;
+END;
+-- When a phone copy already uses the global ID as its primary key,
+-- the recall updates that row. Only propagate one hop for server recalls.
+CREATE TRIGGER IF NOT EXISTS hist_recall_existing_alias AFTER UPDATE OF hidden ON history
+WHEN NEW.hidden=1 AND NEW.global_mid IS NULL BEGIN
  UPDATE history SET hidden=1,body=NULL WHERE thread=NEW.thread AND global_mid=NEW.mid AND hidden=0;
 END;`)
 	return err
@@ -290,6 +298,13 @@ func archiveIdentity(root string, self model.ID, create bool) (*archive, error) 
 }
 
 func openArchive(root string, self model.ID) (*archive, error) {
+	return openArchiveContext(context.Background(), root, self)
+}
+
+func openArchiveContext(ctx context.Context, root string, self model.ID) (*archive, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	a, err := archiveIdentity(root, self, true)
 	if err != nil {
 		return nil, err
@@ -311,11 +326,11 @@ func openArchive(root string, self model.ID) (*archive, error) {
 	// Keep SQLite page cache compact on both Windows and Linux so software
 	// rendering and local archive fit comfortably inside the <50 MB budget.
 	cacheKiB := 768
-	if _, err = db.Exec(fmt.Sprintf("PRAGMA cache_size=-%d;\n", cacheKiB) + archiveSchema); err != nil {
+	if _, err = db.ExecContext(ctx, fmt.Sprintf("PRAGMA cache_size=-%d;\n", cacheKiB)+archiveSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
-	if err = migrateArchiveSchema(db); err != nil {
+	if err = migrateArchiveSchema(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -326,7 +341,7 @@ func openArchive(root string, self model.ID) (*archive, error) {
 	}
 	readDB.SetMaxOpenConns(2)
 	readDB.SetMaxIdleConns(2)
-	if err = readDB.Ping(); err != nil {
+	if err = readDB.PingContext(ctx); err != nil {
 		readDB.Close()
 		db.Close()
 		return nil, err
