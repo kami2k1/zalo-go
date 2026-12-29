@@ -46,8 +46,8 @@ const (
 	previewMaxDim          = 4096
 	previewMaxOutDim       = 1600
 	previewMaxOutPixels    = 720 * 720 // preserve long screenshots within the original square texture budget
-	previewMaxPixels       = 8 << 20   // input limit, checked before decoding
-	previewMaxBytes        = 4 << 20   // 4 MiB preview cap
+	previewMaxPixels       = 8 << 20   // larger stills use the serialized full-photo path
+	previewMaxBytes        = 4 << 20   // normal limit, also bounds a single animation poster
 	previewMaxTotalPixels  = 3 << 20   // retained cache, excluding the working set required to draw the viewport
 	avatarFailureLimit     = 128
 	avatarOwnerLimit       = 1024
@@ -758,6 +758,16 @@ func fetchImageSized(ctx context.Context, c *http.Client, raw string, media bool
 	if !avatarURL(raw) && !(media && mediaURL(raw)) {
 		return nil, true
 	}
+	if media {
+		raw = photoCompatibilityURL(raw)
+		if cache := sessionPhotos(ctx); cache != nil {
+			if data := cache.load(ctx, raw); len(data) > 0 {
+				if im := decodePreviewContext(ctx, data, side, nativeStill); im != nil {
+					return im, false
+				}
+			}
+		}
+	}
 	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	if e != nil {
 		return nil, true
@@ -771,23 +781,23 @@ func fetchImageSized(ctx context.Context, c *http.Client, raw string, media bool
 		transient := resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		return nil, !transient
 	}
-	maxBytes := int64(avatarMaxBytes)
+	var data []byte
 	if media {
-		maxBytes = previewMaxBytes
-	}
-	if resp.ContentLength > maxBytes {
+		data, e = readPhotoPreviewBody(resp.Body, resp.ContentLength)
+	} else if resp.ContentLength > avatarMaxBytes {
 		return nil, true
+	} else {
+		data, e = io.ReadAll(io.LimitReader(resp.Body, avatarMaxBytes+1))
 	}
-	data, e := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if e != nil {
-		return nil, false
+		return nil, e == errAttachmentTooLarge
 	}
-	if int64(len(data)) > maxBytes {
+	if (!media && len(data) > avatarMaxBytes) || (media && len(data) > maxViewerBytes) {
 		return nil, true
 	}
 	var im *image.NRGBA
 	if media {
-		im = decodePreviewSized(data, side, nativeStill)
+		im = decodePreviewContext(ctx, data, side, nativeStill)
 	} else {
 		im = avatarDecode(data)
 	}
@@ -924,20 +934,49 @@ func decodePreview(data []byte) *image.NRGBA {
 }
 
 func decodePreviewSized(data []byte, side int, nativeStill *bool) *image.NRGBA {
-	if len(data) == 0 || len(data) > previewMaxBytes {
+	return decodePreviewContext(context.Background(), data, side, nativeStill)
+}
+
+func decodePreviewContext(ctx context.Context, data []byte, side int, nativeStill *bool) *image.NRGBA {
+	if ctx.Err() != nil || len(data) == 0 || len(data) > maxViewerBytes {
 		return nil
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width < 1 || cfg.Width > previewMaxDim || cfg.Height < 1 || cfg.Height > previewMaxDim || int64(cfg.Width)*int64(cfg.Height) > previewMaxPixels {
+	if err != nil || cfg.Width < 1 || cfg.Width > maxViewerDim || cfg.Height < 1 || cfg.Height > maxViewerDim || int64(cfg.Width)*int64(cfg.Height) > maxViewerPixels {
 		return nil
 	}
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil
+	animated := isAnimatedPhotoWebP(data)
+	large := cfg.Width > previewMaxDim || cfg.Height > previewMaxDim || int64(cfg.Width)*int64(cfg.Height) > previewMaxPixels || len(data) > previewMaxBytes && !animated
+	if large {
+		if !largeStillHeader(data) || (format != "jpeg" && format != "png" && format != "webp") {
+			return nil
+		}
+		select {
+		case largePreviewSlot <- struct{}{}:
+			defer func() { <-largePreviewSlot }()
+		case <-ctx.Done():
+			return nil
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+	var src image.Image
+	if animated {
+		poster := photoWebPPoster(data)
+		if poster == nil {
+			return nil
+		}
+		src = poster
+	} else {
+		src, _, err = image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return nil
+		}
 	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
-	if w < 1 || h < 1 || w > previewMaxDim || h > previewMaxDim || int64(w)*int64(h) > previewMaxPixels {
+	if ctx.Err() != nil || w != cfg.Width || h != cfg.Height {
 		return nil
 	}
 	maxSide := previewMaxOutDim
@@ -946,9 +985,12 @@ func decodePreviewSized(data []byte, side int, nativeStill *bool) *image.NRGBA {
 	}
 	scale := min(1.0, float64(maxSide)/float64(max(w, h)), math.Sqrt(float64(previewMaxOutPixels)/float64(w*h)))
 	if nativeStill != nil {
-		*nativeStill = scale == 1 && (format == "jpeg" || format == "png")
+		*nativeStill = scale == 1 && (format == "jpeg" || format == "png" || format == "webp" && !animated)
 	}
 	w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+	if large && scale < 1 {
+		return scalePhonePreview(src, w, h)
+	}
 	return scaleImageHighQuality(src, b, w, h)
 }
 
@@ -1164,7 +1206,7 @@ func (a *avatarCache) clear() {
 		typ = 7
 	}
 	for k := range textures {
-		if k.typ == typ {
+		if k.typ == typ || a.media && k.typ == inlinePhotoTexType {
 			destroyTextureKey(k)
 		}
 	}

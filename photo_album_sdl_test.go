@@ -317,6 +317,14 @@ func TestPhotoActiveChildPaintUsesIndependentClock(t *testing.T) {
 }
 
 func TestPhotoFallbackFlagAndNestedSources(t *testing.T) {
+	rawParams := syntheticCard(model.MsgTypePhoto, `{"href":"https://photo.zadn.vn/normal.png","params":"https://photo.zadn.vn/original.png"}`).Card()
+	if rawParams.HDURL != "https://photo.zadn.vn/original.png" || rawParams.URL != "https://photo.zadn.vn/normal.png" {
+		t.Fatal("direct media link in params did not survive import")
+	}
+	grouped := syntheticCard(inbox.MsgTypePhotoGroup, `{"items":[{"href":"https://photo.zadn.vn/normal.png","params":"https://photo.zadn.vn/original.png"},{"href":"https://photo.zadn.vn/another.png","params":"file:///unsafe"}]}`).Card()
+	if len(grouped.Items) != 2 || grouped.Items[0].HDURL != rawParams.HDURL || grouped.Items[1].HDURL != "" {
+		t.Fatal("album ignored a direct HD link or accepted a local URL from a message")
+	}
 	m := syntheticCard(model.MsgTypePhoto, `{"hd":1,"href":"https://photo.zadn.vn/standard.png","params":{"hdUrl":"https://photo.zadn.vn/full.png"}}`)
 	c := m.Card()
 	if c.HDURL != "https://photo.zadn.vn/full.png" || c.URL != "https://photo.zadn.vn/standard.png" {

@@ -2240,33 +2240,25 @@ func rpMediaThumbURL(m inbox.Message) string {
 }
 
 func libraryTilePreview(m inbox.Message, thumb string, size int) *tex {
-	if previews == nil {
+	if previews == nil || size < 1 {
 		return nil
 	}
-	side := albumPreviewSide(size, size)
-	// The thumbnail can expire separately from the other renditions. Use an
-	// already displayed chat photo without issuing another HTTP request.
 	c := m.Card()
 	if c.Type == model.MsgTypeVideo {
 		thumb = videoPosterURL(thumb, c.URL, c.HDURL)
 	}
 	if c.Type != model.MsgTypePhoto && c.Type != inbox.MsgTypeDoodle {
-		c.URL, c.HDURL = "", ""
-	}
-	if tx, _, n := previews.cachedTile([3]string{thumb, c.URL, c.HDURL}, side); tx != nil {
-		if n >= size || c.Type == model.MsgTypeVideo {
+		// Never use the linked page or video stream as an image fallback.
+		if !mediaURL(thumb) {
+			return nil
+		}
+		side := albumPreviewSide(size, size)
+		if tx := previews.displayPreview(thumb, side, false); tx != nil {
 			return tx
 		}
-		c.Thumbnail = thumb
-		tx, _, _ = resolvePhotoPreview(c, side)
-		return tx
-	}
-	if mediaURL(thumb) && !previewFailed(thumb) {
 		return previews.displayPreview(thumb, side, true)
 	}
-	c.Thumbnail = thumb
-	tx, _, _ := resolvePhotoPreview(c, side)
-	return tx
+	return previews.squarePhotoTile([3]string{thumb, c.URL, c.HDURL}, size, c.Width, c.Height)
 }
 
 func rpOpenMediaMessage(m inbox.Message) {
@@ -2342,7 +2334,7 @@ func rpDownloadMediaItem(m inbox.Message) {
 		if err != nil {
 			return "", nil, err
 		}
-		path, err := safeDownloadAttachment(ctx, http.DefaultClient, dir, name, dlURL, maxDownloadBytes, c.Checksum, nil)
+		path, err := downloadMediaFile(ctx, http.DefaultClient, dir, name, dlURL, c.Type, c.Checksum, nil)
 		if err != nil {
 			return "", nil, err
 		}
@@ -3052,6 +3044,8 @@ func (rp *rightPanelState) drawMediaTile(tx, ty, sz int, m inbox.Message, multi,
 			if api.RenderCopy != nil && renderer != 0 {
 				check(api.RenderCopy(renderer, t.id, &src, &dst))
 			}
+		} else if ph := pendingPhotoPlaceholder(m.Card()); ph != nil {
+			drawRoundedTex(ph, tx, ty, sz, sz, pcMediaThumbR, pcMediaThumbR, pcMediaThumbR, pcMediaThumbR, true)
 		} else {
 			rpIco("chatbar-photo", tx+sz/2, ty+sz/2, 22, p.sub)
 		}

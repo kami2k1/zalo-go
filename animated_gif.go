@@ -33,6 +33,7 @@ type photoResult struct {
 
 type gifPlayer struct {
 	frames          *gif.GIF
+	webp            *webpAnimDecoded
 	canvas, restore *image.NRGBA
 	frame, cycles   int
 	next            time.Time
@@ -161,6 +162,9 @@ func newGIFPlayerFromGIF(g *gif.GIF, now time.Time) *gifPlayer {
 }
 
 func loadPhotoResult(data []byte) photoResult {
+	if isAnimatedPhotoWebP(data) {
+		return loadViewerWebP(data)
+	}
 	if playableGIF(data) {
 		if g, e := gif.DecodeAll(bytes.NewReader(data)); e == nil && len(g.Image) > 1 {
 			if a := newGIFPlayerFromGIF(g, time.Now()); a != nil {
@@ -176,6 +180,11 @@ func (a *gifPlayer) computeBytes() int64 {
 		return 0
 	}
 	var total int64
+	if a.webp != nil {
+		for _, frame := range a.webp.frames {
+			total += int64(len(frame.img.Pix))
+		}
+	}
 	if a.frames != nil {
 		for _, img := range a.frames.Image {
 			if img != nil {
@@ -210,6 +219,9 @@ func (a *gifPlayer) frameIndex() int {
 }
 
 func (a *gifPlayer) frameCount() int {
+	if a != nil && a.webp != nil {
+		return len(a.webp.frames)
+	}
 	if a == nil || a.frames == nil {
 		return 0
 	}
@@ -263,6 +275,8 @@ func (a *gifPlayer) setVisible(visible bool, now time.Time) {
 		if a.remaining > 0 {
 			a.next = now.Add(a.remaining)
 			a.remaining = 0
+		} else if a.webp != nil {
+			a.next = now.Add(a.webp.frames[a.frame].duration)
 		} else {
 			a.next = now.Add(gifFrameDelay(a.frames, a.frame))
 		}
@@ -270,7 +284,7 @@ func (a *gifPlayer) setVisible(visible bool, now time.Time) {
 }
 
 func (a *gifPlayer) advance(now time.Time) bool {
-	if a == nil || a.frames == nil || len(a.frames.Image) == 0 || a.canvas == nil {
+	if a == nil || a.frameCount() == 0 || a.canvas == nil {
 		return false
 	}
 	if a.paused || a.ended || a.hidden {
@@ -278,6 +292,9 @@ func (a *gifPlayer) advance(now time.Time) bool {
 	}
 	if !a.next.IsZero() && now.Before(a.next) {
 		return false
+	}
+	if a.webp != nil {
+		return a.advanceWebP(now)
 	}
 	g := a.frames
 	j := a.frame + 1

@@ -593,7 +593,8 @@ func runLive(c *zalo.Client) {
 		clearScaledTextures()
 		debug.FreeOSMemory()
 
-		sessionCtx, sessionCancel := context.WithCancel(rootCtx)
+		clear(viewerSavedPaths)
+		sessionCtx, sessionCancel := context.WithCancel(withSavedPhotoSession(rootCtx))
 		restoreMainWindowBounds(nil)
 		api.SetWindowTitle(win, "Zalo")
 
@@ -796,6 +797,7 @@ func runLive(c *zalo.Client) {
 		}
 		_ = s.Close()
 		resetThreadPolicies()
+		clear(viewerSavedPaths)
 		online = nil
 
 		if forgetLocal {

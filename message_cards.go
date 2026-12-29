@@ -1845,6 +1845,9 @@ func syntheticItemMessage(parent inbox.Message, item inbox.Card, idx int) inbox.
 	if item.DurationMS > 0 {
 		rawMap["duration"] = item.DurationMS
 	}
+	if item.PreviewThumb != "" {
+		rawMap["previewThumb"] = item.PreviewThumb
+	}
 	raw, _ := json.Marshal(rawMap)
 	ex := (inbox.Extra{Version: 1, Type: item.Type, Payload: raw, URL: item.URL}).Encode()
 	return inbox.Message{
@@ -2516,6 +2519,9 @@ func (v *cardView) drawPhoto(x, y, w int, cp cardPalette) {
 			center(x+w/2, y+mh/2+37, 12, "Thử lại", cp.accent, 1)
 			recordCardHit(cardSubHit{x: x + w/2 - 36, y: y + mh/2 + 26, w: 72, h: 22, msg: v.msg, action: "media_retry"})
 		}
+	} else if thumb := pendingPhotoPlaceholder(v.card); thumb != nil {
+		drawPhotoPreview(thumb, x, y, w, mh, imgR, imgR, br, bl, photoUseCoverFit(thumb.w, thumb.h, w, mh))
+		drawMediaLoadingRing(x+w/2, y+mh/2, 12, cp.accent)
 	} else {
 		drawMediaLoadingRing(x+w/2, y+mh/2-8, 12, cp.accent)
 		center(x+w/2, y+mh/2+18, 12, "Đang tải ảnh…", cp.sub, 0)
@@ -2671,6 +2677,11 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 				index:  t.index,
 			})
 			continue
+		} else if thumb := pendingPhotoPlaceholder(t.card); thumb != nil {
+			drawPhotoPreview(thumb, tx, ty, t.w, t.h, t.rTL, t.rTR, t.rBR, t.rBL, !t.contain)
+			if t.loading {
+				drawMediaLoadingRing(tx+t.w/2, ty+t.h/2, min(10, min(t.w, t.h)/5), cp.accent)
+			}
 		} else if t.loading {
 			drawMediaLoadingRing(tx+t.w/2, ty+t.h/2, min(10, min(t.w, t.h)/5), cp.accent)
 		}
@@ -2768,6 +2779,8 @@ func (v *cardView) drawVideo(x, y, w int, cp cardPalette) {
 	}
 	if v.preview != nil {
 		drawPreviewRounded(v.preview, x, y, w, mh, vidR, vidR, br, bl, true)
+	} else if thumb := pendingPhotoPlaceholder(v.card); thumb != nil && v.state != cardStateError {
+		drawPreviewRounded(thumb, x, y, w, mh, vidR, vidR, br, bl, true)
 	} else {
 		box(x, y, w, mh, vidR, 0x1b2430)
 	}
@@ -3843,7 +3856,7 @@ func startFileCardDownload(m inbox.Message, c inbox.Card) bool {
 				wakeUI()
 			}
 		}
-		path, err := safeDownloadAttachment(ctx, http.DefaultClient, dlDir, name, link, maxDownloadBytes, expectedMD5, onProgress)
+		path, err := downloadMediaFile(ctx, http.DefaultClient, dlDir, name, link, c.Type, expectedMD5, onProgress)
 		fileCardMu.Lock()
 		if err != nil {
 			if ctx.Err() != nil {

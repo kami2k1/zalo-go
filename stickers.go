@@ -911,9 +911,35 @@ func clampWebPFrameDuration(ms int) time.Duration {
 // (canvas dimensions, ANIM background/loop, frame x/y offsets, alpha blending,
 // disposal method, and per-frame durations) into composited RGBA frames.
 func decodeAnimatedWebP(data []byte) (*webpAnimDecoded, bool) {
-	if len(data) < 20 || len(data) > stickerMaxDecodeBytes || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+	return decodeWebPFrames(data, stickerWebP)
+}
+
+type webPDecodeMode uint8
+
+const (
+	stickerWebP webPDecodeMode = iota
+	photoPosterWebP
+	photoAnimationWebP
+)
+
+func decodeWebPFrames(data []byte, mode webPDecodeMode) (*webpAnimDecoded, bool) {
+	inputLimit, dimLimit, pixelLimit := stickerMaxDecodeBytes, webpAnimMaxDim, stickerMaxPixels
+	if mode != stickerWebP {
+		inputLimit = maxViewerBytes
+	}
+	if mode == photoPosterWebP {
+		// Keep one frame at the ordinary static photo limits, even if the
+		// complete animation would exceed the playback budget.
+		dimLimit, pixelLimit = previewMaxDim, previewMaxPixels
+	}
+	if len(data) < 20 || len(data) > inputLimit || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
 		return nil, false
 	}
+	end := int64(binary.LittleEndian.Uint32(data[4:8])) + 8
+	if end < 20 || end > int64(len(data)) {
+		return nil, false
+	}
+	data = data[:end]
 	type rawANMF struct {
 		x, y, w, h int
 		durMS      int
@@ -926,6 +952,7 @@ func decodeAnimatedWebP(data []byte) (*webpAnimDecoded, bool) {
 	var anmfs []rawANMF
 
 	off := 12
+scan:
 	for off+8 <= len(data) {
 		fourCC := string(data[off : off+4])
 		chunkSz := int(binary.LittleEndian.Uint32(data[off+4 : off+8]))
@@ -950,6 +977,9 @@ func decodeAnimatedWebP(data []byte) (*webpAnimDecoded, bool) {
 				return nil, false
 			}
 			if len(anmfs) >= webpAnimMaxFrames {
+				if mode == photoAnimationWebP {
+					return nil, false
+				}
 				continue
 			}
 			fx := readU24LE(payload[0:3]) * 2
@@ -958,7 +988,7 @@ func decodeAnimatedWebP(data []byte) (*webpAnimDecoded, bool) {
 			fh := readU24LE(payload[9:12]) + 1
 			durMS := readU24LE(payload[12:15])
 			flags := payload[15]
-			if fw < 1 || fh < 1 || fw > webpAnimMaxDim || fh > webpAnimMaxDim || int64(fw)*int64(fh) > stickerMaxPixels {
+			if fw < 1 || fh < 1 || fw > dimLimit || fh > dimLimit || int64(fw)*int64(fh) > int64(pixelLimit) {
 				return nil, false
 			}
 			anmfs = append(anmfs, rawANMF{
@@ -971,6 +1001,9 @@ func decodeAnimatedWebP(data []byte) (*webpAnimDecoded, bool) {
 				disposeBg: (flags & 0x01) != 0,
 				sub:       payload[16:],
 			})
+			if mode == photoPosterWebP {
+				break scan
+			}
 		}
 	}
 	if len(anmfs) == 0 {
@@ -982,33 +1015,46 @@ func decodeAnimatedWebP(data []byte) (*webpAnimDecoded, bool) {
 			canvasH = max(canvasH, f.y+f.h)
 		}
 	}
-	if canvasW < 1 || canvasH < 1 || canvasW > webpAnimMaxDim || canvasH > webpAnimMaxDim || int64(canvasW)*int64(canvasH) > stickerMaxPixels {
+	if canvasW < 1 || canvasH < 1 || canvasW > dimLimit || canvasH > dimLimit || int64(canvasW)*int64(canvasH) > int64(pixelLimit) {
+		return nil, false
+	}
+	if mode == photoAnimationWebP && int64(canvasW)*int64(canvasH)*int64(len(anmfs)) > webpAnimMaxTotalPixels {
 		return nil, false
 	}
 	canvas := image.NewNRGBA(image.Rect(0, 0, canvasW, canvasH))
 	frames := make([]webpAnimFrame, 0, len(anmfs))
 	var totalPixels int64
 	for _, af := range anmfs {
+		if af.x+af.w > canvasW || af.y+af.h > canvasH {
+			return nil, false
+		}
 		totalPixels += int64(canvasW) * int64(canvasH)
 		if totalPixels > webpAnimMaxTotalPixels {
 			break
 		}
 		single, ok := wrapANMFSubChunkAsWebP(af.sub, af.w, af.h)
 		if !ok {
-			if len(frames) == 0 {
+			if len(frames) == 0 || mode == photoAnimationWebP {
 				return nil, false
 			}
 			break
 		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(single))
+		if err != nil || cfg.Width != af.w || cfg.Height != af.h {
+			return nil, false
+		}
 		decoded, _, err := image.Decode(bytes.NewReader(single))
 		if err != nil {
-			if len(frames) == 0 {
+			if len(frames) == 0 || mode == photoAnimationWebP {
 				return nil, false
 			}
 			break
 		}
 		frImg := toNRGBA(decoded)
 		if frImg == nil {
+			if mode == photoAnimationWebP {
+				return nil, false
+			}
 			continue
 		}
 		dstRect := image.Rect(af.x, af.y, af.x+frImg.Bounds().Dx(), af.y+frImg.Bounds().Dy()).Intersect(canvas.Bounds())
@@ -1019,6 +1065,9 @@ func decodeAnimatedWebP(data []byte) (*webpAnimDecoded, bool) {
 				srcPt := image.Pt(dstRect.Min.X-af.x, dstRect.Min.Y-af.y)
 				draw.Draw(canvas, dstRect, frImg, srcPt, draw.Src)
 			}
+		}
+		if mode == photoPosterWebP {
+			return &webpAnimDecoded{w: canvasW, h: canvasH, frames: []webpAnimFrame{{img: canvas}}}, true
 		}
 		frames = append(frames, webpAnimFrame{
 			img:      cloneNRGBA(canvas),

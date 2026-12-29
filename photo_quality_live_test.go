@@ -28,6 +28,12 @@ func TestLivePhotoQualityReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal("invalid local time")
 	}
+	a, id := readOnlyPhotoThread(t, name)
+	inspectOutgoingPhoto(t, a, id, target)
+}
+
+func readOnlyPhotoThread(t *testing.T, name string) (*archive, model.ID) {
+	t.Helper()
 	cfg, err := readOnlySavedConfig()
 	if err != nil {
 		t.Fatal("no app configuration")
@@ -36,7 +42,7 @@ func TestLivePhotoQualityReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal("no saved application session")
 	}
-	defer c.Close()
+	t.Cleanup(func() { c.Close() })
 	a := openReadProbeArchive(t, c, cfg)
 	var threads []storedThread
 	if a.readSetting(directoryKey, &threads) != nil {
@@ -54,6 +60,11 @@ func TestLivePhotoQualityReadOnly(t *testing.T) {
 	if id == "" {
 		t.Fatal("conversation not present in saved directory")
 	}
+	return a, id
+}
+
+func inspectOutgoingPhoto(t *testing.T, a *archive, id model.ID, target time.Time) {
+	t.Helper()
 	var edge, photo inbox.Message
 	for i := 0; i < 64; i++ {
 		page, e := a.page(t.Context(), id, edge)
@@ -96,12 +107,14 @@ func TestLivePhotoQualityReadOnly(t *testing.T) {
 			t.Logf("%s not available", item.role)
 			continue
 		}
-		if seen[item.link] {
+		link := photoCompatibilityURL(item.link)
+		if seen[link] {
+			selected[item.link] = selected[link]
 			continue
 		}
-		seen[item.link] = true
-		selected[item.link] = nil
-		req, e := http.NewRequestWithContext(ctx, http.MethodGet, item.link, nil)
+		seen[link] = true
+		selected[item.link], selected[link] = nil, nil
+		req, e := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 		if e != nil {
 			t.Fatal("invalid CDN request")
 		}
@@ -110,7 +123,7 @@ func TestLivePhotoQualityReadOnly(t *testing.T) {
 			t.Logf("%s request failed", item.role)
 			continue
 		}
-		data, e := io.ReadAll(io.LimitReader(res.Body, previewMaxBytes+1))
+		data, e := io.ReadAll(io.LimitReader(res.Body, maxViewerBytes+1))
 		res.Body.Close()
 		if e != nil || res.StatusCode != http.StatusOK {
 			t.Logf("%s HTTP=%d", item.role, res.StatusCode)
@@ -122,8 +135,8 @@ func TestLivePhotoQualityReadOnly(t *testing.T) {
 			continue
 		}
 		pw, ph := 0, 0
-		if len(data) <= previewMaxBytes {
-			selected[item.link] = data
+		if len(data) <= maxViewerBytes {
+			selected[item.link], selected[link] = data, data
 		}
 		if im := decodePreview(data); im != nil {
 			pw, ph = im.Rect.Dx(), im.Rect.Dy()

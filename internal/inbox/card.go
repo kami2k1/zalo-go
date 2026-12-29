@@ -284,6 +284,7 @@ type Card struct {
 	Title, Description, Action                       string
 	Caption                                          string
 	URL, Thumbnail, HDURL, AnimURL                   string
+	PreviewThumb                                     string // tiny inline placeholder, never a download URL
 	FileName, MIME, FileExt, Checksum                string
 	Domain                                           string
 	Width, Height                                    int
@@ -584,6 +585,15 @@ func (x Extra) QuoteInfo() *QuoteInfo {
 
 func (m Message) Card() Card { x := m.Details(); return x.Card(m) }
 
+// PC's inline JPEG scan is deliberately small. Keep this distinct from
+// Thumbnail, which is a remote URL and may also be used for retries.
+func inlinePhotoThumb(s string) string {
+	if len(s) > 400 || strings.ContainsAny(s, ":?#") {
+		return ""
+	}
+	return s
+}
+
 // Some phone and desktop payloads use hd=1 as a flag and put the actual
 // URL in hdUrl or inside params. An older archive may also have stored the
 // HD URL as Extra.URL. Preserve the separate standard rendition for fallback.
@@ -601,7 +611,9 @@ func photoSources(current string, objects ...map[string]json.RawMessage) (string
 		}
 		return ""
 	}
-	hd := urlFor("", "hd", "hdUrl", "hd_url", "oriUrl", "originalUrl")
+	// The PC downloader also accepts a direct HTTPS URL in params. Other
+	// payloads carry a JSON object (or its string encoding) in the same field.
+	hd := urlFor("", "hd", "hdUrl", "hd_url", "params", "oriUrl", "originalUrl")
 	if current == hd || !strings.HasPrefix(current, "https://") {
 		if standard := urlFor(hd, "normalUrl", "href", "url", "oriUrl"); standard != "" {
 			current = standard
@@ -680,6 +692,9 @@ func (x Extra) Card(m Message) Card {
 	}
 	if c.Type == model.MsgTypePhoto || c.Type == MsgTypeDoodle {
 		c.URL, c.HDURL = photoSources(c.URL, a, p, z)
+	}
+	if !m.Expired && !m.DeletedForMe && (c.Type == model.MsgTypePhoto || c.Type == MsgTypeDoodle || c.Type == model.MsgTypeVideo) {
+		c.PreviewThumb = inlinePhotoThumb(text("previewThumb", "preview_thumb"))
 	}
 	c.AnimURL = text("stickerWebpUrl", "stickerSpriteUrl", "stickerGifUrl", "animUrl", "webpUrl", "gifUrl")
 	c.FileName = text("fileName", "filename", "file_name", "title")
@@ -1072,19 +1087,20 @@ func parsePhotoGroupItems(a, p map[string]json.RawMessage) []Card {
 			source, hd = photoSources(source, obj, subP)
 		}
 		out = append(out, Card{
-			Type:       itemType,
-			URL:        source,
-			HDURL:      hd,
-			Thumbnail:  get("thumb", "thumbUrl", "thumbnail", "poster"),
-			Caption:    get("caption", "title", "description"),
-			Width:      int(num("width", "w")),
-			Height:     int(num("height", "h")),
-			DurationMS: durMS,
-			Size:       num("fileSize", "totalSize", "size", "fSize"),
-			AlbumID:    extractAlbumID(obj, subP),
-			AlbumIndex: idx,
-			AlbumTotal: len(rawItems),
-			IsAlbum:    true,
+			Type:         itemType,
+			URL:          source,
+			HDURL:        hd,
+			Thumbnail:    get("thumb", "thumbUrl", "thumbnail", "poster"),
+			PreviewThumb: inlinePhotoThumb(get("previewThumb", "preview_thumb")),
+			Caption:      get("caption", "title", "description"),
+			Width:        int(num("width", "w")),
+			Height:       int(num("height", "h")),
+			DurationMS:   durMS,
+			Size:         num("fileSize", "totalSize", "size", "fSize"),
+			AlbumID:      extractAlbumID(obj, subP),
+			AlbumIndex:   idx,
+			AlbumTotal:   len(rawItems),
+			IsAlbum:      true,
 		})
 	}
 	return out

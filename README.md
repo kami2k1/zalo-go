@@ -140,6 +140,7 @@ Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc 
 ## Ảnh, video, ghi âm và cuộc gọi
 
 - Bấm ảnh để mở trên nền tối. Dùng con lăn hoặc phím cộng và trừ để thu phóng, kéo ảnh để di chuyển, phím R để xoay, phím 0 để đặt lại. Hai phím mũi tên trái và phải chuyển ảnh trên trang. Esc đóng ảnh. Giới hạn nạp ảnh đầy đủ là 16 MiB và 24 triệu điểm ảnh.
+- Khi xem album, các ô trong vùng nhìn thấy được ưu tiên tải. Nếu tải HD lỗi, ảnh đang xem vẫn được giữ lại. Ảnh đã bấm lưu có thể mở lại trong cùng phiên khi tệp còn nguyên. Việc đồng bộ xong tin nhắn không bảo đảm máy chủ còn lưu mọi tệp ảnh cũ. Xem [kiểm tra ảnh và album](docs/MEDIA-REGRESSIONS.md).
 - Chọn tối đa 20 tệp, mỗi tệp tối đa 8 MiB. Bấm từng mục để đổi thứ tự, loại bỏ, xem ảnh hoặc MP4, thêm chú thích hoặc chuyển sang gửi dưới dạng tệp. Các mục được gửi lần lượt sau khi xác nhận. Bấm Dừng để kết thúc sau tệp hiện tại. Nếu bị gián đoạn, kiểm tra tin đã gửi trước khi thử lại các mục còn lại.
 - Ctrl+V trong ô soạn ưu tiên văn bản. Có thể dán ảnh để xem trước, thêm chú thích rồi xác nhận gửi. Windows còn hỗ trợ dán tệp từ Explorer. Trên Linux, dán ảnh PNG cần wl-paste trên Wayland hoặc xclip trên X11.
 - Bấm micrô trên thanh soạn để ghi âm tối đa 60 giây. Nghe lại hoặc hủy trước khi gửi. Tệp thoại và video tối đa 64 MiB có thể phát trong ứng dụng, tùy định dạng. Phím cách để tạm dừng hoặc tiếp tục, M để tắt hoặc bật âm, Esc để quay lại. MP4 phân mảnh hoặc dùng codec đặc biệt có thể không phát được.

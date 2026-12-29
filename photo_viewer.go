@@ -70,6 +70,7 @@ var (
 type viewerFetchResult struct {
 	photoResult
 	err     error
+	status  int
 	expired bool
 	tooBig  bool
 	hd      bool
@@ -273,6 +274,7 @@ type photoViewer struct {
 	railThumbs       map[string]*tex
 	railThumbOrder   []string
 	railThumbPending map[string]bool
+	railThumbFailed  map[string]bool
 	railThumbCtx     context.Context
 	railThumbCancel  context.CancelFunc
 	railThumbCh      chan viewerThumbResult
@@ -400,6 +402,7 @@ func (v *photoViewer) cleanupResources() {
 	v.texRenderer = 0
 	v.railThumbOrder = nil
 	v.railThumbPending = nil
+	v.railThumbFailed = nil
 	if v.lastPixels != nil {
 		clear(v.lastPixels.Pix)
 		v.lastPixels = nil
@@ -771,16 +774,22 @@ func (v *photoViewer) startFetch() {
 	if v.isVideo() && previews != nil && previews.want != nil {
 		return
 	}
-	if online == nil || online.wg == nil || online.ctx == nil {
-		return
-	}
 	link := v.entry.fetchURL(v.hdMode)
 	if !mediaURL(link) {
+		if !v.isVideo() {
+			v.fetchFailed(viewerFetchResult{err: errAttachmentHostBlocked})
+		}
 		return
 	}
 	wantHD := v.hdMode && mediaURL(v.entry.hdURL) && link == v.entry.hdURL
 	standard := v.entry.stdURL
 	if v.useNativePreview(link, wantHD) {
+		return
+	}
+	if online == nil || online.wg == nil || online.ctx == nil {
+		if !v.isVideo() {
+			v.fetchFailed(viewerFetchResult{})
+		}
 		return
 	}
 	if previews != nil && previews.pending[link] != 0 && !v.isVideo() {
@@ -796,16 +805,24 @@ func (v *photoViewer) startFetch() {
 	ctx, stop := context.WithTimeout(online.ctx, 25*time.Second)
 	ch := make(chan viewerFetchResult, 1)
 	v.cancel, v.pending = stop, ch
+	client := http.DefaultClient
+	fallback := v.full == nil && wantHD && mediaURL(standard) && photoCompatibilityURL(standard) != photoCompatibilityURL(link)
 	online.wg.Go(func() {
 		defer stop()
-		res := fetchViewerPhoto(ctx, http.DefaultClient, link, wantHD)
-		if res.pixels == nil && wantHD && ctx.Err() == nil && standard != link && mediaURL(standard) {
-			// HD and standard links may expire independently.
-			res = fetchViewerPhoto(ctx, http.DefaultClient, standard, false)
+		res := fetchViewerPhoto(ctx, client, link, wantHD)
+		if res.pixels == nil && fallback && ctx.Err() == nil {
+			// A missing standard rendition does not make a transient HD
+			// failure permanent. Keep the existing photo on a mode change.
+			alt := fetchViewerPhoto(ctx, client, standard, false)
+			if alt.pixels != nil || !alt.expired || res.expired {
+				res = alt
+			}
 		}
-		if ctx.Err() == nil {
-			ch <- res
+		if err := ctx.Err(); err != nil {
+			res = viewerFetchResult{hd: wantHD, err: err}
 		}
+		// One buffered result per attempt, including an expired deadline.
+		ch <- res
 		close(ch)
 		wakeUI()
 	})
@@ -813,16 +830,30 @@ func (v *photoViewer) startFetch() {
 
 func fetchViewerPhoto(ctx context.Context, client *http.Client, link string, hd bool) viewerFetchResult {
 	res := viewerFetchResult{hd: hd}
+	link = photoCompatibilityURL(link)
+	if cache := sessionPhotos(ctx); cache != nil {
+		if data := cache.load(ctx, link); len(data) > 0 {
+			if photo := loadPhotoResult(data); photo.pixels != nil {
+				res.photoResult = photo
+				return res
+			}
+		}
+	}
 	body, status, err := openSafeMediaStream(ctx, client, link, maxViewerBytes)
+	res.status = status
 	if err != nil {
 		res.err = err
-		res.expired = status == http.StatusForbidden || status == http.StatusNotFound || status == http.StatusGone
+		res.expired = status == http.StatusGone
 		res.tooBig = errors.Is(err, errAttachmentTooLarge)
 		return res
 	}
 	defer body.Close()
 	raw, err := io.ReadAll(io.LimitReader(body, maxViewerBytes+1))
-	if err != nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		res.err = ctx.Err()
+		return res
+	}
+	if err != nil {
 		res.err = err
 		return res
 	}
@@ -857,6 +888,9 @@ func decodeViewerImage(data []byte) *image.NRGBA {
 	if len(data) == 0 || len(data) > maxViewerBytes {
 		return nil
 	}
+	if isAnimatedPhotoWebP(data) {
+		return photoWebPPoster(data)
+	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxViewerDim || cfg.Height > maxViewerDim || int64(cfg.Width)*int64(cfg.Height) > maxViewerPixels {
 		return nil
@@ -878,7 +912,6 @@ func (v *photoViewer) setPixels(im *image.NRGBA) {
 		v.failed = true
 		return
 	}
-	v.lastPixels = im
 	if renderer == 0 {
 		v.failed = true
 		return
@@ -910,6 +943,7 @@ func (v *photoViewer) setPixels(im *image.NRGBA) {
 		ck = "ptv-full:" + v.link
 	}
 	v.full = &tex{id: id, w: w, h: h, src: rr(0, 0, w, h), srcNRGBA: im, cacheKey: ck}
+	v.lastPixels = im
 	v.texRenderer = renderer
 	v.failed = false
 }
@@ -976,6 +1010,16 @@ func currentPhoto() *photoViewer {
 	return viewer
 }
 
+// The main request owns both the selected source and its automatic fallback.
+// An unrelated thumbnail may load while it runs, but drawing the stage or rail
+// must never turn a failed download into a new request.
+func (v *photoViewer) ownsPhotoLoad(link string) bool {
+	if link == "" || (v.pending == nil && v.waitPreview == "" && !v.failed) {
+		return false
+	}
+	return link == v.entry.fetchURL(v.hdMode) || (v.hdMode && link == v.entry.stdURL)
+}
+
 // The rail must not launch a second set of full-size downloads. Reuse an
 // available frame first, then ask one loader for just the thumbnail.
 func (v *photoViewer) railPreview(e photoEntry) *tex {
@@ -1004,11 +1048,11 @@ func (v *photoViewer) railPreview(e photoEntry) *tex {
 		if v.full != nil && (v.texRenderer == 0 || v.texRenderer == renderer) {
 			return v.full
 		}
-		if (v.pending != nil || v.waitPreview != "") && first == v.entry.fetchURL(v.hdMode) {
+		if v.failed {
 			return nil
 		}
 	}
-	if first != "" {
+	if first != "" && !v.ownsPhotoLoad(first) {
 		v.enqueueRailThumb(first)
 	}
 	return nil
@@ -1025,7 +1069,7 @@ func (v *photoViewer) stagePreview() *tex {
 		}
 		// A poster already decoded for a tile is enough until the first
 		// video frame. Avoid upgrading a cached thumbnail by downloading it again.
-		if tx := previews.displayPreview(poster, 0, false); tx != nil || v.pending != nil {
+		if tx := previews.displayPreview(poster, 0, false); tx != nil || v.pending != nil || v.failed || previewFailed(poster) {
 			return tx
 		}
 		return previewTexture(poster)
@@ -1038,7 +1082,7 @@ func (v *photoViewer) stagePreview() *tex {
 			return tx
 		}
 	}
-	if (v.pending != nil || v.waitPreview != "") && v.link == v.entry.fetchURL(v.hdMode) {
+	if v.failed || v.ownsPhotoLoad(v.link) || previewFailed(v.link) {
 		return nil
 	}
 	return previewTexture(v.link)
@@ -1051,7 +1095,7 @@ func (v *photoViewer) enqueueRailThumb(link string) {
 	if v.railThumbs != nil && v.railThumbs[link] != nil {
 		return
 	}
-	if v.railThumbPending != nil && v.railThumbPending[link] {
+	if v.railThumbPending[link] || v.railThumbFailed[link] {
 		return
 	}
 	if previews != nil && previews.want != nil && viewerThumbFetchFn == nil {
@@ -1085,17 +1129,18 @@ func (v *photoViewer) enqueueRailThumb(link string) {
 		baseCtx = context.Background()
 	}
 	ch := v.railThumbCh
+	fetch, client := viewerThumbFetchFn, http.DefaultClient
 	run := func() {
 		ctx, stop := context.WithTimeout(baseCtx, 12*time.Second)
 		defer stop()
 		var im *image.NRGBA
-		if viewerThumbFetchFn != nil {
-			im = viewerThumbFetchFn(ctx, link)
+		if fetch != nil {
+			im = fetch(ctx, link)
 		} else {
-			im = fetchImage(ctx, http.DefaultClient, link, true)
+			im = fetchImage(ctx, client, link, true)
 		}
 		if ctx.Err() != nil {
-			return
+			im = nil
 		}
 		select {
 		case ch <- viewerThumbResult{key: link, im: im}:
@@ -1118,11 +1163,23 @@ func (v *photoViewer) collectRailThumbs() bool {
 	changed := false
 	for {
 		select {
-		case res := <-v.railThumbCh:
+		case res, ok := <-v.railThumbCh:
+			if !ok {
+				v.railThumbCh = nil
+				clear(v.railThumbPending)
+				return changed
+			}
 			if v.railThumbPending != nil {
 				delete(v.railThumbPending, res.key)
 			}
-			if res.im == nil || renderer == 0 {
+			if res.im == nil {
+				if v.railThumbFailed == nil {
+					v.railThumbFailed = make(map[string]bool)
+				}
+				v.railThumbFailed[res.key] = true
+				continue
+			}
+			if renderer == 0 {
 				continue
 			}
 			w, h := res.im.Rect.Dx(), res.im.Rect.Dy()
@@ -1254,6 +1311,43 @@ func pollPhoto() bool {
 	return pollPhotoLocked()
 }
 
+func (v *photoViewer) fetchFailed(res viewerFetchResult) {
+	// An unsuccessful resolution change must not hide the pixels, animation
+	// or zoom of the rendition that is still visible.
+	if v.full != nil {
+		v.hdMode = v.hdLoaded
+		v.failed, v.expired = false, false
+		v.errorMsg = "Không tải được ảnh HD"
+		if v.hdLoaded {
+			v.errorMsg = "Đang giữ ảnh HD"
+		}
+		return
+	}
+	v.failed, v.expired = true, res.expired
+	switch {
+	case res.expired:
+		v.errorMsg = "Ảnh đã hết hạn hoặc không còn trên máy chủ"
+	case res.tooBig:
+		v.errorMsg = "Ảnh vượt giới hạn an toàn (16 MiB / 24 MP)"
+	case errors.Is(res.err, context.DeadlineExceeded):
+		v.errorMsg = "Đã hết thời gian chờ tải ảnh. Vui lòng thử lại."
+	case errors.Is(res.err, context.Canceled):
+		v.errorMsg = "Tải ảnh bị gián đoạn. Vui lòng thử lại."
+	case errors.Is(res.err, errAttachmentHostBlocked):
+		v.errorMsg = "Không thể mở liên kết ảnh này."
+	case res.status == http.StatusForbidden:
+		v.errorMsg = "Máy chủ từ chối truy cập ảnh."
+	case res.status == http.StatusNotFound:
+		v.errorMsg = "Không tìm thấy ảnh trên máy chủ."
+	case res.status >= 500 || res.status == http.StatusTooManyRequests:
+		v.errorMsg = "Máy chủ tạm thời không có sẵn. Vui lòng thử lại."
+	case res.status == 0 && res.pixels == nil:
+		v.errorMsg = "Không tải được ảnh. Kiểm tra kết nối và thử lại."
+	default:
+		v.errorMsg = "Không mở được ảnh."
+	}
+}
+
 func pollPhotoLocked() bool {
 	if !photoOpen() {
 		if viewer != nil {
@@ -1305,10 +1399,10 @@ func pollPhotoLocked() bool {
 	}
 	if v.dlPending != nil {
 		select {
-		case dl := <-v.dlPending:
+		case dl, ok := <-v.dlPending:
 			v.dlPending = nil
 			v.dlCancel = nil
-			if dl.err != nil {
+			if !ok || dl.err != nil || dl.path == "" {
 				v.dlStatus = "Tải xuống thất bại"
 			} else {
 				v.dlStatus = "Đã lưu: " + filepath.Base(dl.path)
@@ -1326,27 +1420,23 @@ func pollPhotoLocked() bool {
 	}
 	if v.pending != nil {
 		select {
-		case res := <-v.pending:
+		case res, ok := <-v.pending:
 			v.pending = nil
 			v.cancel = nil
+			if !ok {
+				res.err = context.Canceled
+			}
 			if res.pixels != nil {
 				v.setPixels(res.pixels)
+			}
+			if res.pixels != nil && !v.failed {
 				v.animation = res.animation
 				v.hdLoaded = res.hd
 				v.hdMode = res.hd
 				v.expired = false
 				v.errorMsg = ""
 			} else {
-				v.failed = true
-				v.expired = res.expired
-				switch {
-				case res.expired:
-					v.errorMsg = "Ảnh đã hết hạn hoặc không còn trên máy chủ"
-				case res.tooBig:
-					v.errorMsg = "Ảnh vượt giới hạn an toàn (16 MiB / 24 MP)"
-				default:
-					v.errorMsg = "Không mở được ảnh"
-				}
+				v.fetchFailed(res)
 			}
 			return true
 		default:
@@ -1654,7 +1744,7 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 			wakeUI()
 			return
 		}
-		path, err := safeDownloadAttachment(ctx, http.DefaultClient, dir, name, link, maxDownloadBytes, c.Checksum, nil)
+		path, err := downloadMediaFile(ctx, http.DefaultClient, dir, name, link, c.Type, c.Checksum, nil)
 		ch <- viewerDownloadResult{key: key, path: path, err: err}
 		close(ch)
 		wakeUI()
@@ -2379,6 +2469,10 @@ func (v *photoViewer) draw() {
 	str(14, viewerHeaderH/2, 12, trim(idxLabel, max(80, W/3-20), 12, 0), viewerSubTextCol, 0)
 	center(W/2, viewerHeaderH/2, 13, trim(v.threadTitle(), max(120, W/3), 13, 1), white, 1)
 
+	stage := v.full
+	if stage == nil && v.link != "" && !v.isVideo() {
+		stage = v.stagePreview()
+	}
 	status := fmt.Sprintf("%d%%", v.zoom)
 	if v.isVideo() {
 		status = "Video"
@@ -2387,6 +2481,8 @@ func (v *photoViewer) draw() {
 		}
 	} else if v.dlStatus != "" {
 		status = v.dlStatus
+	} else if v.full != nil && v.errorMsg != "" {
+		status = v.errorMsg
 	} else if a := v.animation; a != nil {
 		if a.ended {
 			status = "Space · Phát lại"
@@ -2400,10 +2496,12 @@ func (v *photoViewer) draw() {
 	} else if v.hdLoaded {
 		status = fmt.Sprintf("HD · %d%%", v.zoom)
 	} else if v.failed {
-		if v.expired {
+		if stage != nil {
+			status = "Ảnh xem trước"
+		} else if v.expired {
 			status = "Đã hết hạn"
 		} else {
-			status = "Ảnh xem trước"
+			status = "Không tải được ảnh"
 		}
 	}
 	detached := photoViewerDetached()
@@ -2454,10 +2552,7 @@ func (v *photoViewer) draw() {
 	if v.isVideo() {
 		v.drawVideoStage(0, viewerHeaderH, cw, bodyH)
 	} else {
-		t := v.full
-		if t == nil && v.link != "" {
-			t = v.stagePreview()
-		}
+		t := stage
 		padW, padH := 96, 36
 		if cw < 320 {
 			padW = 24
@@ -2971,7 +3066,7 @@ func (v *photoViewer) click(x, y int, double bool) {
 	}
 
 	// Retry button on failure
-	if !v.isVideo() && v.full == nil && v.failed && !v.expired && online != nil && online.wg != nil {
+	if !v.isVideo() && v.full == nil && v.lastMediaRect.Empty() && v.failed && !v.expired && online != nil && online.wg != nil {
 		ry := viewerHeaderH + bodyH/2 + 34
 		if x >= cw/2-54 && x <= cw/2+54 && y >= ry && y <= ry+32 {
 			v.startFetch()

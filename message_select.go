@@ -1103,6 +1103,7 @@ func downloadSelectedMedia(items []inbox.Message, thread model.ID, started func(
 	}
 	type dlTask struct {
 		link, name, checksum string
+		kind                 model.MsgType
 	}
 	now := time.Now().UnixMilli()
 	blocked := blockSharingActive(thread)
@@ -1112,7 +1113,7 @@ func downloadSelectedMedia(items []inbox.Message, thread model.ID, started func(
 			continue
 		}
 		if link, name, sum, ok := selectionMediaTarget(m); ok {
-			tasks = append(tasks, dlTask{link: link, name: name, checksum: sum})
+			tasks = append(tasks, dlTask{link: link, name: name, checksum: sum, kind: messageKind(m)})
 		}
 	}
 	if len(tasks) == 0 {
@@ -1138,7 +1139,7 @@ func downloadSelectedMedia(items []inbox.Message, thread model.ID, started func(
 		var lastName string
 		for _, t := range tasks {
 			reqCtx, cancel := context.WithTimeout(baseCtx, 45*time.Second)
-			path, derr := safeDownloadAttachment(reqCtx, http.DefaultClient, dir, t.name, t.link, maxDownloadBytes, t.checksum, nil)
+			path, derr := downloadMediaFile(reqCtx, http.DefaultClient, dir, t.name, t.link, t.kind, t.checksum, nil)
 			cancel()
 			if derr == nil && path != "" {
 				done++

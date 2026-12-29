@@ -143,7 +143,9 @@ func Metadata(m model.Message) string {
 			x.Type = MsgTypeInfoChat
 		}
 		x.Payload, x.PayloadOmitted = messagePayload(m)
-		if m.MsgType == model.MsgTypePhoto && len(x.Payload) > 0 && len(m.Raw) > 0 && (bytes.Contains(m.Raw, []byte("extMsgProp")) || bytes.Contains(m.Raw, []byte("groupLayoutId")) || bytes.Contains(m.Raw, []byte("group_layout_id"))) {
+		if (m.MsgType == model.MsgTypePhoto || m.MsgType == MsgTypeDoodle || m.MsgType == model.MsgTypeVideo) && len(x.Payload) > 0 && len(m.Raw) > 0 &&
+			(bytes.Contains(m.Raw, []byte("extMsgProp")) || bytes.Contains(m.Raw, []byte("groupLayoutId")) || bytes.Contains(m.Raw, []byte("group_layout_id")) ||
+				bytes.Contains(m.Raw, []byte("previewThumb")) || bytes.Contains(m.Raw, []byte("preview_thumb"))) {
 			x.Payload = enrichPhotoAlbumFromRaw(x.Payload, m.Raw)
 		}
 	}
@@ -258,18 +260,24 @@ func enrichPhotoAlbumFromRaw(payload, raw json.RawMessage) json.RawMessage {
 		return payload
 	}
 	p := payloadObject(obj["params"])
-	if payloadText(obj, "groupLayoutId", "group_layout_id", "albumId", "album_id") != "" ||
-		payloadText(p, "groupLayoutId", "group_layout_id", "albumId", "album_id") != "" {
-		return payload
-	}
+	hasAlbum := payloadText(obj, "groupLayoutId", "group_layout_id", "albumId", "album_id") != "" ||
+		payloadText(p, "groupLayoutId", "group_layout_id", "albumId", "album_id") != ""
 	top := payloadObject(raw)
 	if top == nil {
 		return payload
 	}
 	changed := false
-	for _, key := range []string{"extMsgProp", "groupLayoutId", "group_layout_id", "isGroupLayout", "is_group_layout", "idInGroup", "id_in_group", "totalItemInGroup", "total_item_in_group"} {
-		if v, ok := top[key]; ok && len(v) > 0 && obj[key] == nil {
-			obj[key] = v
+	if !hasAlbum {
+		for _, key := range []string{"extMsgProp", "groupLayoutId", "group_layout_id", "isGroupLayout", "is_group_layout", "idInGroup", "id_in_group", "totalItemInGroup", "total_item_in_group"} {
+			if v, ok := top[key]; ok && len(v) > 0 && obj[key] == nil {
+				obj[key] = v
+				changed = true
+			}
+		}
+	}
+	if payloadText(obj, "previewThumb", "preview_thumb") == "" && payloadText(p, "previewThumb", "preview_thumb") == "" {
+		if thumb := inlinePhotoThumb(payloadText(top, "previewThumb", "preview_thumb")); thumb != "" {
+			obj["previewThumb"], _ = json.Marshal(thumb)
 			changed = true
 		}
 	}

@@ -118,25 +118,12 @@ func libraryServerType(tab int) int {
 }
 
 func libraryItemExpired(m inbox.Message, nowMS int64) bool {
-	if m.Recalled || m.Expire(nowMS) {
+	if m.Recalled || m.DeletedForMe || m.Expired || m.Expire(nowMS) {
 		return true
 	}
 	x := m.Details()
-	if len(x.Payload) > 0 {
-		var meta map[string]json.RawMessage
-		if json.Unmarshal(decodeObject(x.Payload), &meta) == nil {
-			for _, k := range []string{"expired", "is_expired", "isExpired"} {
-				v := strings.TrimSpace(string(meta[k]))
-				if v == "true" || v == "1" || v == `"1"` || v == `"true"` {
-					return true
-				}
-			}
-			for _, k := range []string{"expired_time", "expiredTime", "expireTime"} {
-				if ts := parseTimestampMS(meta[k]); ts > 0 && ts <= nowMS {
-					return true
-				}
-			}
-		}
+	if libraryMediaMarkedExpired(x.Payload, nowMS) {
+		return true
 	}
 	kind := libraryKind(m)
 	c := x.Card(m)
@@ -458,9 +445,13 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 			at = parseTimestampMS(obj["created_time"])
 		}
 
-		srcURL := mediaJSONString(obj, "src_url", "srcUrl", "href", "url", "oriUrl", "normalUrl", "fileUrl", "videoUrl")
-		hdURL := mediaJSONString(obj, "hd_url", "hdUrl", "oriUrl", "src_url")
-		thumbURL := mediaJSONString(obj, "thumb_url", "thumbUrl", "thumb", "previewThumb")
+		srcURL := mediaJSONString(obj, "src_url", "srcUrl", "href", "url", "normalUrl", "oriUrl", "fileUrl", "videoUrl")
+		hdURL := mediaJSONString(obj, "hd_url", "hdUrl", "oriUrl")
+		thumbURL := mediaJSONString(obj, "thumb_url", "thumbUrl", "thumb")
+		inline := mediaJSONString(obj, "previewThumb", "preview_thumb")
+		if thumbURL == "" && avatarURL(inline) {
+			thumbURL, inline = inline, ""
+		}
 		fileName := mediaJSONString(obj, "file_name", "fileName", "title")
 		title := mediaJSONString(obj, "title", "file_name", "fileName")
 		fileSize := mediaJSONInt64(obj, "file_size", "fileSize", "totalSize", "size")
@@ -508,6 +499,10 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 			}
 		}
 
+		// A standard photo alone must not replace an existing HD rendition.
+		if msgType != model.MsgTypePhoto && hdURL == "" {
+			hdURL = mediaJSONString(obj, "src_url")
+		}
 		payloadMap := map[string]any{
 			"title":    title,
 			"fileName": fileName,
@@ -524,6 +519,9 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 			"duration": duration,
 			"expired":  expired,
 			"subType":  subType,
+		}
+		if len(inline) > 0 && len(inline) <= embeddedPhotoMaxChars && !strings.Contains(inline, ":") {
+			payloadMap["previewThumb"] = inline
 		}
 		if expiredTime > 0 {
 			payloadMap["expiredTime"] = expiredTime
@@ -590,24 +588,152 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 	return items, hasMore, lastID, true
 }
 
+// A missing URL can be repaired from a matching store row. An explicit expiry
+// is different and must survive even when the other copy has usable URLs.
+func libraryMediaMarkedExpired(payload json.RawMessage, nowMS int64) bool {
+	var meta map[string]json.RawMessage
+	if len(payload) == 0 {
+		return false
+	}
+	for i := 0; i < 2; i++ {
+		if json.Unmarshal(payload, &meta) == nil {
+			if mediaJSONBool(meta, "expired", "is_expired", "isExpired") {
+				return true
+			}
+			for _, key := range []string{"expired_time", "expiredTime", "expireTime"} {
+				if ts := parseTimestampMS(meta[key]); ts > 0 && ts <= nowMS {
+					return true
+				}
+			}
+			if len(meta["data"]) == 0 {
+				break
+			}
+		}
+		if i == 0 {
+			payload = decodeObject(payload)
+			meta = nil
+		}
+	}
+	return false
+}
+
+// The library is scoped to one thread. Reject conflicting secondary identities
+// before importing even a row ID, which is also used for media removal.
+func sameLibraryMedia(a, b inbox.Message, x, y inbox.Extra, ac, bc inbox.Card) bool {
+	conflict := func(a, b string) bool { return a != "" && b != "" && a != b }
+	id := a.GlobalMsgID()
+	return id != "" && id != "0" && id == b.GlobalMsgID() && id != a.ClientID && id != b.ClientID &&
+		ac.Type == bc.Type && !conflict(a.ThreadID, b.ThreadID) && !conflict(a.ClientID, b.ClientID) &&
+		(!conflict(a.UID, b.UID) || a.Self && b.Self && (a.UID == "0" || b.UID == "0")) &&
+		!conflict(x.MediaStoreID, y.MediaStoreID) && !conflict(ac.AlbumID, bc.AlbumID) &&
+		(ac.AlbumID == "" || bc.AlbumID == "" || ac.AlbumIndex == bc.AlbumIndex) &&
+		(ac.Checksum == "" || bc.Checksum == "" || strings.EqualFold(ac.Checksum, bc.Checksum))
+}
+
+// Refresh the view copy only. A media-store result can be much sparser than
+// the synced attachment. Keep captions, nested album data, quotes and TTL.
+func refreshLibraryPhoto(m inbox.Message, x inbox.Extra, local, server inbox.Card, rowID string) inbox.Message {
+	obj := make(map[string]json.RawMessage)
+	if len(x.Payload) != 0 && (json.Unmarshal(x.Payload, &obj) != nil || obj == nil) {
+		return m
+	}
+	put := func(k string, v any) { obj[k], _ = json.Marshal(v) }
+	thumb := m.Thumb
+	if avatarURL(server.URL) && server.URL != server.HDURL {
+		x.URL = server.URL
+		put("href", server.URL)
+	} else if avatarURL(server.HDURL) && x.URL == local.HDURL && avatarURL(local.URL) {
+		// Metadata can retain the old HD URL in Extra.URL while the normal
+		// rendition lives only in href. Preserve that normal rendition.
+		x.URL = local.URL
+	}
+	if avatarURL(server.HDURL) {
+		// A top-level hd wins over an outdated params.hd in V2 attachments.
+		put("hd", server.HDURL)
+	}
+	if avatarURL(server.Thumbnail) {
+		thumb = server.Thumbnail
+		put("thumb", thumb)
+	}
+	if local.PreviewThumb == "" && server.PreviewThumb != "" {
+		put("previewThumb", server.PreviewThumb)
+	}
+	if local.Size <= 0 && server.Size > 0 {
+		put("fileSize", server.Size)
+	}
+	if local.Checksum == "" && server.Checksum != "" {
+		put("checksum", server.Checksum)
+	}
+	if local.Width <= 0 && server.Width > 0 {
+		put("width", server.Width)
+	}
+	if local.Height <= 0 && server.Height > 0 {
+		put("height", server.Height)
+	}
+	if rowID != "" {
+		x.MediaStoreID = rowID
+	}
+	raw, err := json.Marshal(obj)
+	if err != nil || len(raw) > inbox.MaxPayload {
+		return m
+	}
+	x.Payload = raw
+	// Extra.Encode can drop metadata to fit its archive budget. Do not trade
+	// local fields for longer links during a view-only refresh.
+	if b, err := json.Marshal(x); err == nil && len(b) <= inbox.MaxExtra {
+		m.Extra, m.Thumb = string(b), thumb
+	}
+	return m
+}
+
 // mergeLibraryItems combines local encrypted archive items and server media
 // store items without duplicates, enriching missing fields while preserving
 // recalled/expired exclusions and descending chronological order.
 func mergeLibraryItems(localItems, serverItems []inbox.Message) []inbox.Message {
 	byID := make(map[string]inbox.Message, len(localItems)+len(serverItems))
+	hidden := make(map[string]bool)
+	nowMS := time.Now().UnixMilli()
+	// If several store records refer to one message (e.g. album attachments),
+	// a global message ID alone cannot tell us which link belongs to the tile.
+	// Only update an already identified row in that case.
+	firstRow := make(map[string]int, len(serverItems))
+	for i, m := range serverItems {
+		key := m.GlobalMsgID()
+		if n, ok := firstRow[key]; !ok {
+			firstRow[key] = i
+		} else if n >= 0 && serverItems[n].Details().MediaStoreID != m.Details().MediaStoreID {
+			firstRow[key] = -1
+		}
+	}
 	var anon []inbox.Message
 	mergeOne := func(m inbox.Message, fromServer bool) {
-		if m.Recalled || m.Transient {
+		key := m.GlobalMsgID()
+		if m.Recalled || m.DeletedForMe || m.Expired || m.Expires > 0 && m.Expires <= nowMS {
+			if key != "" && key != "0" {
+				hidden[key] = true
+				delete(byID, key)
+			}
 			return
 		}
-		if m.ID == "" {
+		if m.Transient || hidden[key] {
+			return
+		}
+		if key == "" || key == "0" {
 			anon = append(anon, m)
 			return
 		}
-		key := m.GlobalMsgID()
 		cur, exists := byID[key]
 		if !exists {
 			byID[key] = m
+			return
+		}
+		x, y := cur.Details(), m.Details()
+		if fromServer && (firstRow[key] < 0 && x.MediaStoreID == "" || x.MediaStoreID != "" && y.MediaStoreID == "") {
+			return
+		}
+		curCard, srvCard := x.Card(cur), y.Card(m)
+		if !sameLibraryMedia(cur, m, x, y, curCard, srvCard) ||
+			libraryMediaMarkedExpired(x.Payload, nowMS) || libraryMediaMarkedExpired(y.Payload, nowMS) {
 			return
 		}
 		if cur.Sender == "" && m.Sender != "" {
@@ -619,14 +745,16 @@ func mergeLibraryItems(localItems, serverItems []inbox.Message) []inbox.Message 
 		if cur.At == 0 && m.At > 0 {
 			cur.At = m.At
 		}
-		if cur.Thumb == "" && m.Thumb != "" {
+		if fromServer && curCard.Type == model.MsgTypePhoto {
+			byID[key] = refreshLibraryPhoto(cur, x, curCard, srvCard, y.MediaStoreID)
+			return
+		}
+		if cur.Thumb == "" && mediaURL(m.Thumb) {
 			cur.Thumb = m.Thumb
 		}
 		if fromServer {
 			// Prefer fresher server payload if local has no valid URL or lacks size/checksum.
-			curCard := cur.Card()
-			srvCard := m.Card()
-			if (!mediaURL(curCard.URL) && mediaURL(srvCard.URL)) || (curCard.Size == 0 && srvCard.Size > 0) || (curCard.Checksum == "" && srvCard.Checksum != "") {
+			if mediaURL(srvCard.URL) && (!mediaURL(curCard.URL) || (curCard.Size == 0 && srvCard.Size > 0) || (curCard.Checksum == "" && srvCard.Checksum != "")) {
 				if m.Extra != "" {
 					cur.Extra = m.Extra
 				}
@@ -636,7 +764,7 @@ func mergeLibraryItems(localItems, serverItems []inbox.Message) []inbox.Message 
 			}
 			// A local card can be richer than its server counterpart. Preserve
 			// that card while retaining the separate row ID for media removal.
-			if rowID := m.Details().MediaStoreID; rowID != "" {
+			if rowID := y.MediaStoreID; rowID != "" {
 				x := cur.Details()
 				if x.MediaStoreID != rowID {
 					x.MediaStoreID = rowID
@@ -910,10 +1038,10 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 						if err != nil {
 							return nil, err
 						}
-						path, err := safeDownloadAttachment(ctx, http.DefaultClient, dir, name, dlURL, maxDownloadBytes, c.Checksum, nil)
+						path, err := downloadMediaFile(ctx, http.DefaultClient, dir, name, dlURL, c.Type, c.Checksum, nil)
 						if err != nil {
 							if errors.Is(err, errAttachmentExpired) {
-								return func() { item.status = "Tệp đã hết hạn trên máy chủ" }, nil
+								return func() { item.status = "Không thể truy cập tệp trên máy chủ" }, nil
 							}
 							return nil, err
 						}

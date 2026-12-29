@@ -9,6 +9,12 @@ Kiểm tra trên Windows với SDL2, Go 1.27.1 và core công khai `7583560`. Đ
 | Để nhiều ảnh cùng hiện trên màn hình | Các ảnh đang nhìn thấy được giữ qua lần vẽ tiếp theo. Ảnh đã cuộn xa nhường chỗ cho ảnh mới. | `TestPhotoVisibleSetDoesNotRotate`, `TestPhotoFastScrollPrioritizesCurrentViewport` |
 | Cuộn xuống hai lần trong album 112 ảnh rồi cuộn ngược | 32–36 ô hiện đúng màu tại mỗi vị trí. Số ảnh khác nhau đã tải lần lượt là 32, 40, 48, 48 và 48. | `TestPhotoAlbumFrameStaysCompleteSDL` |
 | Mở ảnh trong lúc đang tải, phóng to, đóng cửa sổ con | Ảnh mẫu 994 × 187 giữ đúng tỷ lệ. Nếu có sẵn đủ độ phân giải thì một lượt tải phục vụ cả chat và cửa sổ xem. Khi liên kết HD hết hạn, thử nguồn thường. | `TestPhotoViewportClickZoomCloseSDL` |
+| Xem ảnh ngang 994 × 187 trong ô vuông 98 px | Ở tỷ lệ màn hình 100% và 125%, cạnh ngắn sau khi giải mã lần lượt là 108 và 132 px. Bản trước chỉ giữ 36 px rồi phóng to. | `TestPhotoSquareTilePhysicalCrop`, `TestPhotoSquareTileTinySourcesSettleBeyondIdleLimit` |
+| Cuộn qua ảnh có dữ liệu xem trước nhúng | Ảnh tạm hiện trong lúc tải. Khi ảnh chính tới, khung chat và bảng ảnh đổi sang đúng điểm ảnh của ảnh chính. Chỉ phát một yêu cầu tải. | `TestPhotoInlinePlaceholderReplacedSDL`, `TestEmbeddedPhotoProfiles` |
+| Mở ảnh động WebP hoặc ảnh chụp bằng điện thoại | Ô ảnh động chỉ cần khung hình đầu. Cửa sổ xem phát ảnh động trong giới hạn bộ nhớ. Ảnh tĩnh 4032 × 3024 tạo đúng ô 192 × 144. | `TestPhotoAnimatedWebPReadsOneFrameForGrid`, `TestPhotoAnimatedWebPFirstFrameAndViewer`, `TestPhotoPhoneSizePreviewBounded` |
+| Mất mạng khi nâng lên HD rồi bấm thử lại | Giữ ảnh và mức thu phóng đang xem. Phân biệt lỗi truy cập, thiếu ảnh và lỗi tạm thời của máy chủ. Khi vẽ lại, dải ảnh nhỏ không tự gửi lại cùng yêu cầu đã lỗi. | `TestPhotoViewerFailureClickRetryThenSwitchResolutionSDL`, `TestPhotoViewerFailureHTTPAndRetry` |
+| Lưu ảnh, đóng ảnh rồi mở lại trong cùng phiên | Ưu tiên tệp đã lưu của chính nguồn ảnh đó. Khi đổi tài khoản hoặc thay nội dung tệp thì không dùng lại bản cũ. | `TestPhotoSavedSessionDownloadReuseAndIsolation`, `TestSavedPhotoCacheRejectsChangedFile` |
+| Kho máy chủ trả đường dẫn mới | Chỉ ghép vào đúng tin, giữ lời nhắn, thông tin album và các trường cục bộ. Tôn trọng thu hồi, xóa và thời hạn. | `TestLibraryRefreshPhotoPreservesLocalDetails`, `TestLibraryRefreshPhotoRejectsIdentityConflict`, `TestLibraryRefreshPhotoHonorsTombstones` |
 | Đổi kích thước, thu hồi hoặc để ảnh tự hết hạn | Bố cục được tính lại. Ảnh vừa hết hạn không xuất hiện lại khi rê chuột. | `TestPhotoAlbumTimelineRepaintSDL`, `TestTimelineAlbumExpiryWithoutNewMessage` |
 | Bấm vào ảnh con qua tìm kiếm hoặc tin ghim | Cuộn tới đúng ô trong album. Kết quả trả về muộn chỉ có hiệu lực với hội thoại đã yêu cầu. | `TestAlbumJumpPinnedSearchAndUnreadSDL`, `TestAlbumJumpLateResultCannotReplaceOtherChat` |
 | Mở ảnh từ bảng thông tin rồi đổi hội thoại | Danh sách ảnh, tiêu đề, cảm xúc và thao tác giữ đúng hội thoại gốc. | `TestRightPanelMediaNavigationSDL`, `TestPhotoViewerNeighborsStayInOriginalThread` |
@@ -18,6 +24,13 @@ Kiểm tra trên Windows với SDL2, Go 1.27.1 và core công khai `7583560`. Đ
 Trước khi sửa, giới hạn số ảnh trong bộ nhớ có thể loại chính ảnh đang hiển thị. Với 57 ảnh bo góc, chỉ 48 ảnh được giữ lại và có 108 lần tạo lại trong 5 lần vẽ tiếp theo. Sau khi sửa, `TestPhotoRoundedTexturesStableSDL` giữ đủ 57 ảnh và không tạo lại ảnh nào. Giới hạn dọn bộ nhớ vẫn áp dụng với ảnh ngoài màn hình.
 
 Trong `TestPhotoAlbumTimelineRepaintSDL`, khung chat 1080 × 720 có 20 ảnh đang nhìn thấy. Khi giữ nguyên trang 112 ảnh, thời gian trung bình của 10 lần vẽ giảm từ 12,7 ms xuống khoảng 3,4 ms mỗi lần. Dung lượng cấp phát giảm từ 1,44 MiB xuống 0,08 MiB mỗi lần. Đây là tổng cấp phát trong lúc vẽ. Mức sử dụng CPU và RAM của cả chương trình khi đồng bộ cần được đo riêng.
+
+## Giới hạn và nguồn ảnh
+
+- Ảnh tĩnh JPEG, PNG tối đa 8 bit mỗi kênh và WebP thông thường có thể dùng đường xử lý ảnh lớn, tối đa 16 MiB, 8192 px mỗi chiều và 24 triệu điểm ảnh. Mỗi thời điểm chỉ có một lượt giải mã ảnh xem trước lớn. Giới hạn ảnh đại diện và số điểm ảnh của ô hiển thị vẫn giữ nguyên.
+- Nguồn JPEG XL trên CDN dùng nhánh JPEG tương thích của PC khi không có bộ đọc JPEG XL. Không sửa đường dẫn phiên mã hóa. Mã 403 hoặc 404 tự nó chưa đủ để kết luận đã hết hạn. Mã 410 báo tệp không còn khả dụng.
+- Bản xem trước nhúng chỉ giúp đỡ trống khi chờ. Ứng dụng ghi nhớ tối đa 128 tệp ảnh đã lưu thành công trong phiên và kiểm tra lại nội dung trước khi mở. Không quét thư mục tải xuống hoặc tự tạo bản sao mới trên đĩa.
+- Số tin đã nhập qua đồng bộ khác với số tệp ảnh còn tải được. Trong JS PC 26.12.20, xem dòng 248668–248670 và 372856 về tùy chọn tải sau khi nhập, 408424–408473 về JPEG XL, 619833–619854 và 733353–733485 về tệp cục bộ, các nguồn ảnh và bản sao ZCloud. Zalo Go chưa tự lấy bản sao từ kho ZCloud trả phí. Kho ảnh máy chủ của nhóm và My Documents chỉ dùng khi tài khoản hỗ trợ.
 
 ## Chạy lại trên Windows
 
@@ -29,7 +42,7 @@ $env:CGO_ENABLED = '0'
 $env:TEST_GPU = '1'
 $env:SDL_AUDIODRIVER = 'dummy'
 go test -c -o dist/ui-check.exe .
-& .\dist\ui-check.exe '-test.run=^Test(Photo|Album|Timeline|RightPanel|QuickMsg|F5)' '-test.v' '-test.count=1'
+& .\dist\ui-check.exe '-test.run=^Test(Photo|EmbeddedPhoto|SavedPhoto|Library|Album|Timeline|RightPanel|QuickMsg|F5)' '-test.v' '-test.count=1'
 ```
 
-Các bài trên dùng máy chủ giả lập, ảnh mẫu và cửa sổ SDL ẩn. Bài đọc ảnh thật cần bật riêng và chọn đúng một ảnh đi. Không đưa phiên đăng nhập, tệp tin nhắn, đường dẫn ảnh ký số hoặc ảnh thật vào báo cáo kiểm thử. Kết quả thực tế phụ thuộc vào độ phân giải mà máy chủ còn cung cấp.
+Các bài trên dùng máy chủ giả lập, ảnh mẫu và cửa sổ SDL ẩn. Hai bài đọc ảnh đã gửi trên tài khoản thật cần bật riêng. `TestLivePhotoQualityReadOnly` chọn một ảnh theo phút gửi. `TestLivePhotoLibraryReadOnly` kiểm tra tối đa 36 ảnh trong hội thoại đã chọn. Báo cáo tách số ảnh hiển thị, số ảnh không lấy được từ máy chủ và số ảnh nhận được nhưng không hiện. Đặt `LIVE_PHOTO_REQUIRE_ALL=1` khi cần kiểm tra mọi ảnh đều truy cập được. Không đưa phiên đăng nhập, tệp tin nhắn, đường dẫn ảnh ký số hoặc ảnh thật vào báo cáo kiểm thử.

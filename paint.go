@@ -37,7 +37,7 @@ type tex struct {
 	precomp        bool
 	pinned         bool
 	srcNRGBA       *image.NRGBA
-	nativeStill    bool // full-resolution static PNG/JPEG, never a reduced tile or animated frame
+	nativeStill    bool // full-resolution static photo, never a reduced tile or animated frame
 	cacheKey       string
 	dynGen         uint64
 	streamFrame    int
