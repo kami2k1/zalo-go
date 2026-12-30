@@ -1362,6 +1362,7 @@ type accountPrefs struct {
 	Drafts     map[model.ID]string
 	DraftMarks map[model.ID]string `json:",omitempty"`
 	Pins       map[model.ID]bool
+	PinOrder   []model.ID `json:",omitempty"`
 	Selected   model.ID
 	Dark       bool
 }

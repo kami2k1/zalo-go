@@ -316,8 +316,14 @@ func (h *winShellHost) showTrayContextMenu(hwnd uintptr) {
 }
 
 func winTrayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
+	// The last owner detaches activeWinHost before requesting shutdown.
+	// PostQuitMessage must still run on the thread that owns this HWND.
+	if msg == winWMAppShutdown {
+		_, _, _ = procPostQuitMessage.Call(0)
+		return 0
+	}
 	h := getCurrentWinHost()
-	if h == nil {
+	if h == nil || h.trayHwnd != hwnd {
 		ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
 		return ret
 	}
@@ -328,6 +334,12 @@ func winTrayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	}
 	switch msg {
+	case winWMAppScreenshotKeys:
+		h.captureKeys.drain()
+		return 0
+	case winWMHotkey:
+		h.captureKeys.press(wParam, lParam)
+		return 0
 	case winWMAppTrayAdd:
 		h.addTrayIconLocked()
 		return 0
@@ -352,10 +364,6 @@ func winTrayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		case winWMRButtonUp, winWMContextMenu:
 			h.showTrayContextMenu(hwnd)
 		}
-		return 0
-	case winWMAppShutdown:
-		h.removeTrayIconLocked()
-		_, _, _ = procPostQuitMessage.Call(0)
 		return 0
 	}
 	ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)

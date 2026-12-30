@@ -140,6 +140,7 @@ func TestPhotoViewerZoomPanRotateResetAndEsc(t *testing.T) {
 	if !photoOpen() || viewer == nil {
 		t.Fatal("photo viewer did not open")
 	}
+	seedViewerControlFixture(t, 16)
 	if !viewer.hdMode || !viewer.entry.hasDistinctHD() {
 		t.Fatalf("expected distinct HD mode enabled, got hdMode=%v entry=%+v", viewer.hdMode, viewer.entry)
 	}
@@ -159,7 +160,7 @@ func TestPhotoViewerZoomPanRotateResetAndEsc(t *testing.T) {
 	for range 40 {
 		viewer.key('+')
 	}
-	if viewer.zoom != 800 {
+	if viewer.zoom != 500 {
 		t.Fatalf("zoom upper clamp failed: %d", viewer.zoom)
 	}
 	for range 50 {

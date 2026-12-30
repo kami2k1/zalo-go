@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,11 @@ func TestLivePhotoQualityReadOnly(t *testing.T) {
 		t.Skip("opt-in photo quality probe")
 	}
 	target, err := time.ParseInLocation("2006-01-02T15:04", minute, time.Local)
+	if err != nil && len(minute) == 5 {
+		// A screenshot may only show a time. Require exactly one eligible
+		// photo in the inspected history before making a single CDN request.
+		target, err = time.ParseInLocation("15:04", minute, time.Local)
+	}
 	if err != nil {
 		t.Fatal("invalid local time")
 	}
@@ -75,7 +81,12 @@ func inspectOutgoingPhoto(t *testing.T, a *archive, id model.ID, target time.Tim
 			break
 		}
 		for _, m := range page {
-			if m.Self && !m.Recalled && !m.Expire(time.Now().UnixMilli()) && m.At >= target.UnixMilli() && m.At < target.Add(time.Minute).UnixMilli() && m.Card().Type == model.MsgTypePhoto {
+			match := m.At >= target.UnixMilli() && m.At < target.Add(time.Minute).UnixMilli()
+			if target.Year() == 0 {
+				local := time.UnixMilli(m.At).In(time.Local)
+				match = local.Hour() == target.Hour() && local.Minute() == target.Minute()
+			}
+			if match && m.Self && !m.Recalled && !m.DeletedForMe && !m.Expired && !m.Expire(time.Now().UnixMilli()) && m.Card().Type == model.MsgTypePhoto {
 				if photo.ID != "" {
 					t.Fatal("ambiguous photo")
 				}
@@ -83,13 +94,16 @@ func inspectOutgoingPhoto(t *testing.T, a *archive, id model.ID, target time.Tim
 			}
 		}
 		edge = page[len(page)-1]
-		if edge.At < target.UnixMilli() {
+		if target.Year() != 0 && edge.At < target.UnixMilli() {
 			break
 		}
 	}
 	if photo.ID == "" {
 		t.Fatal("no eligible outgoing photo in requested minute")
 	}
+	t.Run("neighbors_after_chat_switch", func(t *testing.T) {
+		checkLivePhotoNeighbors(t, a, id, photo)
+	})
 	card := photo.Card()
 	entry, ok := buildPhotoEntry(photo, -1)
 	if !ok {
@@ -102,7 +116,7 @@ func inspectOutgoingPhoto(t *testing.T, a *archive, id model.ID, target time.Tim
 	defer hc.CloseIdleConnections()
 	seen := map[string]bool{}
 	selected := map[string][]byte{}
-	for _, item := range []struct{ role, link string }{{"thumbnail", entry.thumb}, {"standard", entry.stdURL}, {"hd", entry.hdURL}, {"primary", card.URL}} {
+	for _, item := range []struct{ role, link string }{{"thumbnail", entry.thumb}, {"standard", entry.stdURL}, {"hd", entry.hdURL}, {"original", entry.originalURL}, {"primary", card.URL}} {
 		if !avatarURL(item.link) {
 			t.Logf("%s not available", item.role)
 			continue
@@ -146,4 +160,54 @@ func inspectOutgoingPhoto(t *testing.T, a *archive, id model.ID, target time.Tim
 	if os.Getenv("TEST_GPU") == "1" {
 		walkPhotoSDL(t, photo, selected, true)
 	}
+}
+
+func checkLivePhotoNeighbors(t *testing.T, a *archive, id model.ID, m inbox.Message) {
+	t.Helper()
+	photoTestCache(t)
+	s := inbox.NewPrivate()
+	defer s.Close()
+	m.ThreadID = id.String()
+	s.Describe(id, "Photo", 2)
+	s.Describe("fixture-other", "Other", 2)
+	groups = &groupView{store: s, rows: []inbox.Row{{ID: id}, {ID: "fixture-other"}}, page: []inbox.Message{m}}
+	selected = 0
+	var wg sync.WaitGroup
+	online = &network{ctx: t.Context(), wg: &wg, archive: a, hidden: knownHiddenState()}
+	e, valid := buildPhotoEntry(m, -1)
+	if !valid {
+		t.Fatal("photo anchor invalid")
+	}
+	v := &photoViewer{sample: -1, message: m, entry: e, link: e.primaryKey()}
+	defer v.cleanupResources()
+	v.neighborEntries()
+	selected = 1
+	groups.page = nil
+	wg.Wait()
+	if !v.pollNeighbors() {
+		t.Fatal("archive window unavailable")
+	}
+	entries, at := v.neighborEntries()
+	if at < 0 || at >= len(entries) || entries[at].message.ID != m.ID {
+		t.Fatal("original photo anchor lost")
+	}
+	unique := map[struct {
+		key  string
+		item int
+	}]bool{}
+	for j, entry := range entries {
+		key := struct {
+			key  string
+			item int
+		}{entry.message.ID, entry.itemIndex}
+		if unique[key] || !sameViewerThread(entry.message.ThreadID, id.String()) || entry.message.Recalled ||
+			entry.message.DeletedForMe || entry.message.Expired || entry.message.Expire(time.Now().UnixMilli()) {
+			t.Fatal("invalid or repeated photo in the rail")
+		}
+		unique[key] = true
+		if j > 0 && entries[j-1].message.At > entry.message.At && (entry.albumID == "" || entries[j-1].albumID != entry.albumID) {
+			t.Fatal("photo ordering mismatch")
+		}
+	}
+	t.Logf("after_switch older=%d current=1 newer=%d", at, len(entries)-at-1)
 }

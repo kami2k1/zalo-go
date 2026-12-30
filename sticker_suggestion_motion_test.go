@@ -207,7 +207,7 @@ func TestStickerSuggestionResolvesAnimatedPosterAndID(t *testing.T) {
 	})
 	var cache stickerSuggestionCache
 	for range 2 {
-		items := cache.fetch(t.Context(), client, "chào")
+		items := cache.fetch(t.Context(), client, "chào").items
 		if len(items) != 2 || items[0].Item.ID != 777 || items[1].Item.ID != 778 || items[1].staticURL() == "" {
 			t.Fatalf("lost order or thumbnail %+v", items)
 		}

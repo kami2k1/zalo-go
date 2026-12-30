@@ -57,6 +57,10 @@ func (m *PhoneTransferManager) transferReport() string {
 		fmt.Fprintf(&b, "wait_limit_ms=%d\n", s.WaitDeadlineMS-s.WaitStartedMS)
 	}
 	fmt.Fprintf(&b, "bytes=%d chunks=%d imported=%d committed=%t ack=%t", s.ReceivedBytes, s.ReceivedChunks, s.ImportedMessages, s.ImportedCommitted, s.AckSent)
+	if s.Mode == ModePhoneTransferV1 && s.V1.Downloaded {
+		p := s.V1
+		fmt.Fprintf(&b, "\nv1_file=true db_info=%t format=%d threads=%d opened=%d expected=%d scanned=%d duplicate=%d omitted=%d rejected=%d", p.HasInfo, p.Format, p.Threads, p.Opened, p.Expected, p.Scanned, s.DeduplicatedMsgs, p.Omitted, p.Rejected)
+	}
 	if s.FailureStep != "" {
 		fmt.Fprintf(&b, "\nstep=%s", s.FailureStep)
 	}

@@ -254,6 +254,7 @@ type winShellHost struct {
 	trayIconNormal  uintptr
 	trayIconUnread  uintptr
 	trayShowingIcon uintptr
+	captureKeys     winScreenshotKeys
 }
 
 var (
@@ -428,6 +429,7 @@ func (h *winShellHost) runLoop() {
 
 	h.popupHwnd = popupHwnd
 	h.trayHwnd = trayHwnd
+	h.captureKeys.init(trayHwnd)
 	h.initTrayIcons()
 	close(h.readyDone)
 
@@ -442,6 +444,7 @@ func (h *winShellHost) runLoop() {
 		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&msg)))
 	}
 
+	h.captureKeys.release()
 	h.removeTrayIconLocked()
 	h.destroyTrayIcons()
 	h.destroyPopupSurface()

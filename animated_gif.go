@@ -1331,8 +1331,17 @@ func tickTimelineGIFs(now time.Time) bool {
 	if gifAnims == nil {
 		return false
 	}
+	keepPopoutSuggestionGIFsVisible()
 	gifAnims.syncVisibility(frame, now)
-	return gifAnims.tick(now)
+	changed := gifAnims.tick(now)
+	if changed {
+		for _, pc := range popoutChats {
+			if pc != nil && pc.sub != nil && pc.sub.focused && len(pc.comp.suggestions.childGIFs) != 0 {
+				pc.sub.dirty = true
+			}
+		}
+	}
+	return changed
 }
 
 func hasActiveTimelineGIFs() bool {

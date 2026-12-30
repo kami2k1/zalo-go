@@ -96,7 +96,7 @@ func TestPTVP6CBlockSharingPolicyBlocksDownloadForwardCopyAndShortcut(t *testing
 	if !photoOpen() || viewer == nil {
 		t.Fatal("viewer did not open")
 	}
-	viewer.lastPixels = image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	seedViewerControlFixture(t, 16)
 
 	// 1. Footer toolbar must disable Forward, Download, and OCR when BlockSharing is active.
 	acts := viewer.toolbar()
@@ -176,7 +176,7 @@ func TestPTVP6CV2ChromeThreeGroupFooterReactionsOCRAndOuterBackdrop(t *testing.T
 	}()
 
 	// Verify v2 chrome constants match upstream MediaViewer v2 spec.
-	if viewerHeaderH != 28 || viewerFooterH != 56 || viewerSliderW != 120 || viewerThumbSide != 88 {
+	if viewerHeaderH != 32 || viewerFooterH != 56 || viewerSliderW != 120 || viewerThumbSide != 88 {
 		t.Fatalf("v2 chrome metrics mismatch: hdr=%d ftr=%d slider=%d thumb=%d", viewerHeaderH, viewerFooterH, viewerSliderW, viewerThumbSide)
 	}
 	if viewerCanvasBg != 0x141414 || viewerHeaderBg != 0x333333 || viewerFooterBg != 0x333333 || viewerCloseDanger != 0xc31818 {
@@ -216,6 +216,7 @@ func TestPTVP6CV2ChromeThreeGroupFooterReactionsOCRAndOuterBackdrop(t *testing.T
 	if !photoOpen() || viewer == nil {
 		t.Fatal("openPhoto failed")
 	}
+	seedViewerControlFixture(t, 16)
 
 	// 1. Verify exact 3-group center footer with 2 group dividers.
 	fy := H - viewerFooterH
@@ -236,15 +237,19 @@ func TestPTVP6CV2ChromeThreeGroupFooterReactionsOCRAndOuterBackdrop(t *testing.T
 	}
 
 	// 3. Click OCR center action -> runs photoViewerOCRFn and opens OCR modal.
-	var ocrCalled bool
-	photoViewerOCRFn = func(v *photoViewer) (string, error) {
-		ocrCalled = true
+	var ocrCalled atomic.Bool
+	photoViewerOCRFn = func(context.Context, *image.NRGBA) (string, error) {
+		ocrCalled.Store(true)
 		return "Số hóa đơn: 12345", nil
 	}
 	ocrRect := acts[3].rect
 	viewer.click((ocrRect.Min.X+ocrRect.Max.X)/2, (ocrRect.Min.Y+ocrRect.Max.Y)/2, false)
-	if !ocrCalled || modalTitle != "Trích xuất văn bản (OCR)" || !strings.Contains(modalText, "12345") {
-		t.Fatalf("OCR action failed: called=%v modal=%q text=%q", ocrCalled, modalTitle, modalText)
+	for until := time.Now().Add(2 * time.Second); viewer.ocr != nil && time.Now().Before(until); {
+		pollPhotoLocked()
+		time.Sleep(time.Millisecond)
+	}
+	if !ocrCalled.Load() || modalTitle != "Trích xuất văn bản (OCR)" || !strings.Contains(modalText, "12345") {
+		t.Fatalf("OCR action failed: called=%v modal=%q text=%q", ocrCalled.Load(), modalTitle, modalText)
 	}
 	photoViewerKeyWithMods(27, false, false) // Esc closes OCR modal without closing PTV!
 	if modalTitle != "" || !photoOpen() {
@@ -376,7 +381,7 @@ func TestPTVP6CShortcutsShiftRCtrlCCtrlWArrowUpDownAndCenterZoom(t *testing.T) {
 	}
 	selected = 0
 	openPhoto(m1)
-	viewer.lastPixels = image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	seedViewerControlFixture(t, 8)
 
 	// R (no shift) -> CW; Shift+R -> CCW (previously unreachable!).
 	photoViewerKeyWithMods('r', false, false)
@@ -651,6 +656,7 @@ func TestPTVP6CRailWheelScrollDateHeadersAlbumGroupingBgThumbAndLoadMore(t *test
 
 	// Open newest entry (index 11)
 	openPhoto(page[0])
+	seedViewerControlFixture(t, 16)
 	entries, curIdx := viewer.neighborEntries()
 	if len(entries) != 12 || curIdx != 11 {
 		t.Fatalf("expected 12 entries with curIdx=11, got len=%d idx=%d", len(entries), curIdx)

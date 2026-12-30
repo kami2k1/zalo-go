@@ -1687,7 +1687,8 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 		syncSelected()
 		return true
 	}
-	// Global Screenshot shortcuts: honor custom settingsUI.prefs.HotkeyScreenshot* (defaults: Ctrl+Alt+S / Ctrl+Alt+A).
+	// Windows dispatches registered chords through the tray host. Do not
+	// also capture locally, or let the same chord invoke a second action.
 	if !mainPhotoOverlayOpen() {
 		withCombo := settingsUI.prefs.HotkeyScreenshotWithWin
 		if strings.TrimSpace(withCombo) == "" {
@@ -1698,11 +1699,15 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 			noCombo = "Ctrl + Alt + A"
 		}
 		if matchConfiguredHotkey(withCombo, code, ctrl, alt, shift) {
-			startCropWithMode(true)
+			if activeScreenshotKeys == nil {
+				startCropWithMode(true)
+			}
 			return true
 		}
 		if matchConfiguredHotkey(noCombo, code, ctrl, alt, shift) {
-			startCropWithMode(false)
+			if activeScreenshotKeys == nil {
+				startCropWithMode(false)
+			}
 			return true
 		}
 	}
@@ -2068,6 +2073,7 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 func loop(done <-chan error, stay bool) {
 	api.StartTextInput()
 	defer api.StopTextInput()
+	defer startScreenshotKeys()()
 	defer closeCrop()
 	defer closePhoto()
 	defer dismissSheet()
@@ -2459,6 +2465,9 @@ func processEventBatch(first *[64]byte, mouseX, mouseY *int, dirty *bool) bool {
 func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunning bool, stopBatch bool) {
 	val := func(pos int) int { return int(int32(binary.LittleEndian.Uint32(ev[pos:]))) }
 	evType := binary.LittleEndian.Uint32(ev[:])
+	if activeScreenshotKeys != nil && evType == 0x200 {
+		activeScreenshotKeys.windowEvent(uint32(val(8)), ev[12])
+	}
 	if isWakeEvent(evType) {
 		clearWakeUI()
 		return true, false

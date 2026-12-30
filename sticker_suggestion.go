@@ -64,8 +64,46 @@ func (d stickerDictionary) match(phrase string) string {
 	return ""
 }
 
-type stickerCacheItem struct {
+// The PC response contains two independent lists. sticker_display applies
+// only to sugg_sticker. GIFs follow the filtered sticker tiles in wire order.
+type stickerSuggestionResult struct {
 	items []stickerMeta
+	gifs  []gifItem
+}
+
+func (r stickerSuggestionResult) size() int { return len(r.items) + len(r.gifs) }
+
+func parseSuggestionGIFs(raw json.RawMessage) []gifItem {
+	// Renderer checkSuggestion -> sugg_gif. The strip displays gifUrl, but
+	// sendGifv2 uses normal.url and original.{url,width,height}. Never turn
+	// an incomplete suggestion, a sticker ID or a Guggy into an outgoing GIF.
+	var out []gifItem
+	for _, row := range objects(raw) {
+		original, normal := boardObject(row["original"]), boardObject(row["normal"])
+		item := gifItem{
+			ID:        field(row, "id"),
+			ContentID: row["id"],
+			Title:     field(row, "title"),
+			Preview:   gifURL(field(row, "gifUrl")),
+			Original:  gifURL(field(original, "url")),
+			Thumb:     gifURL(field(normal, "url")),
+			Width:     int(boardNumber(original, "width", 0)),
+			Height:    int(boardNumber(original, "height", 0)),
+		}
+		if !item.valid() {
+			continue
+		}
+		item.Small = item.Thumb
+		if item.Preview == "" {
+			item.Preview = item.Thumb
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+type stickerCacheItem struct {
+	stickerSuggestionResult
 	until time.Time
 	limit int
 }
@@ -76,21 +114,21 @@ type stickerSuggestionCache struct {
 	matches map[string]stickerCacheItem
 }
 
-func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phrase string) []stickerMeta {
+func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phrase string) stickerSuggestionResult {
 	limit := c.ChatDisplayConfig().SuggestedStickers
 	if limit == 0 || ctx.Err() != nil {
-		return nil
+		return stickerSuggestionResult{}
 	}
 	s.mu.Lock()
 	d, retry := s.dict, s.retry
 	s.mu.Unlock()
 	if d.keywords == nil {
 		if time.Now().Before(retry) {
-			return nil
+			return stickerSuggestionResult{}
 		}
 		raw, err := c.Sticker.SuggestKeywords(ctx)
 		if ctx.Err() != nil {
-			return nil
+			return stickerSuggestionResult{}
 		}
 		d = parseStickerDictionary(raw)
 		s.mu.Lock()
@@ -101,29 +139,31 @@ func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phra
 		}
 		s.mu.Unlock()
 		if err != nil {
-			return nil
+			return stickerSuggestionResult{}
 		}
 	}
 	keyword := d.match(phrase)
 	if keyword == "" || ctx.Err() != nil {
-		return nil
+		return stickerSuggestionResult{}
 	}
 	s.mu.Lock()
 	cached, exists := s.matches[keyword]
 	s.mu.Unlock()
 	if exists && cached.limit >= limit && time.Now().Before(cached.until) {
-		return cached.items[:min(len(cached.items), limit)]
+		cached.items = cached.items[:min(len(cached.items), limit)]
+		return cached.stickerSuggestionResult
 	}
 	raw, err := c.Sticker.SuggestStickers(ctx, keyword)
 	if err != nil || ctx.Err() != nil {
-		return nil
+		return stickerSuggestionResult{}
 	}
 	items := parseStickerMetaList(raw)
 	items = items[:min(len(items), limit)]
 	items = hydrateStickerMeta(ctx, c, items, nil)
 	obj := boardObject(decodeObject(raw))
+	result := stickerSuggestionResult{items: items, gifs: parseSuggestionGIFs(obj["sugg_gif"])}
 	seconds, _ := strconv.Atoi(field(obj, "expired_time"))
-	if seconds > 0 && len(items) > 0 && ctx.Err() == nil {
+	if seconds > 0 && result.size() > 0 && ctx.Err() == nil {
 		s.mu.Lock()
 		if s.matches == nil {
 			s.matches = make(map[string]stickerCacheItem)
@@ -141,10 +181,10 @@ func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phra
 				}
 			}
 		}
-		s.matches[keyword] = stickerCacheItem{items: items, limit: limit, until: time.Now().Add(time.Duration(min(seconds, 86400)) * time.Second)}
+		s.matches[keyword] = stickerCacheItem{stickerSuggestionResult: result, limit: limit, until: time.Now().Add(time.Duration(min(seconds, 86400)) * time.Second)}
 		s.mu.Unlock()
 	}
-	return items
+	return result
 }
 
 type stickerSuggestionState struct {
@@ -152,16 +192,20 @@ type stickerSuggestionState struct {
 	threadID         model.ID
 	keyword          string
 	items            []stickerMeta
+	gifs             []gifItem
 	selected         int
 	hovered          int
 	players          map[int]*stickerSpritePlayer
 	presented        shellRect
+	childGIFs        []string
 	scroll           int
 	pending, visible bool
 	due              time.Time
 	cancel           context.CancelFunc
-	ch               chan []stickerMeta
+	ch               chan stickerSuggestionResult
 }
+
+func (s *stickerSuggestionState) size() int { return len(s.items) + len(s.gifs) }
 
 var stickerSuggestions stickerSuggestionState
 
@@ -242,7 +286,7 @@ func stickerSuggestionPoll() bool {
 		ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 		// One buffered channel per request means even a late, cancelled worker
 		// cannot consume the result slot of a newer draft.
-		ch := make(chan []stickerMeta, 1)
+		ch := make(chan stickerSuggestionResult, 1)
 		s.ch, s.cancel, s.pending = ch, cancel, false
 		c := n.c
 		worker := func() {
@@ -257,7 +301,7 @@ func stickerSuggestionPoll() bool {
 		}
 	}
 	select {
-	case items := <-s.ch:
+	case result := <-s.ch:
 		s.ch, s.cancel = nil, nil
 		var panel stickerPanel
 		key := emojiAccountKey()
@@ -266,8 +310,9 @@ func stickerSuggestionPoll() bool {
 			panel.setRemovedStickers(entry.RemovedStickers)
 		}
 		stickerSessionMu.Unlock()
-		s.items = panel.filteredStickers(items[:min(len(items), s.owner.c.ChatDisplayConfig().SuggestedStickers)])
-		s.visible = len(s.items) > 0
+		s.items = panel.filteredStickers(result.items[:min(len(result.items), s.owner.c.ChatDisplayConfig().SuggestedStickers)])
+		s.gifs = result.gifs
+		s.visible = s.size() > 0
 		s.selected, s.hovered = -1, -1
 		s.players = nil
 		if !s.visible {
@@ -314,16 +359,27 @@ func (s *stickerSuggestionState) motionDeadline() time.Time {
 // A failed sprite leaves only the poster and no player to wake SDL. Retry
 // visible sprites at the cache's backoff deadline, never while fetching.
 func (s *stickerSuggestionState) retryDeadline(r shellRect) time.Time {
+	var dl time.Time
+	if gifAnims != nil && len(s.gifs) != 0 {
+		for i := max(len(s.items), suggestionOffset(r)/stickerSuggestionStep); i < s.size(); i++ {
+			if suggestionTile(r, i).X >= r.right() {
+				break
+			}
+			e := gifAnims.entries[s.gifs[i-len(s.items)].Preview]
+			if e != nil && e.state == gifStateError && !e.permanentFail {
+				dl = earlierDeadline(dl, e.retryAt)
+			}
+		}
+	}
 	c := stickerMedia
 	if c == nil || online == nil || online.ctx == nil || online.wg == nil || online.ctx.Err() != nil {
-		return time.Time{}
+		return dl
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.failed) == 0 {
-		return time.Time{}
+		return dl
 	}
-	var dl time.Time
 	for i := suggestionOffset(r) / stickerSuggestionStep; i < len(s.items); i++ {
 		if suggestionTile(r, i).X >= r.right() {
 			break
@@ -390,7 +446,7 @@ func stickerSuggestionRect() shellRect {
 // PC's suggestion popover places the setting after the final tile. Scroll
 // the content horizontally so every result remains reachable on narrow panes.
 func suggestionContentWidth() int {
-	return 8 + len(stickerSuggestions.items)*stickerSuggestionStep + 32
+	return 8 + stickerSuggestions.size()*stickerSuggestionStep + 32
 }
 func suggestionOffset(r shellRect) int {
 	return max(0, min(stickerSuggestions.scroll, suggestionContentWidth()-r.W))
@@ -411,7 +467,7 @@ func scrollToSuggestion(i int) {
 	if tile.right() > r.right()-8 {
 		left += tile.right() - r.right() + 8
 	}
-	if i == len(stickerSuggestions.items)-1 {
+	if i == stickerSuggestions.size()-1 {
 		left = suggestionContentWidth() - r.W
 	}
 	stickerSuggestions.scroll = max(0, min(left, suggestionContentWidth()-r.W))
@@ -436,7 +492,7 @@ func suggestionHit(x, y int) int {
 		return -1
 	}
 	i := (x - r.X - 8 + suggestionOffset(r)) / stickerSuggestionStep
-	if i >= 0 && i < len(stickerSuggestions.items) && suggestionTile(r, i).contains(x, y) {
+	if i >= 0 && i < stickerSuggestions.size() && suggestionTile(r, i).contains(x, y) {
 		return i
 	}
 	return -1
@@ -445,6 +501,7 @@ func suggestionHit(x, y int) int {
 func drawStickerSuggestionStrip() {
 	s := &stickerSuggestions
 	s.presented = shellRect{}
+	s.childGIFs = s.childGIFs[:0]
 	if !s.visible || !s.current() {
 		return
 	}
@@ -459,13 +516,21 @@ func drawStickerSuggestionStrip() {
 	defer clipPop()
 	play := suggestionWindowExposed()
 	now := stickerMedia.clock()
-	for i := suggestionOffset(r) / stickerSuggestionStep; i < len(s.items); i++ {
+	for i := suggestionOffset(r) / stickerSuggestionStep; i < s.size(); i++ {
 		tile := suggestionTile(r, i)
 		if tile.X >= r.right() {
 			break
 		}
 		if i == s.selected || tile.contains(pointerX, pointerY) {
 			box(tile.X, tile.Y, tile.W, tile.H, 4, theme.btnTonal)
+		}
+		if i >= len(s.items) {
+			item := s.gifs[i-len(s.items)]
+			if play && childChatContext != nil {
+				s.childGIFs = append(s.childGIFs, item.Preview)
+			}
+			drawSuggestedGIF(item, tile, play, now)
+			continue
 		}
 		meta := hydrateStickerMetaOnDemand(s.items[i])
 		// A cached suggestion may predate a successful pack/detail fetch.
@@ -494,15 +559,56 @@ func drawStickerSuggestionStrip() {
 	}
 }
 
-func sendSuggestedSticker(i int) {
-	s := &stickerSuggestions
-	if !s.visible || i < 0 || i >= len(s.items) || stickerSuggestionRect().W <= 0 || !s.current() {
+// Queue visible tiles only. The shared GIF engine collects and decodes on
+// its usual schedule. Draw from its CPU canvas so a popout never borrows a
+// texture owned by the main renderer.
+func drawSuggestedGIF(item gifItem, tile shellRect, play bool, now time.Time) {
+	link := item.Preview
+	if play {
+		ensureGIFEngineStarted()
+		gifAnims.markVisible(link, frame, now)
+	}
+	if canvas, gen, ok := timelineGIFCanvas(link); ok {
+		drawRoundedDynamicNRGBA("suggest-gif:"+link, gen, canvas, tile.X+4, tile.Y+4, stickerSuggestionThumb, stickerSuggestionThumb, 0, 0, 0, 0, true)
 		return
 	}
-	if !sendStickerFromThread(selected, s.items[i]) {
+	if gifAnims != nil {
+		if entry := gifAnims.entries[link]; entry != nil && entry.state == gifStateError {
+			ico("PhotoFailed_24_Line", tile.cx(), tile.cy(), 22, theme.sub)
+			return
+		}
+	}
+	drawMediaLoadingRing(tile.cx(), tile.cy(), 10, theme.sub)
+}
+
+// Popouts have independent SDL frame counters. Rebase only their painted
+// tiles before the shared GIF cache hides entries from previous frames.
+func keepPopoutSuggestionGIFsVisible() {
+	for _, pc := range popoutChats {
+		if pc == nil || pc.sub == nil || pc.sub.closing || pc.sub.hidden || pc.sub.minimized || !pc.sub.focused {
+			continue
+		}
+		for _, link := range pc.comp.suggestions.childGIFs {
+			if e := gifAnims.entries[link]; e != nil && e.visible {
+				e.lastVisibleFrame = frame
+			}
+		}
+	}
+}
+
+func sendSuggestedItem(i int) {
+	s := &stickerSuggestions
+	if !s.visible || i < 0 || i >= s.size() || stickerSuggestionRect().W <= 0 || !s.current() {
 		return
 	}
 	id := s.threadID
+	if i >= len(s.items) {
+		if !submitGIFWithSource(selected, s.gifs[i-len(s.items)], gifSourceSuggestion) {
+			return
+		}
+	} else if !sendStickerFromThread(selected, s.items[i]) {
+		return
+	}
 	stickerSuggestionHide()
 	draft = ""
 	editor = draftEditor{rtfMode: editor.rtfMode}
@@ -528,7 +634,7 @@ func stickerSuggestionClick(x, y int) bool {
 		return true
 	}
 	if i := suggestionHit(x, y); i >= 0 {
-		sendSuggestedSticker(i)
+		sendSuggestedItem(i)
 	}
 	return true
 }
@@ -544,7 +650,7 @@ func stickerSuggestionKey(code int) bool {
 	if !s.visible {
 		return false
 	}
-	size := len(s.items)
+	size := s.size()
 	if size == 0 || stickerSuggestionRect().W <= 0 {
 		return false
 	}
@@ -579,7 +685,7 @@ func stickerSuggestionKey(code int) bool {
 			stickerSuggestionHide()
 			return false
 		}
-		sendSuggestedSticker(s.selected)
+		sendSuggestedItem(s.selected)
 		return true
 	}
 	return false

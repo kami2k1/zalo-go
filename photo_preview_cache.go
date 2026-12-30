@@ -2,6 +2,8 @@ package main
 
 import (
 	"math"
+	"net/http"
+	"slices"
 	"sort"
 
 	"zalo-go/internal/inbox"
@@ -150,12 +152,16 @@ func (a *avatarCache) trimPreviewCache() {
 // An older cached 40px icon must not hide an already decoded HD image.
 // Touch only the chosen rendition so unused alternatives can be evicted.
 func (a *avatarCache) cachedTile(links [3]string, side int) (*tex, string, int) {
+	return a.cachedPhotoTile(links[:], side)
+}
+
+func (a *avatarCache) cachedPhotoTile(links []string, side int) (*tex, string, int) {
 	if a == nil {
 		return nil, "", 0
 	}
 	best, longest := "", 0
 	for i, link := range links {
-		if link == "" || i > 0 && link == links[0] || i > 1 && link == links[1] {
+		if link == "" || slices.Contains(links[:i], link) {
 			continue
 		}
 		k := a.key(link)
@@ -183,26 +189,92 @@ func (a *avatarCache) cachedTile(links [3]string, side int) (*tex, string, int) 
 	return a.displayPreview(best, side, false), best, longest
 }
 
-// A photo can have the same URL for all three roles. Try a single network
+// Preserve a distinct original for messages where both resized URLs have
+// stopped working. The tiny thumbnail is the last display fallback.
+func photoPreviewSources(c inbox.Card, album bool) [4]string {
+	if album {
+		return [4]string{c.URL, c.HDURL, c.OriginalURL, c.Thumbnail}
+	}
+	return [4]string{c.HDURL, c.URL, c.OriginalURL, c.Thumbnail}
+}
+
+// The PC image loader distinguishes an empty source, a network error and
+// an expired picture. A missing rendition need not mean the picture expired.
+func photoPreviewFailure(c inbox.Card, album bool) (caption string, retry bool) {
+	hasURL := false
+	for _, link := range photoPreviewSources(c, album) {
+		if !mediaURL(link) {
+			continue
+		}
+		hasURL = true
+		if previews == nil {
+			return "Không tải được ảnh", true
+		}
+		failure, ok := previews.failures[link]
+		if !ok {
+			return "Không tải được ảnh", true
+		}
+		switch failure.status {
+		case http.StatusGone:
+			continue
+		case http.StatusForbidden:
+			return "Máy chủ từ chối tải ảnh", true
+		case http.StatusNotFound:
+			return "Không tìm thấy ảnh", true
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			return "Đã hết thời gian chờ tải ảnh", true
+		case 0:
+			if !failure.permanent {
+				return "Kiểm tra kết nối và thử lại", true
+			}
+		}
+		if failure.status == http.StatusTooManyRequests || failure.status >= 500 {
+			return "Tạm thời không tải được ảnh", true
+		}
+		return "Không tải được ảnh", true
+	}
+	if hasURL {
+		return "Ảnh đã hết hạn", false
+	}
+	return "Ảnh chưa khả dụng", false
+}
+
+// A photo can have the same URL for several roles. Try a single network
 // source at a time, but display a previously decoded alternative immediately.
 func resolvePhotoPreview(c inbox.Card, side int) (t *tex, failed, hasAny bool) {
-	sources := [3]string{c.HDURL, c.URL, c.Thumbnail}
+	sources := photoPreviewSources(c, side > 0)
 	if side > 0 {
-		sources = [3]string{c.URL, c.HDURL, c.Thumbnail}
-		if image, link, size := previews.cachedTile(sources, side); image != nil {
-			if size < side-1 && !image.nativeStill && previews.previewSides[link] > 0 && previews.previewSides[link] < side {
-				previews.displayPreview(link, side, true)
-			} else if size < side-1 && link != c.HDURL && mediaURL(c.HDURL) {
-				previews.displayPreview(c.HDURL, side, true)
-			} else if size < side-1 && link == c.Thumbnail && link != c.URL && mediaURL(c.URL) {
-				previews.displayPreview(c.URL, side, true)
+		if image, link, size := previews.cachedPhotoTile(sources[:], side); image != nil {
+			if size < side-1 {
+				// A cached thumbnail must not hide a usable original behind
+				// an exhausted HD URL. Keep it visible during the upgrade.
+				for _, pending := range sources {
+					if previews.pending[pending] != 0 {
+						previews.usePreview(pending)
+						previews.promotePrefetchedImage(pending)
+						return image, false, true
+					}
+				}
+				if limit := previews.previewSides[link]; !image.nativeStill && limit > 0 && limit < side && !previews.isExhausted(link) {
+					previews.displayPreview(link, side, true)
+				} else {
+					for _, next := range [3]string{c.HDURL, c.URL, c.OriginalURL} {
+						if next == link || !mediaURL(next) || previews.isExhausted(next) || next == c.URL && link != c.Thumbnail {
+							continue
+						}
+						tx := previews.displayPreview(next, side, true)
+						if previews.pending[next] != 0 || tx == nil && !previewFailed(next) {
+							break
+						}
+					}
+				}
 			}
 			return image, false, true
 		}
 	}
 	waiting := false
 	for i, link := range sources {
-		if link == "" || i > 0 && link == sources[0] || i > 1 && link == sources[1] || !mediaURL(link) {
+		if link == "" || slices.Contains(sources[:i], link) || !mediaURL(link) {
 			continue
 		}
 		hasAny = true
@@ -212,7 +284,7 @@ func resolvePhotoPreview(c inbox.Card, side int) (t *tex, failed, hasAny bool) {
 		if t = previews.displayPreview(link, side, !waiting); t != nil {
 			return t, false, true
 		}
-		if !previewFailed(link) {
+		if previews.pending[link] != 0 || !previewFailed(link) {
 			waiting = true
 		}
 	}

@@ -1622,9 +1622,10 @@ func recordPTVBoundsFromSub(sub *sdlSubWindow) {
 // or restores persisted bounds / isMaximized from ptv-bounds/v1.
 func computePTVInitialBounds(openerWinID uint32) (x, y, w, h int, maximized bool) {
 	disp := 0
+	openerSub := subWindowByID(openerWinID)
 	if api.GetWindowDisplayIndex != nil {
 		targetWin := mainWindowPtr()
-		if openerSub := subWindowByID(openerWinID); openerSub != nil && openerSub.win != 0 {
+		if openerSub != nil && openerSub.win != 0 {
 			targetWin = openerSub.win
 		}
 		if targetWin != 0 {
@@ -1633,17 +1634,14 @@ func computePTVInitialBounds(openerWinID uint32) (x, y, w, h int, maximized bool
 			}
 		}
 	}
-	usable, hasUsable := displayUsableLogicalBounds(disp)
+	usable, hasUsable := displayUsableBoundsForOpener(disp, openerSub)
 
 	var arch *archive
 	if online != nil {
 		arch = online.archive
 	}
 	if saved, ok := loadPTVWindowBounds(arch); ok {
-		clamped := saved
-		if hasUsable {
-			clamped = clampWindowBounds(saved, usable, ptvWinMinW, ptvWinMinH)
-		}
+		clamped := clampWindowBounds(saved, usable, ptvWinMinW, ptvWinMinH)
 		if clamped.Valid {
 			return clamped.X, clamped.Y, clamped.W, clamped.H, clamped.Maximized
 		}
@@ -1651,15 +1649,10 @@ func computePTVInitialBounds(openerWinID uint32) (x, y, w, h int, maximized bool
 
 	if hasUsable && usable.W > 0 && usable.H > 0 {
 		availW, availH := int(usable.W), int(usable.H)
-		w = max(ptvWinMinW, min(ptvWinMaxW, (availW*8)/10))
-		if w > availW {
-			w = max(ptvWinMinW, availW)
-		}
-		maxH := min(ptvWinMaxH, availH)
-		h = max(ptvWinMinH, min(maxH, (w*9)/16))
-		if h > availH {
-			h = max(ptvWinMinH, availH)
-		}
+		// At high scaling the usable area can be smaller than the normal
+		// minimum. Keep the complete caption reachable on that monitor.
+		w = min(availW, ptvWinMaxW, max(ptvWinMinW, (availW*8)/10))
+		h = min(availH, ptvWinMaxH, max(ptvWinMinH, (w*9)/16))
 		x = int(usable.X) + max(0, (availW-w)/2)
 		y = int(usable.Y) + max(0, (availH-h)/2)
 		return x, y, w, h, false
@@ -1683,7 +1676,7 @@ func ensurePhotoSubWindow(openerWinID uint32) (*sdlSubWindow, bool) {
 		return ptvSubWin, true
 	}
 	x, y, w, h, wantMax := computePTVInitialBounds(openerWinID)
-	sub, err := createSubWindow(subWinPhoto, ptvWinTitle, x, y, w, h, ptvWinMinW, ptvWinMinH, true, true, openerWinID)
+	sub, err := createSubWindow(subWinPhoto, ptvWinTitle, x, y, w, h, min(w, ptvWinMinW), min(h, ptvWinMinH), true, true, openerWinID)
 	if err != nil {
 		return nil, false
 	}

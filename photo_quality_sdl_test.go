@@ -129,6 +129,9 @@ func walkPhotoWithTimingSDL(t *testing.T, m inbox.Message, data map[string][]byt
 		size, _, err = image.DecodeConfig(bytes.NewReader(data[entry.stdURL]))
 	}
 	if err != nil {
+		size, _, err = image.DecodeConfig(bytes.NewReader(data[entry.originalURL]))
+	}
+	if err != nil {
 		t.Fatal("fixture has no full-size source")
 	}
 	if !realPhoto && !earlyClick {
@@ -189,6 +192,11 @@ func walkPhotoWithTimingSDL(t *testing.T, m inbox.Message, data map[string][]byt
 		})
 	}
 	drawViewer()
+	drawn := viewer.lastMediaRect
+	if drawn.Empty() || drawn.Dx() > size.Width || drawn.Dy() > size.Height {
+		t.Fatalf("opening at 100%% changed native size %dx%d to %dx%d", size.Width, size.Height, drawn.Dx(), drawn.Dy())
+	}
+	t.Logf("viewer source=%dx%d first_draw=%dx%d", size.Width, size.Height, drawn.Dx(), drawn.Dy())
 	was := viewer.zoom
 	ev := captionMouse(sub.windowID, 0x400, sub.w/3, sub.h/2, sub.dpiScale, 0)
 	ev[16] = 0

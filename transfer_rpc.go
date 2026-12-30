@@ -73,6 +73,9 @@ func (m *PhoneTransferManager) transferLabelLocked() string {
 	if m.state == TransferFailed && m.mode == ModePhoneTransferV1 && m.errCode == TransferErrDecryptFailed {
 		return "Không mở được gói V1. Hãy thử đồng bộ bằng V2."
 	}
+	if m.state == TransferFailed && m.mode == ModePhoneTransferV1 && m.errCode == TransferErrPartial {
+		return "Chưa nhập đủ lịch sử V1. Các tin đã lưu vẫn được giữ."
+	}
 	if m.state == TransferFailed && m.errCode == TransferErrNetwork && transferFailureStep(m.errDetail) == "download_chunk · HTTP 404" {
 		return "Không tìm thấy tệp đồng bộ trên máy chủ. Hãy yêu cầu gói mới."
 	}

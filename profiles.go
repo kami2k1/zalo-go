@@ -526,11 +526,13 @@ type avatarResult struct {
 	gen         uint64
 	previewSide int
 	im          *image.NRGBA
+	status      int // final HTTP response, zero for local images and transport errors
 	permanent   bool
 	nativeStill bool
 }
 type avatarFailure struct {
 	attempts  int
+	status    int
 	retryAt   time.Time
 	usedAt    time.Time
 	permanent bool
@@ -565,6 +567,7 @@ type avatarCache struct {
 	onFailed         func(url string, now time.Time) bool
 	uploadFn         func(key, *image.NRGBA) *tex
 	imageContext     context.Context
+	savedPreview     savedPreviewBinding
 	prefetch         imagePrefetchState
 	foregroundImages map[string]imagePrefetchRequest
 	previewViews     map[*sdlSubWindow]*previewView
@@ -755,6 +758,13 @@ func fetchImageResult(ctx context.Context, c *http.Client, raw string, media boo
 }
 
 func fetchImageSized(ctx context.Context, c *http.Client, raw string, media bool, side int, nativeStill *bool) (*image.NRGBA, bool) {
+	return fetchImageSizedStatus(ctx, c, raw, media, side, nativeStill, nil)
+}
+
+func fetchImageSizedStatus(ctx context.Context, c *http.Client, raw string, media bool, side int, nativeStill *bool, status *int) (*image.NRGBA, bool) {
+	if status != nil {
+		*status = 0
+	}
 	if !avatarURL(raw) && !(media && mediaURL(raw)) {
 		return nil, true
 	}
@@ -777,6 +787,9 @@ func fetchImageSized(ctx context.Context, c *http.Client, raw string, media bool
 		return nil, false
 	}
 	defer resp.Body.Close()
+	if status != nil {
+		*status = resp.StatusCode
+	}
 	if resp.StatusCode != 200 {
 		transient := resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
 		return nil, !transient
@@ -866,7 +879,8 @@ func startImagesWithClient(ctx context.Context, wg *sync.WaitGroup, media bool, 
 						continue
 					}
 					var nativeStill bool
-					im, permanent := fetchImageSized(reqCtx, client, req.url, media, req.previewSide, &nativeStill)
+					var status int
+					im, permanent := fetchImageSizedStatus(reqCtx, client, req.url, media, req.previewSide, &nativeStill, &status)
 					if reqCtx.Err() != nil {
 						if media && ctx.Err() == nil {
 							wakeUI()
@@ -879,7 +893,7 @@ func startImagesWithClient(ctx context.Context, wg *sync.WaitGroup, media bool, 
 					select {
 					case <-ctx.Done():
 						return
-					case a.done <- avatarResult{url: req.url, gen: req.gen, im: im, permanent: permanent, previewSide: req.previewSide, nativeStill: nativeStill}:
+					case a.done <- avatarResult{url: req.url, gen: req.gen, im: im, permanent: permanent, status: status, previewSide: req.previewSide, nativeStill: nativeStill}:
 						wakeUI()
 					}
 				}
@@ -1114,6 +1128,10 @@ func avatarRetryDelay(attempt int) time.Duration {
 }
 
 func (a *avatarCache) recordFailure(link string, permanent bool, now time.Time) bool {
+	return a.recordHTTPFailure(link, permanent, 0, now)
+}
+
+func (a *avatarCache) recordHTTPFailure(link string, permanent bool, status int, now time.Time) bool {
 	if a.failures == nil {
 		a.failures = map[string]avatarFailure{}
 	}
@@ -1131,6 +1149,7 @@ func (a *avatarCache) recordFailure(link string, permanent bool, now time.Time) 
 		}
 	}
 	f.attempts++
+	f.status = status
 	f.usedAt = now
 	if permanent || f.attempts >= avatarMaxRetries {
 		f.permanent = permanent
@@ -1338,6 +1357,7 @@ func (a *avatarCache) enqueueImageSized(link string, reqCtx context.Context, sid
 	var cancel context.CancelFunc
 	if a.media && reqCtx == nil && a.imageContext != nil {
 		reqCtx, cancel = context.WithCancel(a.imageContext)
+		reqCtx = a.savedPreview.contextFor(reqCtx, link)
 	}
 	select {
 	case a.want <- avatarRequest{url: link, gen: gen, ctx: reqCtx, previewSide: side}:
@@ -1436,7 +1456,7 @@ func (a *avatarCache) collect() bool {
 			delete(a.pending, result.url)
 			now := a.clock()
 			if result.im == nil {
-				terminal := a.recordFailure(result.url, result.permanent, now)
+				terminal := a.recordHTTPFailure(result.url, result.permanent, result.status, now)
 				if a.media || terminal && a.notifyFailed(result.url, now) {
 					dirty = true
 				}

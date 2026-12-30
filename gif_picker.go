@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	gifSourceSuggestion  = 2 // Zalo PC SGG_SRC_SUGGESTION
 	gifPageSize          = 20
 	gifSearchLimit       = 50             // Zalo PC search_by_kw_limit (pretty.js:341394)
 	gifTrendingLimit     = 50             // Zalo PC get_trending_limit (pretty.js:341394)
@@ -53,6 +54,7 @@ func normalizeGIFSearchKeyword(raw string) string {
 
 type gifItem struct {
 	ID                     string
+	ContentID              json.RawMessage `json:"contentId,omitempty"`
 	Title, Original, Thumb string
 	Small, Preview         string
 	Width, Height          int
@@ -196,12 +198,13 @@ func parseGIFs(raw json.RawMessage) ([]gifItem, int) {
 		}
 
 		item := gifItem{
-			ID:       field(r, "id", "gif_id", "gifId"),
-			Title:    field(r, "title", "name", "description"),
-			Original: gifURL(field(orig, "url")),
-			Small:    gifURL(field(normal, "url")),
-			Thumb:    gifURL(field(normal, "url")),
-			Preview:  gifURL(field(prev, "url")),
+			ID:        field(r, "id", "gif_id", "gifId"),
+			ContentID: r["id"],
+			Title:     field(r, "title", "name", "description"),
+			Original:  gifURL(field(orig, "url")),
+			Small:     gifURL(field(normal, "url")),
+			Thumb:     gifURL(field(normal, "url")),
+			Preview:   gifURL(field(prev, "url")),
 		}
 		if item.Original == "" {
 			item.Original = gifURL(field(r, "gifUrl", "hdUrl", "href", "url", "gif_url"))
@@ -2147,6 +2150,10 @@ func gifPicker(i int, q gifQuery) {
 }
 
 func submitGIF(i int, item gifItem) bool {
+	return submitGIFWithSource(i, item, 0)
+}
+
+func submitGIFWithSource(i int, item gifItem, source int) bool {
 	if online == nil || groups == nil || i < 0 || i >= len(groups.rows) {
 		return false
 	}
@@ -2158,11 +2165,12 @@ func submitGIF(i int, item gifItem) bool {
 	}
 	r := groups.rows[i]
 	return online.submit(operation{
-		action: "gif",
-		id:     r.ID,
-		direct: r.Direct,
-		gif:    item,
-		text:   "[GIF]",
+		action:    "gif",
+		id:        r.ID,
+		direct:    r.Direct,
+		gif:       item,
+		gifSource: source,
+		text:      "[GIF]",
 	})
 }
 
@@ -2186,26 +2194,30 @@ func sendGIF(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 			return "", errors.New("invalid GIF recipient")
 		}
 		res, err = c.Message.SendGIF(ctx, zalo.SendGIFReq{
-			ToUID:    toUID,
-			ThumbURL: v.Thumb,
-			HDURL:    v.Original,
-			SmallURL: small,
-			Width:    v.Width,
-			Height:   v.Height,
-			ClientID: op.clientID,
+			ToUID:     toUID,
+			ZSource:   op.gifSource,
+			ContentID: v.ContentID,
+			ThumbURL:  v.Thumb,
+			HDURL:     v.Original,
+			SmallURL:  small,
+			Width:     v.Width,
+			Height:    v.Height,
+			ClientID:  op.clientID,
 		})
 	} else {
 		if op.id == "" {
 			return "", errors.New("invalid GIF group")
 		}
 		res, err = c.Group.SendGIF(ctx, zalo.GroupGIFReq{
-			GroupID:  op.id,
-			ThumbURL: v.Thumb,
-			HDURL:    v.Original,
-			SmallURL: small,
-			Width:    v.Width,
-			Height:   v.Height,
-			ClientID: op.clientID,
+			GroupID:   op.id,
+			ZSource:   op.gifSource,
+			ContentID: v.ContentID,
+			ThumbURL:  v.Thumb,
+			HDURL:     v.Original,
+			SmallURL:  small,
+			Width:     v.Width,
+			Height:    v.Height,
+			ClientID:  op.clientID,
 		})
 	}
 	if err != nil {

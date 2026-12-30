@@ -808,13 +808,35 @@ func checkLiveArchiveBindings(t *testing.T, ctx context.Context, c *zalo.Client,
 		t.Logf("full group directory available=%t mapped=%d still_pending=%d", err == nil, len(all), matched)
 	}
 	if pins, err := c.Conv.ListPinned(ctx); err == nil {
-		var list struct{ Conversations []string }
+		var list struct{ Conversations, OtherTabConvs []string }
 		decoded := json.Unmarshal(decodeObject(pins), &list) == nil && list.Conversations != nil
+		order, ok := decodeConversationPins(pins)
+		if !ok || !decoded {
+			t.Fatal("unsupported response from the read-only pin list")
+		}
+		// Use the production decoder and order used by the conversation list,
+		// without persisting anything in the user's actual archive.
+		preview := inbox.NewPrivate()
+		defer preview.Close()
+		preview.ReplacePins(order, preview.PinRevision())
+		rows, positions, _ := preview.Snapshot(nil, nil)
+		unique := make(map[model.ID]bool)
+		for _, id := range order {
+			if unique[id] {
+				continue
+			}
+			i := len(unique)
+			if i >= len(positions) || rows[positions[i]].ID != id || !rows[positions[i]].Pinned {
+				t.Fatalf("pin order mismatch at index %d", i)
+			}
+			unique[id] = true
+		}
+		t.Logf("pin order verified=%d priority=%d other=%d", len(unique), len(list.Conversations), len(list.OtherTabConvs))
 		missing, legacy, direct, group, cloud, unknownPrefix, rawUID := 0, 0, 0, 0, 0, 0, 0
 		pagesOK, boards, topics, targets, jumps := 0, 0, 0, 0, 0
 		oldestOK, oldestJump, multiPage := 0, 0, 0
-		for _, key := range list.Conversations {
-			if len(key) < 2 {
+		for _, key := range append(list.Conversations, list.OtherTabConvs...) {
+			if len(key) < 2 || key == "m1" {
 				continue
 			}
 			normal := model.ID("u" + key[1:])

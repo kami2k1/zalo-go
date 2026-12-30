@@ -49,7 +49,11 @@ func TestStickerSuggestionOnlyRequestsKnownPhrasesAndCaches(t *testing.T) {
 	})
 	var cache stickerSuggestionCache
 	for _, phrase := range []string{"unknown ok", "secret", "xin chào", "xin chào"} {
-		got := cache.fetch(t.Context(), client, phrase)
+		result := cache.fetch(t.Context(), client, phrase)
+		if len(result.gifs) != 0 {
+			t.Fatal("ID-only GIF was accepted as a sendable suggestion")
+		}
+		got := result.items
 		if phrase == "xin chào" {
 			if len(got) != 1 || got[0].Item.ID != 771 || got[0].cateID() != 42 {
 				t.Fatalf("bad sticker data %+v", got)
@@ -125,11 +129,11 @@ func TestStickerSuggestionDebounceAndStaleResultGuard(t *testing.T) {
 		t.Fatal("plain Enter was stolen")
 	}
 	stickerSuggestionOnDraftChanged()
-	old := make(chan []stickerMeta, 1)
+	old := make(chan stickerSuggestionResult, 1)
 	stickerSuggestions.ch = old
 	draft = "ok"
 	stickerSuggestionOnDraftChanged()
-	old <- []stickerMeta{{Item: model.StickerItem{ID: 999}}}
+	old <- stickerSuggestionResult{items: []stickerMeta{{Item: model.StickerItem{ID: 999}}}}
 	stickerSuggestionPoll()
 	if stickerSuggestions.visible || stickerSuggestions.ch != nil {
 		t.Fatal("stale result applied")
@@ -214,14 +218,14 @@ func TestStickerSuggestionsRespectAccountTimingAndLimit(t *testing.T) {
 	if due := stickerSuggestions.due; due.Before(start.Add(600*time.Millisecond)) || due.After(time.Now().Add(600*time.Millisecond)) {
 		t.Fatal("did not respect server debounce")
 	}
-	if got := online.suggest.fetch(t.Context(), online.c, "xin chào"); len(got) != 1 || got[0].Item.ID != 1 || calls.Load() != 2 {
+	if got := online.suggest.fetch(t.Context(), online.c, "xin chào").items; len(got) != 1 || got[0].Item.ID != 1 || calls.Load() != 2 {
 		t.Fatalf("unexpected requested items %+v", got)
 	}
 	stickerSuggestionHide()
 	cfg.SuggestedStickers = 0
 	online.c = testChatDisplayClient(t, cfg, handler)
 	stickerSuggestionOnDraftChanged()
-	if stickerSuggestions.pending || len(online.suggest.fetch(t.Context(), online.c, "xin chào")) != 0 || calls.Load() != 2 {
+	if stickerSuggestions.pending || online.suggest.fetch(t.Context(), online.c, "xin chào").size() != 0 || calls.Load() != 2 {
 		t.Fatal("disabled feature fetched a suggestion")
 	}
 }

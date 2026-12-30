@@ -352,6 +352,14 @@ func earliestVisibleMessageExpiryMS() int64 {
 // main SDL event loop sleeps deeply instead of polling at 10 Hz.
 func nextDeadline(now time.Time) time.Time {
 	var dl time.Time
+	if viewer != nil && viewer.loadingPhoto() && !viewer.loadStarted.IsZero() {
+		if due := viewer.loadStarted.Add(viewerLoadingDelay); due.After(now) {
+			dl = earlierDeadline(dl, due)
+		}
+		if viewer.waitPreview != "" {
+			dl = earlierDeadline(dl, viewer.loadStarted.Add(viewerLoadTimeout))
+		}
+	}
 	if stickerSuggestions.pending {
 		dl = earlierDeadline(dl, stickerSuggestions.due)
 	}
@@ -870,6 +878,10 @@ func saveWindowBounds(a *archive, b windowBounds) error {
 }
 
 func displayUsableLogicalBounds(display int) (rect, bool) {
+	return displayUsableBoundsForOpener(display, nil)
+}
+
+func displayUsableBoundsForOpener(display int, opener *sdlSubWindow) (rect, bool) {
 	if api.GetDisplayUsableBounds == nil {
 		return rect{}, false
 	}
@@ -877,12 +889,10 @@ func displayUsableLogicalBounds(display int) (rect, bool) {
 	if api.GetDisplayUsableBounds(int32(max(0, display)), &b) != 0 || b.W <= 0 || b.H <= 0 {
 		return rect{}, false
 	}
-	return rect{
-		X: int32(windowToLogicalPx(int(b.X))),
-		Y: int32(windowToLogicalPx(int(b.Y))),
-		W: int32(windowToLogicalPx(int(b.W))),
-		H: int32(windowToLogicalPx(int(b.H))),
-	}, true
+	// createSubWindow converts back to SDL coordinates with the opener's scale.
+	scale := subWindowCoordScale(opener)
+	toLogical := func(px int32) int32 { return int32(math.Round(float64(px) / scale)) }
+	return rect{X: toLogical(b.X), Y: toLogical(b.Y), W: toLogical(b.W), H: toLogical(b.H)}, true
 }
 
 func restoreMainWindowBounds(a *archive) {

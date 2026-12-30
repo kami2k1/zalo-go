@@ -42,6 +42,16 @@ const (
 	maxStrangerCacheLen = 4096
 )
 
+// The key in gridInfoMap and the optional groupId in its row both denote
+// the local PC group. A conflicting row cannot be attached to either one.
+func groupInfoMapID(key string, g model.GroupInfo) model.ID {
+	id := normalizeGroupID(model.ID(key))
+	if id == "" || (g.GroupID != "" && normalizeGroupID(g.GroupID) != id) {
+		return ""
+	}
+	return id
+}
+
 func directory(raw json.RawMessage) (map[string]model.GroupInfo, bool) {
 	var response struct {
 		Versions map[string]json.RawMessage `json:"gridVerMap"`
@@ -64,6 +74,7 @@ func directory(raw json.RawMessage) (map[string]model.GroupInfo, bool) {
 			out[gid.String()] = model.GroupInfo{}
 		}
 	}
+	consistent := true
 	add := func(key string, value json.RawMessage) {
 		var info model.GroupInfo
 		// A partial summary can contain unsupported member shapes. Keep
@@ -79,8 +90,12 @@ func directory(raw json.RawMessage) (map[string]model.GroupInfo, bool) {
 			info.Raw = value
 		}
 		gid := normalizeGroupID(info.GroupID)
-		if gid == "" {
-			gid = normalizeGroupID(model.ID(key))
+		if key != "" {
+			gid = groupInfoMapID(key, info)
+			if gid == "" {
+				consistent = false
+				return
+			}
 		}
 		if gid == "" {
 			return
@@ -88,6 +103,13 @@ func directory(raw json.RawMessage) (map[string]model.GroupInfo, bool) {
 		info.GroupID = gid
 		if info.Avatar == "" {
 			info.Avatar = info.FullAvatar
+		}
+		if prev := out[gid.String()]; len(prev.Raw) != 0 {
+			a, b := groupTransferID(prev), groupTransferID(info)
+			if a != "" && b != "" && a != b {
+				consistent = false
+				return
+			}
 		}
 		out[gid.String()] = info
 	}
@@ -98,6 +120,9 @@ func directory(raw json.RawMessage) (map[string]model.GroupInfo, bool) {
 		add("", v)
 	}
 	delete(out, "")
+	if !consistent {
+		return nil, false
+	}
 	return out, response.Versions != nil || response.Info != nil || response.List != nil
 }
 
@@ -278,27 +303,24 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 			missing = true
 		}
 		for id, g := range info {
-			if g.GroupID != "" {
-				id = string(g.GroupID)
+			gid := groupInfoMapID(id, g)
+			if _, requested := versions[gid.String()]; !requested {
+				missing = true
+				continue
 			}
-			gid := normalizeGroupID(model.ID(id))
-			if gid != "" {
-				if _, requested := versions[gid.String()]; requested {
-					rememberGroup(gid, g)
-				}
-				avt := g.Avatar
-				if avt == "" {
-					avt = g.FullAvatar
-				}
-				if owner != nil {
-					owner.stageGroupPolicy(gid, g, epoch)
-				}
-				s.DescribeWithAvatar(gid, g.Name, g.TotalMember, avt)
+			rememberGroup(gid, g)
+			avt := g.Avatar
+			if avt == "" {
+				avt = g.FullAvatar
+			}
+			if owner != nil {
+				owner.stageGroupPolicy(gid, g, epoch)
+			}
+			s.DescribeWithAvatar(gid, g.Name, g.TotalMember, avt)
 
-				memberAvts := extractGroupMemberAvatars(g.Raw)
-				if g.Type == 2 || len(memberAvts) > 0 {
-					s.SetGroupMeta(gid, g.Type == 2, memberAvts)
-				}
+			memberAvts := extractGroupMemberAvatars(g.Raw)
+			if g.Type == 2 || len(memberAvts) > 0 {
+				s.SetGroupMeta(gid, g.Type == 2, memberAvts)
 			}
 		}
 	}

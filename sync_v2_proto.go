@@ -1453,8 +1453,9 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 						})
 					}
 				}
-				if m.Meta.Quote != nil {
-					q := m.Meta.Quote
+				// A reply can outlive its quote. The archive and its backups
+				// cannot expire nested quotes, so keep only permanent ones.
+				if q := m.Meta.Quote; q != nil && (q.TTL == nil || *q.TTL == 0) {
 					owner := resolveID(q.OwnerID, false)
 					extra.Version = 1
 					extra.QuoteID = q.GlobalMsgID
@@ -1505,8 +1506,8 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 				Self:     isSelf,
 				Recalled: recalled,
 			}
-			if m.Meta != nil && m.Meta.Quote != nil {
-				msg.Quote = m.Meta.Quote.Msg
+			if extra.Quote != nil {
+				msg.Quote = extra.Quote.Msg
 			}
 			entries = append(entries, TransferMessageEntry{
 				ThreadID: threadID,

@@ -860,7 +860,7 @@ func TestPhoneTransferV1PullMobileAndCrossDBHappyPath(t *testing.T) {
 	if snap.State != TransferCompleted || snap.ReceivedBytes <= 0 || snap.ImportedMessages != 1 || !snap.AckSent {
 		t.Fatalf("unexpected V1 snapshot: %+v", snap)
 	}
-	if api.callCount("PullMobileMsg") != 1 || api.callCount("GetCrossDB") != 1 || api.callCount("DeleteMobileSnapshot") != 1 || api.callCount("ConfirmSyncMsg") != 1 {
+	if api.callCount("PullMobileMsg") != 1 || api.callCount("GetCrossDB") != 1 || api.callCount("DeleteMobileSnapshot") != 1 || api.callCount("ConfirmSyncMsg") != 0 {
 		t.Fatalf("unexpected V1 API sequence: %v", api.calls)
 	}
 	msgs, err := a.page(t.Context(), "u300", inbox.Message{})

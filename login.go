@@ -636,6 +636,7 @@ func runLive(c *zalo.Client) {
 				return
 			}
 			online.attachArchive(cache)
+			sessionPhotos(sessionCtx).attach(cache, s)
 			s.SetSink(cache)
 			restoreMainWindowBounds(cache)
 			p, e := cache.prefs()
@@ -646,7 +647,7 @@ func runLive(c *zalo.Client) {
 				maps.Copy(online.drafts, p.Drafts)
 				online.draftMarks = p.DraftMarks
 				applyAudio(p.Audio)
-				maps.Copy(online.pins, p.Pins)
+				s.ReplacePins(cachedPinOrder(p), s.PinRevision())
 				online.restore = p.Selected
 				if p.Dark {
 					theme = night
@@ -664,7 +665,6 @@ func runLive(c *zalo.Client) {
 		online.initSharing()
 		online.restoreQueue()
 		online.openDirectory(s)
-		pins := maps.Clone(online.pins)
 		photos = startAvatars(sessionCtx, &wg)
 		previews = startPreviews(sessionCtx, &wg)
 		online.refreshPreviews()
@@ -727,7 +727,7 @@ func runLive(c *zalo.Client) {
 		sessionNetwork := online
 		wg.Go(func() {
 			loadGroups(sessionCtx, curClient, s)
-			loadPinned(sessionCtx, curClient, s, pins)
+			sessionNetwork.loadPinned(sessionCtx)
 			sessionNetwork.repairImportedThreads(sessionCtx, toolArch)
 		})
 		loop(sessionStop, false)
@@ -746,6 +746,7 @@ func runLive(c *zalo.Client) {
 		curClient.SetQueueCursorStore(nil)
 		unbind()
 		wg.Wait()
+		sessionPhotos(sessionCtx).shutdown(forgetLocal)
 
 		if forgetLocal || logoutOnly {
 			logoutCtx, logoutCancel := context.WithTimeout(context.Background(), 5*time.Second)

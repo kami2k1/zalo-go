@@ -2258,7 +2258,12 @@ func libraryTilePreview(m inbox.Message, thumb string, size int) *tex {
 		}
 		return previews.displayPreview(thumb, side, true)
 	}
-	return previews.squarePhotoTile([3]string{thumb, c.URL, c.HDURL}, size, c.Width, c.Height)
+	previews.bindSavedPhotoMessage(m, c)
+	links := [3]string{thumb, c.URL, c.HDURL}
+	if mediaURL(c.OriginalURL) && (!mediaURL(c.HDURL) || previews.isExhausted(c.HDURL)) {
+		links[2] = c.OriginalURL
+	}
+	return previews.squarePhotoTile(links, size, c.Width, c.Height)
 }
 
 func rpOpenMediaMessage(m inbox.Message) {
@@ -2329,7 +2334,9 @@ func rpDownloadMediaItem(m inbox.Message) {
 	if online == nil || online.wg == nil {
 		return
 	}
+	thread := rightPanel.threadID
 	rightPanel.runAsyncAction("dl", 0, func(ctx context.Context, _ *zalo.Client) (string, func(), error) {
+		ctx = withSavedPhotoMessage(ctx, thread, m)
 		dir, err := safeDownloadDir()
 		if err != nil {
 			return "", nil, err

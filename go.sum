@@ -31,8 +31,8 @@ github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+
 github.com/hajimehoshi/go-mp3 v0.3.4 h1:NUP7pBYH8OguP4diaTZ9wJbUbk3tC0KlfzsEpWmYj68=
 github.com/hajimehoshi/go-mp3 v0.3.4/go.mod h1:fRtZraRFcWb0pu7ok0LqyFhCUrPeMsGRSVop0eemFmo=
 github.com/hajimehoshi/oto/v2 v2.3.1/go.mod h1:seWLbgHH7AyUMYKfKYT9pg7PhUu9/SisyJvNTT+ASQo=
-github.com/kami2k1/zalo-api v0.0.0-20261229194953-7583560fb707 h1:KHwEdxUzmMKf26H6DUGJImWGoFzQYiatRo7gmM3Z3Kw=
-github.com/kami2k1/zalo-api v0.0.0-20261229194953-7583560fb707/go.mod h1:VEbOJEek8p1iWKRCGtIEplyOqCeF2Jq+eTF1AsT5SLs=
+github.com/kami2k1/zalo-api v0.0.0-20261230163659-24c9a5ec0cc0 h1:Vguem3V/J2Cvkp8JoRDxpOpxIDsOtOEPsFtwfMjjwfw=
+github.com/kami2k1/zalo-api v0.0.0-20261230163659-24c9a5ec0cc0/go.mod h1:VEbOJEek8p1iWKRCGtIEplyOqCeF2Jq+eTF1AsT5SLs=
 github.com/klauspost/compress v1.20.1 h1:T7kKElXUMXrUJ2E9QhQhxFtcK5rPyLdsGZvdbLMPdiQ=
 github.com/klauspost/compress v1.20.1/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=

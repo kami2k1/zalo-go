@@ -898,14 +898,18 @@ func TestP6AMediaCardsSDLRenderHoverAndRoundedCorners(t *testing.T) {
 		albMsgs := []inbox.Message{
 			syntheticAlbumPhoto("m0", "mix", 0, 3, 800, 600, false, "", false, true),
 			syntheticAlbumPhoto("m1", "mix", 1, 3, 600, 800, false, "", true, false),
-			syntheticCard(model.MsgTypePhoto, `{"description":"broken"}`),
+			syntheticCard(model.MsgTypePhoto, `{"href":"https://photo.zadn.vn/missing-tile.jpg"}`),
 		}
 		albMsgs[2].ID = "m2"
+		oldPreviews := previews
+		previews = &avatarCache{media: true}
+		previews.recordHTTPFailure(albMsgs[2].Card().URL, true, 404, previews.clock())
 		vAlb := albumPresentation(albMsgs, 3, 420)
 		frame++
 		resetCardHits()
 		timelineHasHover = false
 		vAlb.draw(40, 40, vAlb.w)
+		previews = oldPreviews
 		sawTileRetry := false
 		for _, h := range cardHits {
 			if h.action == "media_retry" && h.msg.ID == "m2" {

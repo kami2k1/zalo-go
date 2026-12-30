@@ -67,6 +67,7 @@ type Row struct {
 }
 type group struct {
 	membershipChanged bool
+	pinEdited         uint64
 	deleted           DeletionBoundary
 	deletedAtOpen     func(string) bool
 	Row
@@ -149,6 +150,8 @@ type Store struct {
 	pendingOAFlags      map[model.ID]oaFlagsState
 	mu                  sync.Mutex
 	groups              []group
+	pinned              []int // stable slots, highest pin priority first
+	pinRevision         uint64
 	lookup              map[model.ID]int
 	marks               map[model.ID]bool
 	first, last, active int
@@ -235,7 +238,7 @@ func (s *Store) SetSink(sink Sink) {
 			}
 			s.groups[i].Left = left
 			if left {
-				s.groups[i].Pinned = false
+				s.unpinLocked(i)
 			}
 		}
 		if len(changes) > 0 {
@@ -255,6 +258,9 @@ func (s *Store) SetSink(sink Sink) {
 			g := &s.groups[i]
 			g.deleted = b
 			g.Removed = g.LastID == "" || b.Covers(g.At, g.LastID)
+			if g.Removed {
+				s.unpinLocked(i)
+			}
 			s.rememberClear(id, b.ID)
 		}
 		if len(cuts) > 0 {
@@ -1093,23 +1099,6 @@ var ReactionEmoji = map[model.ReactionIcon]string{
 	model.ReactLike: "👍", model.ReactHeart: "❤️", model.ReactHaha: "😂", model.ReactWow: "😮", model.ReactCry: "😢", model.ReactAngry: "😡", model.ReactClear: "",
 }
 
-func (s *Store) Pin(id model.ID, value bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := model.ID(id.StripGroupPrefix())
-	i, ok := s.lookup[key]
-	if !ok && value {
-		i = s.register(key)
-		ok = i >= 0
-	}
-	if ok && value && (s.groups[i].Left || s.groups[i].Removed) {
-		return
-	}
-	if ok && s.groups[i].Pinned != value {
-		s.groups[i].Pinned = value
-		s.change()
-	}
-}
 func (s *Store) Mark(i int, unread bool) {
 	var badge UnreadCheckpoint
 	s.lockUnread()
@@ -2304,11 +2293,9 @@ func (s *Store) Snapshot(rows []Row, order []int) ([]Row, []int, uint64) {
 		order = order[:0]
 		s.outOfOrder = false
 	}
-	for i := s.first; i >= 0; i = s.groups[i].next {
-		if s.groups[i].Pinned {
-			order = append(order, i)
-		}
-	}
+	// Messages can promote a conversation in the activity list, but its
+	// place in the pinned section is determined by pin priority alone.
+	order = append(order, s.pinned...)
 	for i := s.first; i >= 0; i = s.groups[i].next {
 		row := s.groups[i].Row
 		if s.isSendToMeLocked(row.ID) {

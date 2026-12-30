@@ -32,8 +32,10 @@ func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 		}
 	}
 	s := TransferSnapshot{
+		V1:   m.v1,
 		Mode: cp.Mode, State: state, ErrorCode: cp.LastErrorCode, FailureStep: transferFailureStep(cp.LastError),
-		StatusLabel:   m.transferLabelLocked(),
+		StatusLabel:      m.transferLabelLocked(),
+		DeduplicatedMsgs: m.deduplicatedMsgs, RecallsApplied: m.recallsApplied,
 		WaitStartedMS: transferMillis(m.waitStarted), WaitDeadlineMS: transferMillis(m.waitDeadline),
 		ImportedCommitted: cp.ImportedCommitted, AckSent: cp.AckSent,
 		MobileConfirmed: m.mobileConfirmed, BypassConfirmed: m.bypassConfirmed, MobileStatus: m.mobileStatus,
@@ -189,6 +191,9 @@ func (m *PhoneTransferManager) restoreTransferProgressLocked(cp TransferCheckpoi
 		m.waitDeadline = time.UnixMilli(cp.WaitDeadlineMS)
 	}
 	m.mode, m.sessionID, m.pubKeyEncoded = cp.Mode, cp.SessionID, cp.PublicKey
+	if cp.Mode == ModePhoneTransferV1 {
+		m.v1 = cp.V1
+	}
 	m.totalChunks, m.seenChunks = cp.TotalChunks, cp.ReceivedChunks
 	m.receivedBytes, m.previousChunks, m.chunkBytes = cp.ReceivedBytes, cp.PriorChunks, 0
 	m.importedMessages, m.deduplicatedMsgs, m.recallsApplied = cp.ImportedMessages, cp.DeduplicatedMsgs, cp.RecallsApplied

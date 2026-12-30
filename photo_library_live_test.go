@@ -54,7 +54,7 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 			if os.Getenv("LIVE_PHOTO_COMPAT_ONLY") == "1" && photoCompatibilityURL(thumb) == thumb {
 				continue
 			}
-			for _, link := range []string{thumb, c.URL, c.Thumbnail, c.HDURL} {
+			for _, link := range []string{thumb, c.URL, c.Thumbnail, c.HDURL, c.OriginalURL} {
 				if avatarURL(link) {
 					allow[link] = true
 					allow[photoCompatibilityURL(link)] = true
@@ -75,6 +75,10 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 	fields := map[string]int{}
 	for _, m := range photos {
 		var root, params, ext object
+		c := m.Card()
+		if avatarURL(c.OriginalURL) {
+			fields["distinct_original"]++
+		}
 		_ = json.Unmarshal(decodeObject(m.Details().Payload), &root)
 		_ = json.Unmarshal(decodeObject(root["params"]), &params)
 		_ = json.Unmarshal(decodeObject(root["extMsgProp"]), &ext)
@@ -100,6 +104,12 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 			}
 			if strings.Contains(u.Path, "/jxl/") && strings.HasSuffix(u.Path, ".jxl") {
 				fields["jxl_path"]++
+				if u.Query().Has("jxlstatus") {
+					fields["jxl_format_flag"]++
+				}
+				if u.Query().Has("e2esession") {
+					fields["jxl_session_bound"]++
+				}
 			}
 		}
 		if m.At > 0 && now-m.At > 14*24*60*60*1000 {
@@ -110,6 +120,10 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 		}
 	}
 	t.Logf("gallery metadata total=%d %v", len(photos), fields)
+	if os.Getenv("LIVE_PHOTO_FORMAT_PROBE") == "1" {
+		probeOutgoingPhotoFormats(t, photos)
+		return
+	}
 	if os.Getenv("LIVE_PHOTO_METADATA_ONLY") == "1" {
 		return
 	}
@@ -219,7 +233,10 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 				shown++
 				c := m.Card()
 				var active *tex
-				for _, link := range []string{rpMediaThumbURL(m), c.URL, c.HDURL} {
+				for _, link := range []string{rpMediaThumbURL(m), c.URL, c.HDURL, c.OriginalURL} {
+					if link == "" {
+						continue
+					}
 					if tx := textures[previews.key(link)]; link != "" && tx != nil && tx.frame == frame {
 						active = tx
 						break
@@ -262,7 +279,7 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 		}
 		c := m.Card()
 		tried, received := false, false
-		for _, link := range []string{rpMediaThumbURL(m), c.URL, c.HDURL} {
+		for _, link := range []string{rpMediaThumbURL(m), c.URL, c.HDURL, c.OriginalURL} {
 			if !allow[link] {
 				continue
 			}

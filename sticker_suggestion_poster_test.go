@@ -41,7 +41,7 @@ func TestStickerSuggestionIncompletePostersResolveOnce(t *testing.T) {
 	})
 	var cache stickerSuggestionCache
 	for range 2 {
-		got := cache.fetch(t.Context(), client, "ok")
+		got := cache.fetch(t.Context(), client, "ok").items
 		if len(got) != 4 {
 			t.Fatalf("expected 4 suggestions, got %d", len(got))
 		}

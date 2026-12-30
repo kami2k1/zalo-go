@@ -397,13 +397,16 @@ func threadLocalData(id model.ID, name string) {
 		}, e
 	})
 }
+
+const chatExportSubdir = "Downloads/ZaloGo/Exports"
+
 func exportLocalChat(id model.ID, name string) {
 	if online == nil || online.archive == nil || !chatAccess(id) {
 		return
 	}
 	a := online.archive
 	d := sheet
-	confirm("Xuất lịch sử trò chuyện", name+"\nXuất các tin đã lưu trên máy vào Downloads/Zalo/Exports. Bản xuất chứa nội dung đọc được cùng thông tin đính kèm. Ảnh và tệp gốc không được tải thêm.", func() {
+	confirm("Xuất lịch sử trò chuyện", name+"\nXuất các tin đã lưu trên máy vào "+chatExportSubdir+". Bản xuất chứa nội dung đọc được cùng thông tin đính kèm. Ảnh và tệp gốc không được tải thêm.", func() {
 		if sheet != d || !chatAccess(id) {
 			return
 		}
@@ -448,7 +451,7 @@ func exportLocalChat(id model.ID, name string) {
 					return
 				}
 				d.title = "Đã xuất lịch sử"
-				d.add("outline-text-file", filepath.Base(path), fmt.Sprintf("%d tin · Downloads/Zalo/Exports", n), nil)
+				d.add("outline-text-file", filepath.Base(path), fmt.Sprintf("%d tin · %s", n, chatExportSubdir), nil)
 				d.add("outline-copy", "Sao chép đường dẫn", "", func() { copyText(path) })
 				d.add("tab-msg-act", "Trở về trò chuyện", "", func() { dismissSheet(); showConversation(id, name, 0, "") })
 			}, e
@@ -471,7 +474,7 @@ func (a *archive) exportChat(ctx context.Context, id model.ID, name string, stop
 	if e != nil {
 		return "", 0, e
 	}
-	dir := filepath.Join(home, "Downloads", "ZaloGo", "Exports")
+	dir := filepath.Join(home, filepath.FromSlash(chatExportSubdir))
 	return a.exportChatToDir(ctx, dir, id, name, stop, report)
 }
 func (a *archive) exportChatToDir(ctx context.Context, dir string, id model.ID, name string, stop <-chan struct{}, report func(int64)) (path string, n int64, err error) {

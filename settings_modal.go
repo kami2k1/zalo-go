@@ -3683,28 +3683,7 @@ func settingsModalKey(code int, mods uint16) bool {
 			return true
 		}
 		if combo, ok := formatCapturedHotkey(code, mods); ok {
-			if settingsUI.captureHotkey == "withWin" {
-				if combo == settingsUI.prefs.HotkeyScreenshotNoWin {
-					settingsUI.statusMsg = "Phím tắt bị trùng với chụp không kèm cửa sổ Zalo"
-					settingsUI.statusErr = true
-				} else {
-					settingsUI.prefs.HotkeyScreenshotWithWin = combo
-					saveSettingsModalPrefs()
-					settingsUI.statusMsg = "Đã cập nhật phím tắt: " + combo
-					settingsUI.statusErr = false
-				}
-			} else {
-				if combo == settingsUI.prefs.HotkeyScreenshotWithWin {
-					settingsUI.statusMsg = "Phím tắt bị trùng với chụp kèm cửa sổ Zalo"
-					settingsUI.statusErr = true
-				} else {
-					settingsUI.prefs.HotkeyScreenshotNoWin = combo
-					saveSettingsModalPrefs()
-					settingsUI.statusMsg = "Đã cập nhật phím tắt: " + combo
-					settingsUI.statusErr = false
-				}
-			}
-			settingsUI.captureHotkey = ""
+			setScreenshotKey(combo)
 		}
 		return true
 	}

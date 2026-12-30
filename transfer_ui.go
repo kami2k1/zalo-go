@@ -11,6 +11,15 @@ import (
 var transferStatusNextTick time.Time
 
 func transferBarPercent(s TransferSnapshot) int {
+	if s.Mode == ModePhoneTransferV1 {
+		p := s.V1
+		switch {
+		case s.State == TransferDecrypting && p.Opened > 0 && p.Threads >= p.Opened:
+			return min(99, int(int64(p.Opened)*100/int64(p.Threads)))
+		case s.State == TransferImporting && p.Scanned > 0 && p.Expected >= p.Scanned:
+			return min(99, int(int64(p.Scanned)*100/int64(p.Expected)))
+		}
+	}
 	if s.State == TransferReceiving && s.ChunkBytes > 0 {
 		if s.ChunkSize < s.ChunkBytes {
 			return 0
@@ -92,8 +101,26 @@ func transferActivityText(s TransferSnapshot, mobileIdle bool) (title, detail, t
 		detail = "Đang kiểm tra gói dữ liệu đã nhận"
 	case TransferDecrypting:
 		detail = "Đang xử lý gói dữ liệu đã nhận"
+		if s.Mode == ModePhoneTransferV1 && s.V1.Downloaded {
+			title = "Đang mở gói tin nhắn V1"
+			if s.V1.Opened > 0 {
+				detail = "Đã mở " + groupedCount(s.V1.Opened) + " cuộc trò chuyện"
+				if s.V1.Threads >= s.V1.Opened {
+					detail = "Đã mở " + groupedCount(s.V1.Opened) + "/" + groupedCount(s.V1.Threads) + " cuộc trò chuyện"
+				}
+			}
+		}
 	case TransferImporting:
 		detail = "Đang lưu tin nhắn vào lịch sử trên máy"
+		if s.Mode == ModePhoneTransferV1 && s.V1.Downloaded {
+			detail = "Đang đối chiếu cuộc trò chuyện với tài khoản"
+			if s.V1.Scanned > 0 {
+				detail = "Đã kiểm tra " + groupedCount(s.V1.Scanned) + " tin nhắn"
+				if s.V1.Expected >= s.V1.Scanned {
+					detail = "Đã kiểm tra " + groupedCount(s.V1.Scanned) + "/" + groupedCount(s.V1.Expected) + " tin nhắn"
+				}
+			}
+		}
 	case TransferAcking:
 		detail = "Đã lưu dữ liệu. Đang xác nhận hoàn tất với điện thoại"
 	case TransferUploading:
@@ -192,6 +219,13 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 	if s.TotalChunks > 0 {
 		count = fmt.Sprintf("%d/%d gói · Đã lưu %d tin", s.ReceivedChunks, s.TotalChunks, s.ImportedMessages)
 	}
+	if s.Mode == ModePhoneTransferV1 && s.ReceivedChunks == 0 && s.ReceivedBytes > 0 {
+		if s.V1.Downloaded {
+			count = fmt.Sprintf("Đã tải 1 gói · Đã lưu %d tin", s.ImportedMessages)
+		} else {
+			count = fmt.Sprintf("Chưa nhập xong gói dữ liệu · Đã lưu %d tin", s.ImportedMessages)
+		}
+	}
 	if s.State == TransferCompleted {
 		line = "100% · " + line
 	} else if s.State == TransferReceiving && s.ChunkBytes > 0 {
@@ -227,6 +261,13 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 		count = "Đang xử lý dữ liệu đã nhận"
 	}
 	d.add("Backup_24_Line", line, count, nil)
+	if s.Mode == ModePhoneTransferV1 && s.V1.Scanned > 0 && (s.DeduplicatedMsgs > 0 || s.V1.Omitted > 0 || s.V1.Rejected > 0) {
+		detail := "Đã có trên máy " + groupedCount(s.DeduplicatedMsgs) + " tin"
+		if skipped := s.V1.Omitted + s.V1.Rejected; skipped > 0 {
+			detail += " · Bỏ qua " + groupedCount(skipped) + " tin"
+		}
+		d.add("Info_24_Line", "Đã kiểm tra "+groupedCount(s.V1.Scanned)+" tin nhắn", detail, nil)
+	}
 	if s.State == TransferFailed && s.FailureStep != "" {
 		d.add("Info_24_Line", "Bước xảy ra lỗi", s.FailureStep, nil)
 	}

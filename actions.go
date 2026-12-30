@@ -3259,7 +3259,7 @@ func pinConversation(i int) {
 		if r.Pinned {
 			action = "threadUnpin"
 		}
-		online.submit(operation{action: action, id: r.ID, direct: r.Direct})
+		online.submit(operation{action: action, id: r.ID, direct: r.Direct, pinTab: tabIndex(groups.otherChat(r.ID))})
 	} else {
 		r := groups.rows[i]
 		groups.store.Pin(r.ID, !r.Pinned)

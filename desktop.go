@@ -709,7 +709,6 @@ type badgeGateKey struct {
 
 type desktopSDLFuncs struct {
 	once           sync.Once
-	hideWindow     func(uintptr)
 	showWindow     func(uintptr)
 	raiseWindow    func(uintptr)
 	setAlwaysOnTop func(uintptr, int32)
@@ -727,7 +726,6 @@ func bindDesktopSDL() {
 			defer func() { _ = recover() }()
 			purego.RegisterLibFunc(fn, sdlHandle, sym)
 		}
-		bind(&desktopSDL.hideWindow, "SDL_HideWindow")
 		bind(&desktopSDL.showWindow, "SDL_ShowWindow")
 		bind(&desktopSDL.raiseWindow, "SDL_RaiseWindow")
 		bind(&desktopSDL.setAlwaysOnTop, "SDL_SetWindowAlwaysOnTop")
@@ -738,10 +736,20 @@ func bindDesktopSDL() {
 type sdlWindowHost struct{}
 
 func (sdlWindowHost) Hide() {
-	bindDesktopSDL()
-	if mw := mainWindowPtr(); mw != 0 && desktopSDL.hideWindow != nil {
-		desktopSDL.hideWindow(mw)
+	mw := mainWindowPtr()
+	if mw == 0 || api.HideWindow == nil {
+		return
 	}
+	// The Windows close-to-tray path leaves maximized mode before hiding.
+	// A taskbar minimize must preserve the previous state for the next restore.
+	if runtime.GOOS == "windows" && api.GetWindowFlags != nil && api.RestoreWindow != nil {
+		flags := api.GetWindowFlags(mw)
+		if flags&(sdlWindowFlagMaximized|sdlWindowFlagMinimized|sdlWindowFlagHidden) == sdlWindowFlagMaximized {
+			api.RestoreWindow(mw)
+			windowMaximized = false
+		}
+	}
+	api.HideWindow(mw)
 }
 func (sdlWindowHost) Show() {
 	bindDesktopSDL()

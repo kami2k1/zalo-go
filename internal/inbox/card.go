@@ -3,6 +3,7 @@ package inbox
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"math"
 	"net/url"
 	"path/filepath"
@@ -236,6 +237,7 @@ type TemplateChild struct {
 type TemplateCard struct {
 	TemplateID       string           `json:"templateId,omitempty"`
 	Format           string           `json:"format,omitempty"`
+	LayoutType       *int             `json:"layoutType,omitempty"`
 	Title            string           `json:"title,omitempty"`
 	Subtitle         string           `json:"subtitle,omitempty"`
 	BannerURL        string           `json:"bannerUrl,omitempty"`
@@ -284,6 +286,7 @@ type Card struct {
 	Title, Description, Action                       string
 	Caption                                          string
 	URL, Thumbnail, HDURL, AnimURL                   string
+	OriginalURL                                      string // distinct oriUrl when HD and standard also exist
 	PreviewThumb                                     string // tiny inline placeholder, never a download URL
 	FileName, MIME, FileExt, Checksum                string
 	Domain                                           string
@@ -597,7 +600,7 @@ func inlinePhotoThumb(s string) string {
 // Some phone and desktop payloads use hd=1 as a flag and put the actual
 // URL in hdUrl or inside params. An older archive may also have stored the
 // HD URL as Extra.URL. Preserve the separate standard rendition for fallback.
-func photoSources(current string, objects ...map[string]json.RawMessage) (string, string) {
+func photoSources(current string, objects ...map[string]json.RawMessage) (string, string, string) {
 	urlFor := func(exclude string, keys ...string) string {
 		for _, key := range keys {
 			for _, obj := range objects {
@@ -619,7 +622,11 @@ func photoSources(current string, objects ...map[string]json.RawMessage) (string
 			current = standard
 		}
 	}
-	return current, hd
+	original := urlFor("", "oriUrl", "originalUrl")
+	if original == current || original == hd {
+		original = ""
+	}
+	return current, hd, original
 }
 
 func (x Extra) Card(m Message) Card {
@@ -691,7 +698,7 @@ func (x Extra) Card(m Message) Card {
 		c.HDURL = text("oriUrl", "originalUrl")
 	}
 	if c.Type == model.MsgTypePhoto || c.Type == MsgTypeDoodle {
-		c.URL, c.HDURL = photoSources(c.URL, a, p, z)
+		c.URL, c.HDURL, c.OriginalURL = photoSources(c.URL, a, p, z)
 	}
 	if !m.Expired && !m.DeletedForMe && (c.Type == model.MsgTypePhoto || c.Type == MsgTypeDoodle || c.Type == model.MsgTypeVideo) {
 		c.PreviewThumb = inlinePhotoThumb(text("previewThumb", "preview_thumb"))
@@ -1083,13 +1090,15 @@ func parsePhotoGroupItems(a, p map[string]json.RawMessage) []Card {
 			itemType = model.MsgTypeVideo
 		}
 		source, hd := get("href", "url", "videoUrl", "normalUrl", "oriUrl"), get("hd", "hdUrl", "hd_url", "oriUrl", "originalUrl")
+		var original string
 		if itemType == model.MsgTypePhoto || itemType == MsgTypeDoodle {
-			source, hd = photoSources(source, obj, subP)
+			source, hd, original = photoSources(source, obj, subP)
 		}
 		out = append(out, Card{
 			Type:         itemType,
 			URL:          source,
 			HDURL:        hd,
+			OriginalURL:  original,
 			Thumbnail:    get("thumb", "thumbUrl", "thumbnail", "poster"),
 			PreviewThumb: inlinePhotoThumb(get("previewThumb", "preview_thumb")),
 			Caption:      get("caption", "title", "description"),
@@ -2168,12 +2177,11 @@ func parseTemplateCard(a, p, z map[string]json.RawMessage, msgType model.MsgType
 		sub = get("subtitle", "subTitle")
 	}
 	tc := &TemplateCard{
-		TemplateID: get("templateId", "template_id", "zinstantId", "type"),
-		Format:     format,
-		Title:      title,
-		Subtitle:   sub,
-		BannerURL:  thumb,
-		IsECard:    msgType == MsgTypeECard,
+		Format:    format,
+		Title:     title,
+		Subtitle:  sub,
+		BannerURL: thumb,
+		IsECard:   msgType == MsgTypeECard,
 	}
 	if tc.BannerURL == "" {
 		tc.BannerURL = get("banner", "image", "href")
@@ -2186,6 +2194,16 @@ func parseTemplateCard(a, p, z map[string]json.RawMessage, msgType model.MsgType
 		if rawObj, err := json.Marshal(a); err == nil && len(rawObj) <= MaxPayload {
 			tc.Data = rawObj
 		}
+	}
+	if msgType == MsgTypeZinstant {
+		// The generic numeric params.type must not hide an item template ID.
+		tc.TemplateID = get("templateId", "template_id", "zinstantId")
+		tc.applyZinstantV1(p)
+		if tc.TemplateID == "" {
+			tc.TemplateID = get("type")
+		}
+	} else {
+		tc.TemplateID = get("templateId", "template_id", "zinstantId", "type")
 	}
 	rawActions := payloadArray(a["actions"])
 	if len(rawActions) == 0 {
@@ -2250,4 +2268,59 @@ func isNotePinPayload(a, p map[string]json.RawMessage) bool {
 		return true
 	}
 	return payloadText(a, "global_msg_id", "globalMsgId") != "" && payloadText(a, "topicId") != ""
+}
+
+// The V1 reader merges item and pcItem by key, with an independent shallow
+// merge for their JSON-encoded bundle_data. Keep the original payload intact.
+func (tc *TemplateCard) applyZinstantV1(params map[string]json.RawMessage) {
+	base, pc := payloadObject(params["item"]), payloadObject(params["pcItem"])
+	layout, ok := pc["layoutPC"]
+	if !ok {
+		layout = params["layoutType"]
+	}
+	if len(layout) > 0 {
+		var value *int
+		if json.Unmarshal(layout, &value) == nil {
+			tc.LayoutType = value
+		}
+	}
+	if base == nil && pc == nil {
+		return
+	}
+	merge := func(common, override map[string]json.RawMessage) map[string]json.RawMessage {
+		if common == nil {
+			return override
+		}
+		maps.Copy(common, override)
+		return common
+	}
+	bundle := merge(payloadObject(base["bundle_data"]), payloadObject(pc["bundle_data"]))
+	item := merge(base, pc)
+	// Only pass static display fields to the native renderer. Its fallback
+	// treats arbitrary top-level scalar keys as user-visible table rows.
+	for _, src := range []map[string]json.RawMessage{item, bundle} {
+		if tc.TemplateID == "" {
+			tc.TemplateID = payloadText(src, "templateId", "template_id", "zinstantId")
+		}
+		if tc.Title == "" {
+			tc.Title = payloadText(src, "title")
+		}
+		if tc.Subtitle == "" {
+			tc.Subtitle = payloadText(src, "description", "desc", "subtitle", "subTitle")
+		}
+		if len(tc.Data) != 0 {
+			continue
+		}
+		rows := make(map[string]json.RawMessage)
+		for _, key := range []string{"rows", "items", "fields", "elements"} {
+			if raw := bytes.TrimSpace(src[key]); len(raw) > 0 && raw[0] == '[' {
+				rows[key] = raw
+			}
+		}
+		if len(rows) > 0 {
+			if data, err := json.Marshal(rows); err == nil && len(data) <= MaxPayload {
+				tc.Data = data
+			}
+		}
+	}
 }

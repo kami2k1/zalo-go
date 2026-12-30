@@ -1033,7 +1033,9 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 					if !l.valid() || ((kind == 1 || kind == 2) && blockSharingActive(l.id)) {
 						return
 					}
+					thread := l.id
 					item.asyncFor(false, 3*time.Minute, func(ctx context.Context, _ *zalo.Client) (func(), error) {
+						ctx = withSavedPhotoMessage(ctx, thread, m)
 						dir, err := safeDownloadDir()
 						if err != nil {
 							return nil, err

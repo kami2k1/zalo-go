@@ -9,6 +9,7 @@ import (
 // Only the main checkpoint owns an ACK or a remote session. The two
 // display records are inert and never contain IDs, keys, URLs or error text.
 type phoneResultRecord struct {
+	V1                                transferV1Progress `json:"v1,omitzero"`
 	UpdatedMS                         int64
 	Mode                              TransferMode
 	State                             TransferState
@@ -19,6 +20,7 @@ type phoneResultRecord struct {
 	WaitStartedMS, WaitDeadlineMS     int64
 	RequestErrorCode                  int
 	Chunks, TotalChunks, Imported     int
+	Deduplicated                      int
 	Confirmed, Bypass, Committed, Ack bool
 }
 
@@ -58,6 +60,23 @@ func transferFailureStep(detail string) string {
 	}
 
 	for _, step := range []struct{ prefix, stage string }{
+		{"V1 reader unavailable", "V1 · thiếu bộ đọc tương thích trên máy"},
+		{"V1 reader input invalid", "V1 · thiếu hoặc sai thông tin gói"},
+		{"V1 reader open failed", "V1 · bộ đọc không mở được gói"},
+		{"V1 reader response invalid", "V1 · không đọc được kết quả"},
+		{"V1 reader output invalid", "V1 · cơ sở dữ liệu thiếu hoặc hỏng"},
+		{"V1 unsupported database schema", "V1 · chưa hỗ trợ cấu trúc dữ liệu"},
+		{"V1 message record invalid", "V1 · không đọc được một số tin"},
+		{"V1 attachment invalid", "V1 · không đọc được tệp đính kèm"},
+		{"V1 attachment over limit", "V1 · tệp đính kèm vượt giới hạn"},
+		{"V1 staging unavailable", "V1 · không tạo được thư mục tạm"},
+		{"V1 staging cleanup failed", "V1 · chưa dọn được dữ liệu tạm"},
+		{"V1 reader timeout", "V1 · bộ đọc ngừng phản hồi"},
+		{"V1 no available conversations", "V1 · không có hội thoại phù hợp"},
+		{"V1 database incomplete", "V1 · gói thiếu cuộc trò chuyện hoặc tin nhắn"},
+		{"V1: unresolved ", "V1 · chưa xác định được hội thoại hoặc người gửi"},
+		{"V1: mobile ID lookup failed", "V1 · chưa đối chiếu được tài khoản"},
+		{"V1: group membership unavailable", "V1 · chưa tải được danh sách nhóm"},
 		{"PullMobileMsg failed", "pull_mobile_msg"},
 		{"RequestTransferSyncV2 failed", "WS 590"},
 		{"WS 590 rejected", "WS 590"},
@@ -86,10 +105,10 @@ func transferFailureStep(detail string) string {
 }
 
 func (r phoneResultRecord) saved() savedPhoneResult {
-	last := savedPhoneResultFrom(TransferCheckpoint{Mode: r.Mode, State: r.State, UpdatedAtMS: r.UpdatedMS, LastErrorCode: r.Code, LastError: r.Step,
+	last := savedPhoneResultFrom(TransferCheckpoint{V1: r.V1, Mode: r.Mode, State: r.State, UpdatedAtMS: r.UpdatedMS, LastErrorCode: r.Code, LastError: r.Step,
 		LastSignal: r.Signal, LastSignalCode: r.SignalCode, LastSignalMS: r.SignalMS, ReceivedBytes: r.Bytes, PriorChunks: r.Chunks, ImportedMessages: r.Imported,
 		WaitStartedMS: r.WaitStartedMS, WaitDeadlineMS: r.WaitDeadlineMS, RequestErrorCode: r.RequestErrorCode,
-		Confirmed: r.Confirmed, BypassConfirmed: r.Bypass, ImportedCommitted: r.Committed, AckSent: r.Ack})
+		Confirmed: r.Confirmed, BypassConfirmed: r.Bypass, ImportedCommitted: r.Committed, AckSent: r.Ack, DeduplicatedMsgs: r.Deduplicated})
 	// The inert record already stores aggregate counts, without a chunk map.
 	last.snapshot.TotalChunks = r.TotalChunks
 	return last
@@ -101,10 +120,10 @@ func summaryOfPhoneResult(cp TransferCheckpoint) *phoneResultRecord {
 		return nil
 	}
 	s := savedPhoneResultFrom(cp).snapshot
-	return &phoneResultRecord{UpdatedMS: cp.UpdatedAtMS, Mode: cp.Mode, State: s.State, Code: s.ErrorCode, Step: s.FailureStep,
+	return &phoneResultRecord{V1: s.V1, UpdatedMS: cp.UpdatedAtMS, Mode: cp.Mode, State: s.State, Code: s.ErrorCode, Step: s.FailureStep,
 		Signal: s.LastControlEvent, SignalCode: s.LastControlCode, SignalMS: s.LastControlAtMS, Bytes: s.ReceivedBytes, Chunks: s.ReceivedChunks, TotalChunks: s.TotalChunks,
 		WaitStartedMS: s.WaitStartedMS, WaitDeadlineMS: s.WaitDeadlineMS, RequestErrorCode: cp.RequestErrorCode,
-		Imported: s.ImportedMessages, Confirmed: s.MobileConfirmed, Bypass: s.BypassConfirmed, Committed: cp.ImportedCommitted, Ack: cp.AckSent}
+		Imported: s.ImportedMessages, Deduplicated: s.DeduplicatedMsgs, Confirmed: s.MobileConfirmed, Bypass: s.BypassConfirmed, Committed: cp.ImportedCommitted, Ack: cp.AckSent}
 }
 
 func (m *PhoneTransferManager) rememberPhoneResultLocked(cp TransferCheckpoint) {

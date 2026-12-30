@@ -36,10 +36,20 @@ func (c *transferIdentityCache) rememberUser(global string, pc model.ID) {
 
 // The directory loader already reads every joined group on sign-in. Publish
 // only a complete, immutable snapshot belonging to this transport.
-func (c *transferIdentityCache) rememberGroups(groups map[string]model.ID) {
+func (c *transferIdentityCache) rememberGroups(groups map[string]model.ID) bool {
+	// Duplicate global IDs are checked when the map is built. Also reject
+	// the reverse collision, including duplicate "g42" and "42" wire rows.
+	seen := make(map[model.ID]bool, len(groups))
+	for global, id := range groups {
+		if !validTransferGlobal(global) || !validID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
 	c.mu.Lock()
 	c.groups, c.groupLoaded = groups, time.Now()
 	c.mu.Unlock()
+	return true
 }
 
 func (z *zaloTransferAPI) globalUsers(ctx context.Context, ids []model.ID) (map[string]model.ID, error) {
@@ -131,12 +141,22 @@ func (z *zaloTransferAPI) lookupGlobalUsers(ctx context.Context, ids []string) (
 
 func groupTransferID(g model.GroupInfo) string {
 	var info struct {
-		GlobalID model.ID `json:"globalId"`
+		GlobalID json.RawMessage `json:"globalId"`
 	}
-	if json.Unmarshal(g.Raw, &info) != nil || !validTransferGlobal(info.GlobalID.String()) {
+	if json.Unmarshal(g.Raw, &info) != nil || len(info.GlobalID) == 0 {
 		return ""
 	}
-	return info.GlobalID.String()
+	// Preserve opaque strings and exact integer spelling. model.ID also
+	// accepts arbitrary JSON literals, which are not usable group IDs.
+	var global string
+	if info.GlobalID[0] == '"' {
+		if json.Unmarshal(info.GlobalID, &global) != nil || !validTransferGlobal(global) {
+			return ""
+		}
+	} else if id := model.ID(info.GlobalID); validID(id) {
+		global = id.String()
+	}
+	return global
 }
 
 // PC resolves group partitions from group info, never from the user endpoint.
@@ -196,9 +216,9 @@ func (z *zaloTransferAPI) globalGroupDirectory(ctx context.Context) (map[string]
 			return out, err
 		}
 		for key, g := range info {
-			id := model.ID(key).StripGroupPrefix()
-			if g.GroupID != "" {
-				id = g.GroupID.StripGroupPrefix()
+			id := groupInfoMapID(key, g).String()
+			if id == "" {
+				return nil, errors.New("inconsistent group metadata")
 			}
 			if _, requested := req[id]; requested {
 				add(id, g)
@@ -208,24 +228,26 @@ func (z *zaloTransferAPI) globalGroupDirectory(ctx context.Context) (map[string]
 	if len(out) != len(idx) {
 		return out, errors.New("incomplete active group directory")
 	}
-	for _, id := range out {
-		if !validID(id) {
-			return out, errors.New("ambiguous active group directory")
-		}
+	if !z.identityCache.rememberGroups(out) {
+		return nil, errors.New("ambiguous active group directory")
 	}
-	z.identityCache.rememberGroups(out)
 	return out, nil
 }
 
 func (z *zaloTransferAPI) ResolveGlobalGroupIDs(ctx context.Context, ids []string) (map[string]model.ID, error) {
 	m, err := z.globalGroupDirectory(ctx)
+	if err != nil {
+		// A partial directory may be missing the second half of a collision.
+		// Never expose it to an importer or a resumable archive repair.
+		return nil, err
+	}
 	out := make(map[string]model.ID, len(ids))
 	for _, id := range ids {
 		if v := m[id]; validID(v) {
 			out[id] = v
 		}
 	}
-	return out, err
+	return out, nil
 }
 
 // Numeric IDs in older fixtures have an optional local prefix. A leading

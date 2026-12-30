@@ -44,7 +44,7 @@ func (s *Store) updateMembership(id model.ID, left, fromDirectory bool) {
 	}
 	g.Left = left
 	if left {
-		g.Pinned = false
+		s.unpinLocked(i)
 		s.stats.Unread -= g.Unread
 		g.Unread = 0
 		g.temporaryUnread = 0
@@ -99,7 +99,7 @@ func (s *Store) ClearThrough(id model.ID, b DeletionBoundary) {
 	g.deleted = b
 	s.rememberClear(g.ID, b.ID)
 	delete(s.marks, g.ID)
-	g.Pinned = false
+	s.unpinLocked(i)
 	g.markOnly, g.MarkOnly = false, false
 	s.stats.Unread -= g.Unread
 	if g.LastID == "" || b.Covers(g.At, g.LastID) {

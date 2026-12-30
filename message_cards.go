@@ -1055,6 +1055,7 @@ func (v *cardView) preparePreview() {
 		if len(v.albumTiles) > 0 {
 			return
 		}
+		previews.bindSavedPhotoMessage(v.msg, v.card)
 		t, failed, hasAny := resolvePhotoPreview(v.card, 0)
 		v.preview = t
 		if v.preview != nil {
@@ -1065,6 +1066,9 @@ func (v *cardView) preparePreview() {
 			}
 		} else if !hasAny || failed {
 			v.state = cardStateError
+			v.subtitle, _ = photoPreviewFailure(v.card, false)
+		} else {
+			v.state, v.subtitle = cardStateLoading, "Đang tải ảnh…"
 		}
 	case inbox.MsgTypePhotoGroup:
 		// drawAlbum resolves tiles after layout, when the viewport is known.
@@ -1143,6 +1147,10 @@ func (v *cardView) preparePreview() {
 }
 
 func (t *albumTile) preparePreview() {
+	t.preparePreviewFor(t.msg)
+}
+
+func (t *albumTile) preparePreviewFor(source inbox.Message) {
 	c := t.card
 	if t.isVideo {
 		// The stream remains playable even if the optional poster is absent
@@ -1154,6 +1162,7 @@ func (t *albumTile) preparePreview() {
 		}
 		return
 	}
+	previews.bindSavedPhotoMessage(source, c)
 	im, failed, hasAny := resolvePhotoPreview(c, albumPreviewSide(t.w, t.h))
 	t.preview = im
 	t.failed = im == nil && (!hasAny || failed)
@@ -1370,7 +1379,7 @@ func buildPhotoCard(v *cardView, m inbox.Message, c inbox.Card, maxWidth int) {
 	if mediaURL(c.HDURL) {
 		v.badge = "HD"
 	}
-	hasMedia := mediaURL(c.URL) || mediaURL(c.Thumbnail) || mediaURL(c.HDURL)
+	hasMedia := mediaURL(c.URL) || mediaURL(c.Thumbnail) || mediaURL(c.HDURL) || mediaURL(c.OriginalURL)
 	if hasMedia {
 		v.action, v.cta = "photo", "Xem ảnh"
 		v.state = cardStateLoading
@@ -1470,7 +1479,7 @@ func albumPresentation(msgs []inbox.Message, total int, maxWidth int) *cardView 
 		if i == len(shown)-1 && moreCount > 0 {
 			t.moreCount = moreCount
 		}
-		if !t.recalled && !mediaURL(c.URL) && !mediaURL(c.Thumbnail) && !mediaURL(c.HDURL) {
+		if !t.recalled && !mediaURL(c.URL) && !mediaURL(c.Thumbnail) && !mediaURL(c.HDURL) && !mediaURL(c.OriginalURL) {
 			t.failed = true
 		} else if !t.recalled {
 			t.loading = true
@@ -1847,6 +1856,9 @@ func syntheticItemMessage(parent inbox.Message, item inbox.Card, idx int) inbox.
 	}
 	if item.PreviewThumb != "" {
 		rawMap["previewThumb"] = item.PreviewThumb
+	}
+	if item.OriginalURL != "" {
+		rawMap["oriUrl"] = item.OriginalURL
 	}
 	raw, _ := json.Marshal(rawMap)
 	ex := (inbox.Extra{Version: 1, Type: item.Type, Payload: raw, URL: item.URL}).Encode()
@@ -2495,6 +2507,45 @@ func drawPhotoPreview(t *tex, x, y, w, h, tl, tr, br, bl int, cover bool) {
 	drawPreviewRounded(t, x, y, w, h, tl, tr, br, bl, cover)
 }
 
+// The error overlay owns the click before the surrounding photo or album.
+// Otherwise the viewer opens instead of retrying this tile, or a missing
+// album child falls through to the first picture in the group.
+func drawFailedPhoto(m inbox.Message, c inbox.Card, index, x, y, w, h int, cp cardPalette) {
+	label, retry := photoPreviewFailure(c, index >= 0)
+	if m.LocalID != "" && online != nil {
+		label, retry = "Không gửi được ảnh", true
+	}
+	if c.Type == model.MsgTypeVideo {
+		label, retry = "Video chưa khả dụng", false
+	}
+	cx, cy := x+w/2, y+h/2
+	action, icon := "media_unavailable", "PhotoFailed_24_Line"
+	if retry {
+		action, icon = "media_retry", "Download-bold_24_Filled"
+	}
+	wide := w >= 142 && h >= 92
+	if wide {
+		cy -= 11
+		if retry {
+			cy -= 11
+		}
+	} else if retry && w >= 60 && h >= 54 {
+		cy -= 10
+	}
+	ico(icon, cx, cy, min(24, min(w, h)/2), cp.sub)
+	if wide {
+		center(cx, cy+23, 12, trim(label, w-12, 12, 0), cp.sub, 0)
+	}
+	if retry && w >= 60 && h >= 54 {
+		textY := cy + 22
+		if wide {
+			textY += 21
+		}
+		center(cx, textY, 12, "Thử lại", cp.accent, 1)
+	}
+	recordCardHit(cardSubHit{x: x, y: y, w: w, h: h, msg: m, action: action, index: index})
+}
+
 func (v *cardView) drawPhoto(x, y, w int, cp cardPalette) {
 	mh := max(60, v.mediaH)
 	const imgR = 6
@@ -2512,13 +2563,7 @@ func (v *cardView) drawPhoto(x, y, w int, cp cardPalette) {
 		useCover := photoUseCoverFit(v.preview.w, v.preview.h, w, mh)
 		drawPhotoPreview(v.preview, x, y, w, mh, imgR, imgR, br, bl, useCover)
 	} else if v.state == cardStateError {
-		ico("PhotoFailed_24_Line", x+w/2, y+mh/2-12, 26, cp.sub)
-		center(x+w/2, y+mh/2+14, 12, trim(v.subtitle, max(40, w-20), 12, 0), cp.sub, 0)
-		if mediaURL(v.card.URL) || mediaURL(v.card.Thumbnail) || mediaURL(v.card.HDURL) || v.msg.LocalID != "" {
-			box(x+w/2-36, y+mh/2+26, 72, 22, 11, cp.surface)
-			center(x+w/2, y+mh/2+37, 12, "Thử lại", cp.accent, 1)
-			recordCardHit(cardSubHit{x: x + w/2 - 36, y: y + mh/2 + 26, w: 72, h: 22, msg: v.msg, action: "media_retry"})
-		}
+		drawFailedPhoto(v.msg, v.card, -1, x, y, w, mh, cp)
 	} else if thumb := pendingPhotoPlaceholder(v.card); thumb != nil {
 		drawPhotoPreview(thumb, x, y, w, mh, imgR, imgR, br, bl, photoUseCoverFit(thumb.w, thumb.h, w, mh))
 		drawMediaLoadingRing(x+w/2, y+mh/2, 12, cp.accent)
@@ -2529,12 +2574,12 @@ func (v *cardView) drawPhoto(x, y, w int, cp cardPalette) {
 
 	picking := groups != nil && groups.picking()
 	// Exact Zalo PC .img-msg-v2__hdb HD badge (26x16, r=4, top-left 4px,5px), hidden in multi-select.
-	if v.badge == "HD" && !picking {
+	if v.badge == "HD" && !picking && v.state != cardStateError {
 		box(x+4, y+5, 26, 16, 4, cp.hdBadgeBg)
 		center(x+17, y+13, 10, "HD", cp.hdBadgeFg, 1)
 	}
 
-	if v.action == "photo" {
+	if v.action == "photo" && v.state != cardStateError {
 		recordCardHit(cardSubHit{x: x, y: y, w: w, h: mh, msg: v.msg, action: "photo"})
 		// Hover-only rounded corner Forward & Download actions (never permanently stamped!).
 		hovered := timelinePointHovered(x, y, w, mh)
@@ -2661,21 +2706,19 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 		// Keep them out of the reusable layout, even after a resize.
 		tile := *t
 		t = &tile
-		t.preparePreview()
+		parentMsg := inbox.Message{}
+		if v.card.Type == inbox.MsgTypePhotoGroup && t.index >= 0 && t.index < len(v.card.Items) {
+			// A synthetic child has a display-only ID. The saved copy belongs
+			// to the real album row and this child's exact source URL.
+			parentMsg = v.msg
+			t.preparePreviewFor(parentMsg)
+		} else {
+			t.preparePreview()
+		}
 		if t.preview != nil {
 			drawPhotoPreview(t.preview, tx, ty, t.w, t.h, t.rTL, t.rTR, t.rBR, t.rBL, !t.contain)
 		} else if t.failed {
-			ico("PhotoFailed_24_Line", tx+t.w/2, ty+t.h/2-8, 20, cp.sub)
-			if t.w >= 64 && t.h >= 56 {
-				box(tx+t.w/2-28, ty+t.h/2+8, 56, 20, 10, cp.surface)
-				center(tx+t.w/2, ty+t.h/2+18, 11, "Thử lại", cp.accent, 1)
-			}
-			recordCardHit(cardSubHit{
-				x: tx, y: ty, w: t.w, h: t.h,
-				msg:    t.msg,
-				action: "media_retry",
-				index:  t.index,
-			})
+			drawFailedPhoto(t.msg, t.card, t.index, tx, ty, t.w, t.h, cp)
 			continue
 		} else if thumb := pendingPhotoPlaceholder(t.card); thumb != nil {
 			drawPhotoPreview(thumb, tx, ty, t.w, t.h, t.rTL, t.rTR, t.rBR, t.rBL, !t.contain)
@@ -2721,10 +2764,6 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 			ico(cbIco, tx+t.w-13, ty+13, 16, cbCol)
 		}
 
-		parentMsg := inbox.Message{}
-		if v.card.Type == inbox.MsgTypePhotoGroup && strings.Contains(t.msg.ID, "#") {
-			parentMsg = v.msg
-		}
 		recordCardHit(cardSubHit{
 			x: tx, y: ty, w: t.w, h: t.h,
 			msg:       t.msg,
@@ -2742,7 +2781,7 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 				dlX := tx + t.w - 28
 				boxAlpha(dlX, btnY, 24, 24, 6, 0x000000, 150)
 				ico("Download_24_Line", dlX+12, btnY+12, 13, white)
-				recordCardHit(cardSubHit{x: dlX, y: btnY, w: 24, h: 24, msg: t.msg, action: "photo_download"})
+				recordCardHit(cardSubHit{x: dlX, y: btnY, w: 24, h: 24, msg: t.msg, parentMsg: parentMsg, action: "photo_download"})
 			}
 			fwdX := tx + t.w - 28
 			if canDL {
@@ -3403,7 +3442,7 @@ func activateMessageCardAt(m inbox.Message, x, y int) bool {
 		return false
 	}
 	if h, ok := cardHitAt(x, y); ok {
-		if h.msg.ID == m.ID || h.action == "album_photo" || h.action == "media_retry" || h.action == "photo_download" || h.action == "media_forward" {
+		if h.msg.ID == m.ID || h.action == "album_photo" || h.action == "media_retry" || h.action == "media_unavailable" || h.action == "photo_download" || h.action == "media_forward" {
 			return executeCardSubHit(h, x, y)
 		}
 	}
@@ -3455,6 +3494,9 @@ func executeCardSubHit(h cardSubHit, x, y int) bool {
 				dlCard.FileName = "photo.jpg"
 			}
 		}
+		if h.parentMsg.ID != "" {
+			return startFileCardDownloadFor(m, dlCard, h.parentMsg)
+		}
 		return startFileCardDownload(m, dlCard)
 	case "media_forward":
 		forwardMenu(m, x, y)
@@ -3472,12 +3514,23 @@ func executeCardSubHit(h cardSubHit, x, y int) bool {
 	case "album_photo":
 		openAlbumPhotoWithParent(h.parentMsg, h.album, h.index, m)
 		return true
+	case "media_unavailable":
+		return true
 	case "media_retry":
 		if m.LocalID != "" && online != nil {
 			online.pendingMenu(m.LocalID, x, y)
 			return true
 		}
-		if previews != nil {
+		if c.Type == model.MsgTypePhoto || c.Type == inbox.MsgTypeDoodle || c.Type == inbox.MsgTypePhotoGroup {
+			// A delayed click may land after a different rendition succeeded.
+			// Clear only the failed checks. Never evict pixels or detach an
+			// in-flight request shared with another visible message.
+			for _, link := range photoPreviewSources(c, false) {
+				if previews != nil && previews.failures[link].status != http.StatusGone {
+					previews.clearFailure(link)
+				}
+			}
+		} else if previews != nil {
 			if c.Thumbnail != "" {
 				previews.invalidate(c.Thumbnail)
 			}
@@ -3795,6 +3848,10 @@ func (v *cardView) drawStickerSetRecommend(x, y, w int, cp cardPalette) {
 }
 
 func startFileCardDownload(m inbox.Message, c inbox.Card) bool {
+	return startFileCardDownloadFor(m, c, m)
+}
+
+func startFileCardDownloadFor(m inbox.Message, c inbox.Card, source inbox.Message) bool {
 	if !mediaURL(c.URL) {
 		notice("Tệp chưa khả dụng")
 		return false
@@ -3805,7 +3862,7 @@ func startFileCardDownload(m inbox.Message, c inbox.Card) bool {
 		attachmentMenu(m)
 		return true
 	}
-	ctx, cancel := context.WithTimeout(online.ctx, 3*time.Minute)
+	ctx, cancel := context.WithTimeout(withSavedPhotoMessage(online.ctx, model.ID(source.ThreadID), source), 3*time.Minute)
 	st := &fileTransferState{status: fileTransferDownloading, progress: 0, total: c.Size, cancel: cancel}
 	fileCardMu.Lock()
 	if len(fileCardTransfers) >= 256 {

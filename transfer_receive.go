@@ -108,6 +108,7 @@ func (m *PhoneTransferManager) resetTransferTraceLocked() {
 }
 
 func (m *PhoneTransferManager) resetTransferSignalsLocked() {
+	m.v1 = transferV1Progress{}
 	m.lastControlEvent, m.lastControlCode, m.lastControlAt = "", "", time.Time{}
 	m.requestStarted, m.waitStarted, m.waitDeadline = time.Time{}, time.Time{}, time.Time{}
 	m.waitLimit, m.waitBatch, m.waitPaused, m.waitChanged = time.Time{}, 0, 0, nil
@@ -405,7 +406,7 @@ func (m *PhoneTransferManager) waitForDescriptors(ctx context.Context, cross <-c
 				continue
 			}
 			if result.err == nil {
-				items, returned, err := parseChunksFromResponse(result.raw, session, m.selfID, pub)
+				items, returned, err := parsePhoneV1Chunks(result.raw, session, m.selfID, pub)
 				if err != nil {
 					return nil, err
 				}

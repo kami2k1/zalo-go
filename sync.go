@@ -234,6 +234,8 @@ type network struct {
 	archive           *archive
 	search            *historySearch
 	pins              map[model.ID]bool
+	pinStore          *inbox.Store
+	pinEvents         pinControlState
 	restore           model.ID
 	passiveRestore    model.ID // restored automatically, not opened by the user yet
 	checkRev          uint64
@@ -315,8 +317,9 @@ type network struct {
 	bgSyncActions chan func()
 }
 type operation struct {
-	localID string
-	gif     gifItem
+	localID   string
+	gif       gifItem
+	gifSource int
 	richText
 	sticker          model.StickerItem
 	voice            []byte
@@ -325,6 +328,7 @@ type operation struct {
 	id               model.ID
 	contact          model.ID
 	direct           bool
+	pinTab           int
 	text             string
 	m                inbox.Message
 	version          int64
@@ -961,6 +965,7 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 		if groups != nil {
 			receiptStore = groups.store
 		}
+		n.listenConversationPins(receiptStore, addSub)
 		addSub(c.Handle.OnTyping(func(_ context.Context, _ event.Typing) {
 			if !n.closed.Load() {
 				wakeUI()
@@ -2040,6 +2045,11 @@ drain:
 		case ev := <-n.connEvents:
 			if ev.connected {
 				if ev.reconnected {
+					// Let the viewer check the current message and renderer before
+					// retrying. HTTP errors must not restart on every reconnect.
+					if n == online && viewer != nil && viewer.networkFailure && photoOpen() {
+						viewer.retryOnReconnect = true
+					}
 					n.sharing.reactions.reconcile = true
 					// reconnectSync is lossless even when connEvents overflows.
 					// Scheduling here as well would queue a second full reload.
@@ -2847,7 +2857,7 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		if op.action == "threadUnpin" {
 			action = 2
 		}
-		_, err := c.Conv.UpdatePinnedV2(ctx, []string{id.String()}, action)
+		_, err := c.Conv.UpdatePinnedInTab(ctx, []string{id.String()}, action, op.pinTab)
 		return "", err
 	case "pin":
 		_, err := pinBoardMessage(ctx, c, inbox.Row{ID: op.id, Direct: op.direct}, m, op.version)
@@ -2890,32 +2900,4 @@ func perform(ctx context.Context, c *zalo.Client, op *operation) (model.ID, erro
 		return "", errors.New("missing send receipt")
 	}
 	return "", errors.New("unsupported action")
-}
-func loadPinned(ctx context.Context, c *zalo.Client, s *inbox.Store, overrides map[model.ID]bool) {
-	for id, pin := range overrides {
-		s.Pin(id, pin)
-	}
-	req, stop := context.WithTimeout(ctx, 12*time.Second)
-	defer stop()
-	data, e := c.Conv.ListPinned(req)
-	if e != nil {
-		return
-	}
-	var env struct{ Conversations []string }
-	if json.Unmarshal(decodeObject(data), &env) != nil || env.Conversations == nil {
-		return
-	}
-	for id := range overrides {
-		s.Pin(id, false)
-	}
-	for _, id := range env.Conversations {
-		if len(id) < 2 || !validID(model.ID(id[1:])) {
-			continue
-		}
-		if strings.HasPrefix(id, "g") {
-			s.Pin(model.ID(id), true)
-		} else if strings.HasPrefix(id, "u") {
-			s.Pin(model.ID(id), true)
-		}
-	}
 }

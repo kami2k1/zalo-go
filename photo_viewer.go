@@ -8,12 +8,10 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"image/png"
 	"io"
 	"math"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -30,7 +28,7 @@ const (
 	maxViewerPixels = 24_000_000
 
 	// Original Zalo PC MediaViewer v2 (3/Az, e0gR, d/Mq) chrome tokens.
-	viewerHeaderH     = 28       // v2 .media-viewer__header (E.m=28)
+	viewerHeaderH     = 32       // v2 .media-viewer__header (E.m=32)
 	viewerFooterH     = 56       // v2 .media-viewer__footer (E.i=56)
 	viewerSliderW     = 120      // v2 .media-viewer__body__right (120px)
 	viewerThumbSide   = 88       // v2 E.j=88 (88x88px)
@@ -40,7 +38,7 @@ const (
 	viewerArrowSz     = 36       // circular prev/next navigation button
 	viewerMinWinRail  = 600      // upstream min PTV width for rail visibility
 	viewerMinZoom     = 100      // upstream minZoom = 1 (100% fit)
-	viewerMaxZoomBase = 800      // baseline maxZoom (800%, >= 5x upstream)
+	viewerMaxZoomBase = 500      // MediaViewer v2 default maximum, 5x
 	viewerHeaderBg    = 0x333333 // --title-ptv
 	viewerCanvasBg    = 0x141414 // v2 --layer-background-ptv: #141414 opaque
 	viewerSliderBg    = 0x212121 // --layer-background-ptv-thumbslider
@@ -58,7 +56,6 @@ const (
 
 // Testable hooks for PTV OCR, background rail thumbnails, lazy pagination, and video opening.
 var (
-	photoViewerOCRFn    func(v *photoViewer) (string, error)
 	viewerThumbFetchFn  func(ctx context.Context, link string) *image.NRGBA
 	viewerLoadMoreFn    func(oldest inbox.Message) bool
 	viewerCopyPixelsFn  func(im *image.NRGBA) error
@@ -69,6 +66,7 @@ var (
 
 type viewerFetchResult struct {
 	photoResult
+	source  string
 	err     error
 	status  int
 	expired bool
@@ -94,6 +92,7 @@ type photoEntry struct {
 	thumb           string
 	stdURL          string
 	hdURL           string
+	originalURL     string
 	caption         string
 	albumID         string
 	albumIndex      int
@@ -227,10 +226,12 @@ type photoViewer struct {
 	dragging               bool
 	hdMode                 bool
 	hdLoaded               bool
+	loadedSource           string
 	hideSlider             bool
 	cancel                 context.CancelFunc
 	pending                <-chan viewerFetchResult
 	waitPreview            string
+	loadStarted            time.Time
 	railPage               []inbox.Message
 	railStore              *inbox.Store
 	railStoreSlot          int
@@ -238,6 +239,8 @@ type photoViewer struct {
 	railEntries            []photoEntry
 	railEntryIndex         int
 	railExpires            int64
+	nearby                 *photoNeighbors
+	ocr                    *photoOCR
 	dlCancel               context.CancelFunc
 	dlPending              <-chan viewerDownloadResult
 	dlStatus               string
@@ -245,6 +248,8 @@ type photoViewer struct {
 	animation              *gifPlayer
 	failed                 bool
 	expired                bool
+	networkFailure         bool
+	retryOnReconnect       bool
 	errorMsg               string
 
 	// v2 layout, hover, caption, reactions
@@ -368,6 +373,11 @@ func (v *photoViewer) cleanupResources() {
 	if v == nil {
 		return
 	}
+	if v.nearby != nil {
+		v.nearby.cancel()
+		v.nearby = nil
+	}
+	v.stopOCR()
 	if v.cancel != nil {
 		v.cancel()
 		v.cancel = nil
@@ -457,16 +467,17 @@ func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (phot
 		}
 		sub := c.Items[itemIndex]
 		e := photoEntry{
-			message:    m,
-			kind:       sub.Type,
-			thumb:      sub.Thumbnail,
-			stdURL:     sub.URL,
-			hdURL:      sub.HDURL,
-			caption:    viewerCaption(m, sub),
-			albumID:    c.AlbumID,
-			albumIndex: itemIndex,
-			albumTotal: len(c.Items),
-			itemIndex:  itemIndex,
+			message:     m,
+			kind:        sub.Type,
+			thumb:       sub.Thumbnail,
+			stdURL:      sub.URL,
+			hdURL:       sub.HDURL,
+			originalURL: sub.OriginalURL,
+			caption:     viewerCaption(m, sub),
+			albumID:     c.AlbumID,
+			albumIndex:  itemIndex,
+			albumTotal:  len(c.Items),
+			itemIndex:   itemIndex,
 		}
 		if e.caption == "" {
 			e.caption = viewerCaption(m, c)
@@ -491,16 +502,17 @@ func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (phot
 		}
 	}
 	e := photoEntry{
-		message:    m,
-		kind:       c.Type,
-		thumb:      c.Thumbnail,
-		stdURL:     stdURL,
-		hdURL:      c.HDURL,
-		caption:    viewerCaption(m, c),
-		albumID:    c.AlbumID,
-		albumIndex: c.AlbumIndex,
-		albumTotal: c.AlbumTotal,
-		itemIndex:  -1,
+		message:     m,
+		kind:        c.Type,
+		thumb:       c.Thumbnail,
+		stdURL:      stdURL,
+		hdURL:       c.HDURL,
+		originalURL: c.OriginalURL,
+		caption:     viewerCaption(m, c),
+		albumID:     c.AlbumID,
+		albumIndex:  c.AlbumIndex,
+		albumTotal:  c.AlbumTotal,
+		itemIndex:   -1,
 	}
 	if e.thumb == "" {
 		e.thumb = m.Thumb
@@ -563,10 +575,12 @@ func openPhotoEntryFrom(entry photoEntry, keepSliderState bool, railScroll int, 
 	}
 	runOpen := func() {
 		prevHide := false
+		var previousRail *photoNeighbors
 		var prevThumbs map[string]*tex
 		var prevOrder []string
 		if keepSliderState && viewer != nil {
 			prevHide = viewer.hideSlider
+			previousRail = viewer.nearby
 			// Reuse already-decoded rail thumbnails across slides in the same viewer session.
 			if viewer.texRenderer == 0 || viewer.texRenderer == renderer {
 				prevThumbs = viewer.railThumbs
@@ -609,6 +623,9 @@ func openPhotoEntryFrom(entry photoEntry, keepSliderState bool, railScroll int, 
 			v.lastSavedPath = saved
 		}
 		viewer = v
+		if previousRail != nil {
+			v.resumeNeighbors(previousRail)
+		}
 		v.startFetch()
 		if entry.isVideo() {
 			v.startVideo()
@@ -753,6 +770,7 @@ func (v *photoViewer) useNativePreview(link string, hd bool) bool {
 	}
 	v.animation = nil
 	v.hdLoaded, v.hdMode = hd, hd
+	v.loadedSource = link
 	return true
 }
 
@@ -760,12 +778,16 @@ func (v *photoViewer) startFetch() {
 	if v == nil || v.sample >= 0 {
 		return
 	}
+	if v.waitPreview == "" || v.loadStarted.IsZero() {
+		v.loadStarted = viewerNowFn()
+	}
 	if v.cancel != nil {
 		v.cancel()
 		v.cancel = nil
 	}
 	v.pending = nil
 	v.waitPreview = ""
+	v.networkFailure, v.retryOnReconnect = false, false
 	v.failed = false
 	v.expired = false
 	v.errorMsg = ""
@@ -802,11 +824,16 @@ func (v *photoViewer) startFetch() {
 	if wantHD && v.full == nil && standard != link && previews != nil && previews.isExhausted(link) && v.useNativePreview(standard, false) {
 		return
 	}
-	ctx, stop := context.WithTimeout(online.ctx, 25*time.Second)
+	remaining := viewerLoadTimeout - viewerNowFn().Sub(v.loadStarted)
+	ctx, stop := context.WithTimeout(withSavedPhotoMessage(online.ctx, v.threadID(), v.entry.message), remaining)
 	ch := make(chan viewerFetchResult, 1)
 	v.cancel, v.pending = stop, ch
 	client := http.DefaultClient
 	fallback := v.full == nil && wantHD && mediaURL(standard) && photoCompatibilityURL(standard) != photoCompatibilityURL(link)
+	original := v.entry.originalURL
+	tryOriginal := v.full == nil && !v.isVideo() && mediaURL(original) &&
+		photoCompatibilityURL(original) != photoCompatibilityURL(link) &&
+		(!fallback || photoCompatibilityURL(original) != photoCompatibilityURL(standard))
 	online.wg.Go(func() {
 		defer stop()
 		res := fetchViewerPhoto(ctx, client, link, wantHD)
@@ -814,6 +841,12 @@ func (v *photoViewer) startFetch() {
 			// A missing standard rendition does not make a transient HD
 			// failure permanent. Keep the existing photo on a mode change.
 			alt := fetchViewerPhoto(ctx, client, standard, false)
+			if alt.pixels != nil || !alt.expired || res.expired {
+				res = alt
+			}
+		}
+		if res.pixels == nil && tryOriginal && ctx.Err() == nil {
+			alt := fetchViewerPhoto(ctx, client, original, true)
 			if alt.pixels != nil || !alt.expired || res.expired {
 				res = alt
 			}
@@ -829,7 +862,7 @@ func (v *photoViewer) startFetch() {
 }
 
 func fetchViewerPhoto(ctx context.Context, client *http.Client, link string, hd bool) viewerFetchResult {
-	res := viewerFetchResult{hd: hd}
+	res := viewerFetchResult{hd: hd, source: link}
 	link = photoCompatibilityURL(link)
 	if cache := sessionPhotos(ctx); cache != nil {
 		if data := cache.load(ctx, link); len(data) > 0 {
@@ -1017,7 +1050,7 @@ func (v *photoViewer) ownsPhotoLoad(link string) bool {
 	if link == "" || (v.pending == nil && v.waitPreview == "" && !v.failed) {
 		return false
 	}
-	return link == v.entry.fetchURL(v.hdMode) || (v.hdMode && link == v.entry.stdURL)
+	return link == v.entry.fetchURL(v.hdMode) || (v.hdMode && link == v.entry.stdURL) || link == v.entry.originalURL
 }
 
 // The rail must not launch a second set of full-size downloads. Reuse an
@@ -1027,6 +1060,11 @@ func (v *photoViewer) railPreview(e photoEntry) *tex {
 	sources := [3]string{e.thumb, e.stdURL, e.hdURL}
 	if e.isVideo() {
 		sources = [3]string{e.fetchURL(false)}
+	} else {
+		previews.bindSavedPhotoMessage(e.message, inbox.Card{URL: e.stdURL, HDURL: e.hdURL, Thumbnail: e.thumb, OriginalURL: e.originalURL})
+		if mediaURL(e.originalURL) && (!mediaURL(e.hdURL) || previewFailed(e.hdURL)) {
+			sources[2] = e.originalURL
+		}
 	}
 	if tx, _, _ := previews.cachedTile(sources, viewerThumbSide); tx != nil {
 		return tx
@@ -1270,7 +1308,7 @@ func photoViewerAnimating() bool {
 		return false
 	}
 	v := viewer
-	if v.pending != nil || v.dlPending != nil {
+	if v.loadingIndicator(viewerNowFn()) || v.dlPending != nil {
 		return true
 	}
 	if v.animation != nil && !v.animation.paused && !v.animation.ended {
@@ -1324,6 +1362,9 @@ func (v *photoViewer) fetchFailed(res viewerFetchResult) {
 		return
 	}
 	v.failed, v.expired = true, res.expired
+	v.dragging, v.reactPopupOpen = false, false
+	v.networkFailure = res.status == 0 && !res.expired && !res.tooBig &&
+		res.err != nil && !errors.Is(res.err, context.Canceled) && !errors.Is(res.err, errAttachmentHostBlocked)
 	switch {
 	case res.expired:
 		v.errorMsg = "Ảnh đã hết hạn hoặc không còn trên máy chủ"
@@ -1360,7 +1401,7 @@ func pollPhotoLocked() bool {
 		return true
 	}
 	now := viewerNowFn()
-	if v.message.Expire(now.UnixMilli()) {
+	if v.message.Expire(now.UnixMilli()) || v.nearby != nil && !v.nearby.active(conversationSlotForMessage(v.message)) {
 		closePhoto()
 		return true
 	}
@@ -1379,8 +1420,26 @@ func pollPhotoLocked() bool {
 			}
 		}
 	}
-	changed := false
-	if v.waitPreview != "" && (previews == nil || previews.pending[v.waitPreview] == 0) {
+	changed := v.pollNeighbors()
+	if changed && v.message.DeletedForMe {
+		closePhoto()
+		return true
+	}
+	if v.pollOCR() {
+		changed = true
+	}
+	if v.retryOnReconnect {
+		v.retryOnReconnect = false
+		if v.failed && v.networkFailure && !v.expired && !v.loadingPhoto() && !v.isVideo() && !screenLock.open() {
+			v.startFetch()
+			changed = true
+		}
+	}
+	if v.waitPreview != "" && !v.loadStarted.IsZero() && !now.Before(v.loadStarted.Add(viewerLoadTimeout)) {
+		v.waitPreview = ""
+		v.fetchFailed(viewerFetchResult{err: context.DeadlineExceeded})
+		changed = true
+	} else if v.waitPreview != "" && (previews == nil || previews.pending[v.waitPreview] == 0) {
 		v.startFetch()
 		changed = true
 	}
@@ -1433,6 +1492,7 @@ func pollPhotoLocked() bool {
 				v.animation = res.animation
 				v.hdLoaded = res.hd
 				v.hdMode = res.hd
+				v.loadedSource = res.source
 				v.expired = false
 				v.errorMsg = ""
 			} else {
@@ -1581,7 +1641,17 @@ func (v *photoViewer) neighborEntries() ([]photoEntry, int) {
 	var source *inbox.Store
 	slot := -1
 	var revision uint64
-	if v.ownsTimeline() {
+	origin := conversationSlotForMessage(v.message)
+	v.startNeighbors(origin)
+	if v.nearby != nil {
+		if v.ownsTimeline() {
+			page = groups.page
+		}
+		var allowed bool
+		if page, allowed = v.nearby.page(origin, v.message, page); !allowed {
+			return nil, -1
+		}
+	} else if v.ownsTimeline() {
 		page = groups.page
 	} else if groups != nil && groups.store != nil && v.message.ThreadID != "" {
 		if i := conversationSlotForMessage(v.message); i >= 0 && !groups.rows[i].Left && !groups.rows[i].Removed {
@@ -1696,6 +1766,10 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 		return
 	}
 	link := e.downloadURL(v.hdMode)
+	if !e.isVideo() && e.savedKey() == v.entry.savedKey() && v.hdLoaded == v.hdMode &&
+		e.originalURL != "" && e.originalURL == v.loadedSource {
+		link = v.loadedSource
+	}
 	if !mediaURL(link) {
 		v.dlStatus = "Không có liên kết để tải"
 		return
@@ -1726,7 +1800,7 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 			name = "image.jpg"
 		}
 	}
-	ctx, stop := context.WithTimeout(online.ctx, 3*time.Minute)
+	ctx, stop := context.WithTimeout(withSavedPhotoMessage(online.ctx, v.threadID(), e.message), 3*time.Minute)
 	key := e.savedKey()
 	ch := make(chan viewerDownloadResult, 1)
 	v.dlCancel, v.dlPending = stop, ch
@@ -1784,55 +1858,6 @@ func (v *photoViewer) copyCurrentImage() bool {
 	return true
 }
 
-func (v *photoViewer) runOCR() {
-	if v == nil || v.isVideo() {
-		return
-	}
-	if v.isBlockSharing() {
-		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
-		return
-	}
-	if photoViewerOCRFn != nil {
-		text, err := photoViewerOCRFn(v)
-		if err != nil {
-			notice("Không thể trích xuất văn bản")
-			return
-		}
-		text = strings.TrimSpace(text)
-		if text == "" {
-			confirm("Trích xuất văn bản (OCR)", "Không phát hiện văn bản trong hình ảnh này.", nil)
-			return
-		}
-		confirm("Trích xuất văn bản (OCR)", text, func() { copyText(text) })
-		return
-	}
-	// Best-effort local OCR via tesseract when installed; graceful fallback to caption/info modal.
-	if v.lastPixels != nil {
-		if exe, err := exec.LookPath("tesseract"); err == nil {
-			var buf bytes.Buffer
-			if png.Encode(&buf, v.lastPixels) == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				cmd := exec.CommandContext(ctx, exe, "stdin", "stdout", "-l", "vie+eng")
-				cmd.Stdin = bytes.NewReader(buf.Bytes())
-				out, runErr := cmd.Output()
-				cancel()
-				if runErr == nil {
-					if extracted := strings.TrimSpace(string(out)); extracted != "" {
-						confirm("Trích xuất văn bản (OCR)", extracted, func() { copyText(extracted) })
-						return
-					}
-				}
-			}
-		}
-	}
-	if strings.TrimSpace(v.entry.caption) != "" {
-		capText := v.entry.caption
-		confirm("Trích xuất văn bản (OCR)", "Chú thích hình ảnh:\n\n"+capText, func() { copyText(capText) })
-		return
-	}
-	confirm("Trích xuất văn bản (OCR)", "Không tìm thấy văn bản trong ảnh này (cài đặt Tesseract hoặc chọn ảnh chứa chữ rõ nét).", nil)
-}
-
 func (v *photoViewer) canvasWidth(total int) int {
 	if v != nil && v.videoFullscreen {
 		return W
@@ -1846,16 +1871,12 @@ func (v *photoViewer) canvasWidth(total int) int {
 func (v *photoViewer) maxZoom() int {
 	z := viewerMaxZoomBase
 	if v != nil && v.full != nil && v.full.w > 0 && v.full.h > 0 {
-		total := 1
-		if v.sample >= 0 {
-			total = 8
-		} else {
-			list, _ := v.neighborEntries()
-			total = len(list)
+		cw, bodyH := viewerFitBounds()
+		w, h := v.full.w, v.full.h
+		if v.rotation%2 != 0 {
+			w, h = h, w
 		}
-		cw := max(1, v.canvasWidth(total)-96)
-		bodyH := max(1, H-viewerHeaderH-viewerFooterH-36)
-		fitScale := min(float64(cw)/float64(v.full.w), float64(bodyH)/float64(v.full.h))
+		fitScale := min(float64(cw)/float64(w), float64(bodyH)/float64(h))
 		if fitScale > 0 && fitScale < 1 {
 			natPct := int(math.Ceil(100.0 / fitScale))
 			if natPct > z {
@@ -1867,7 +1888,7 @@ func (v *photoViewer) maxZoom() int {
 }
 
 func (v *photoViewer) scale(amount, x, y int) {
-	if v == nil || v.isVideo() {
+	if v == nil || v.isVideo() || v.failed {
 		return
 	}
 	if v.zoom < viewerMinZoom {
@@ -1894,7 +1915,7 @@ func (v *photoViewer) scale(amount, x, y int) {
 }
 
 func (v *photoViewer) rotateBy(steps int) {
-	if v == nil || v.isVideo() {
+	if v == nil || v.isVideo() || v.failed {
 		return
 	}
 	v.rotation = (v.rotation + steps%4 + 4) % 4
@@ -1917,14 +1938,15 @@ func (v *photoViewer) toolbar() []viewerAction {
 	invalidMsg := v.sample >= 0 || v.message.Recalled || v.message.Expire(now)
 	noDL := invalidMsg || v.message.Transient || blockShare || !mediaURL(v.entry.downloadURL(v.hdMode))
 	noFwd := invalidMsg || blockShare
-	noZoomIn := isVid || v.zoom >= v.maxZoom()
-	noZoomOut := isVid || v.zoom <= viewerMinZoom
+	noImage := isVid || v.failed
+	noZoomIn := noImage || v.zoom >= v.maxZoom()
+	noZoomOut := noImage || v.zoom <= viewerMinZoom
 
 	return []viewerAction{
 		{id: "forward", icon: "Share_24_Line", tooltip: "Chia sẻ", group: 0, disabled: noFwd},
 		{id: "download", icon: "Download_24_Line", tooltip: "Lưu về máy (S)", group: 0, disabled: noDL},
-		{id: "rot_left", icon: "Rotation_24_Line", tooltip: "Xoay trái (Shift+R)", group: 1, disabled: isVid},
-		{id: "ocr", icon: "ScanText_24_Line", tooltip: "Trích xuất văn bản", group: 1, disabled: isVid || blockShare},
+		{id: "rot_left", icon: "Rotation_24_Line", tooltip: "Xoay trái (Shift+R)", group: 1, disabled: noImage},
+		{id: "ocr", icon: "ScanText_24_Line", tooltip: "Trích xuất văn bản", group: 1, disabled: noImage || blockShare || v.ocr != nil},
 		{id: "zoom_in", icon: "Zoomin_24_Line", tooltip: "Phóng to (+)", group: 2, disabled: noZoomIn},
 		{id: "zoom_out", icon: "ZoomOut_24_Line", tooltip: "Thu nhỏ (-)", group: 2, disabled: noZoomOut},
 	}
@@ -1979,7 +2001,7 @@ func (v *photoViewer) layoutFooterRight(fy, total int) (reactBtn, sliderBtn, mor
 	}
 
 	// Left: Inline Reaction button / summary pill
-	if v.sample < 0 && v.message.ID != "" {
+	if v.sample < 0 && v.message.ID != "" && !v.failed {
 		hasReact = true
 		emojis, count := collectReactionSummary(groups, v.message)
 		rw := btnSz
@@ -2458,7 +2480,7 @@ func (v *photoViewer) draw() {
 	cw := v.canvasWidth(total)
 	bodyH := max(1, H-viewerHeaderH-viewerFooterH)
 
-	// Top 28px header bar (--title-ptv: #333)
+	// Top title bar (--title-ptv: #333)
 	fill(0, 0, W, viewerHeaderH, viewerHeaderBg)
 	fill(0, viewerHeaderH-1, W, 1, viewerDividerCol)
 
@@ -2470,7 +2492,7 @@ func (v *photoViewer) draw() {
 	center(W/2, viewerHeaderH/2, 13, trim(v.threadTitle(), max(120, W/3), 13, 1), white, 1)
 
 	stage := v.full
-	if stage == nil && v.link != "" && !v.isVideo() {
+	if stage == nil && v.link != "" && !v.isVideo() && !v.failed && !v.loadingPhoto() {
 		stage = v.stagePreview()
 	}
 	status := fmt.Sprintf("%d%%", v.zoom)
@@ -2491,14 +2513,12 @@ func (v *photoViewer) draw() {
 		} else {
 			status = "Space · Tạm dừng"
 		}
-	} else if v.pending != nil || v.waitPreview != "" {
+	} else if v.loadingIndicator(viewerNowFn()) {
 		status = "Đang tải ảnh…"
 	} else if v.hdLoaded {
 		status = fmt.Sprintf("HD · %d%%", v.zoom)
 	} else if v.failed {
-		if stage != nil {
-			status = "Ảnh xem trước"
-		} else if v.expired {
+		if v.expired {
 			status = "Đã hết hạn"
 		} else {
 			status = "Không tải được ảnh"
@@ -2553,19 +2573,13 @@ func (v *photoViewer) draw() {
 		v.drawVideoStage(0, viewerHeaderH, cw, bodyH)
 	} else {
 		t := stage
-		padW, padH := 96, 36
-		if cw < 320 {
-			padW = 24
-		}
 		if t != nil {
 			w, h := t.w, t.h
 			if v.rotation%2 != 0 {
 				w, h = h, w
 			}
-			availW := max(1, cw-padW)
-			availH := max(1, bodyH-padH)
-			sc := min(float64(availW)/float64(w), float64(availH)/float64(h)) * float64(max(viewerMinZoom, v.zoom)) / 100
-			dw, dh := max(1, int(float64(w)*sc)), max(1, int(float64(h)*sc))
+			availW, availH := viewerFitBounds()
+			dw, dh := fitViewerImage(w, h, v.zoom)
 			limitX, limitY := max(0, (dw-availW)/2), max(0, (dh-availH)/2)
 			v.dx = min(limitX, max(-limitX, v.dx))
 			v.dy = min(limitY, max(-limitY, v.dy))
@@ -2583,22 +2597,11 @@ func (v *photoViewer) draw() {
 			api.SetTextureColorMod(t.id, 255, 255, 255)
 			api.RenderCopyEx(renderer, t.id, &t.src, &dest, float64(v.rotation*90), 0, 0)
 			unclip()
-			if v.pending != nil || v.waitPreview != "" {
-				v.drawSpinner(cw/2, viewerHeaderH+bodyH/2, 48)
-			}
-		} else if v.pending != nil || v.waitPreview != "" {
+		}
+		if v.loadingIndicator(viewerNowFn()) {
 			v.drawSpinner(cw/2, viewerHeaderH+bodyH/2, 48)
-		} else if v.failed {
-			msg := v.errorMsg
-			if msg == "" {
-				msg = "Không mở được ảnh"
-			}
-			ico("PhotoFailed_24_Line", cw/2, viewerHeaderH+bodyH/2-22, 34, viewerSubTextCol)
-			center(cw/2, viewerHeaderH+bodyH/2+14, 15, msg, white, 0)
-			if !v.expired && online != nil && online.wg != nil {
-				box(cw/2-54, viewerHeaderH+bodyH/2+34, 108, 32, 6, theme.btnPrimary)
-				center(cw/2, viewerHeaderH+bodyH/2+50, 13, "Thử tải lại", theme.btnPrimaryFG, 1)
-			}
+		} else if t == nil && v.failed {
+			v.drawPhotoFailure(cw, bodyH)
 		}
 	}
 
@@ -3065,15 +3068,6 @@ func (v *photoViewer) click(x, y int, double bool) {
 		return
 	}
 
-	// Retry button on failure
-	if !v.isVideo() && v.full == nil && v.lastMediaRect.Empty() && v.failed && !v.expired && online != nil && online.wg != nil {
-		ry := viewerHeaderH + bodyH/2 + 34
-		if x >= cw/2-54 && x <= cw/2+54 && y >= ry && y <= ry+32 {
-			v.startFetch()
-			return
-		}
-	}
-
 	// Prev / Next circular arrow clicks (exact circle rect match)
 	midY := viewerHeaderH + bodyH/2
 	half := viewerArrowSz / 2
@@ -3086,6 +3080,11 @@ func (v *photoViewer) click(x, y int, double bool) {
 			v.next(1)
 			return
 		}
+	}
+
+	if image.Pt(x, y).In(v.retryTarget(cw, bodyH)) {
+		v.startFetch()
+		return
 	}
 
 	// Video canvas click: toggle play/pause (double-click toggles fullscreen)
@@ -3102,6 +3101,9 @@ func (v *photoViewer) click(x, y int, double bool) {
 		return
 	}
 
+	if v.failed {
+		return
+	}
 	// Double-click zooms photo
 	if double {
 		if v.zoom > viewerMinZoom {
@@ -3495,6 +3497,11 @@ func photoViewerHover(x, y int) bool {
 		}
 	}
 
+	if v.hoverKind == "" && pt.In(v.retryTarget(cw, bodyH)) && !pt.In(v.captionBoxRect) {
+		v.hoverKind = "retry"
+		v.lastTooltipText = "Thử lại"
+		v.lastTooltipRect = image.Rect(cw/2-22, viewerHeaderH+bodyH/2-22, cw/2+22, viewerHeaderH+bodyH/2+22)
+	}
 	if v.reactPopupOpen && pt.In(v.reactPopupRect) {
 		changed = true
 	}

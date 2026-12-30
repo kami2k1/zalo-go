@@ -309,3 +309,63 @@ func TestWindowCaptionLockPreservesLogicalSizeAcrossRestore(t *testing.T) {
 		t.Fatal("locked button not clickable after DPI-scaled restore")
 	}
 }
+
+func TestPhotoViewerV2BoundsUseOpenerDPIAndKeepCaptionOnScreen(t *testing.T) {
+	pc := captionFixture(t)
+	ptvBoundsMu.Lock()
+	old := ptvBoundsState
+	ptvBoundsState = windowBounds{}
+	ptvBoundsMu.Unlock()
+	t.Cleanup(func() {
+		ptvBoundsMu.Lock()
+		ptvBoundsState = old
+		ptvBoundsMu.Unlock()
+	})
+	// MediaViewer v2 uses 760×480. The separate legacy photo viewer used 600×400.
+	if ptvWinMinW != 760 || ptvWinMinH != 480 {
+		t.Fatalf("unexpected MediaViewer v2 minimum %dx%d", ptvWinMinW, ptvWinMinH)
+	}
+	dpiScale = 1.5
+	pc.sub.dpiScale = 1.25
+	api.GetWindowDisplayIndex = func(w uintptr) int32 {
+		if w != pc.sub.win {
+			t.Fatalf("expected opener display, got %#x", w)
+		}
+		return 2
+	}
+	for _, tc := range []struct {
+		name          string
+		usable        rect
+		want          rect
+		fromMaximized bool
+	}{
+		{"normal", rect{-2000, 0, 2000, 1250}, rect{-1440, 140, 1280, 720}, false},
+		{"minimum", rect{0, 0, 950, 600}, rect{0, 0, 760, 480}, false},
+		{"small", rect{-800, 0, 800, 500}, rect{-640, 0, 640, 400}, false},
+		{"saved on larger display", rect{-800, 0, 800, 500}, rect{-640, 0, 640, 400}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api.GetDisplayUsableBounds = func(i int32, out *rect) int32 {
+				if i != 2 {
+					t.Fatalf("expected display 2, got %d", i)
+				}
+				*out = tc.usable
+				return 0
+			}
+			if tc.fromMaximized {
+				savePTVWindowBounds(nil, windowBounds{Valid: true, Maximized: true, W: 1200, H: 800})
+			}
+			x, y, w, h, maximized := computePTVInitialBounds(pc.sub.windowID)
+			got := rect{int32(x), int32(y), int32(w), int32(h)}
+			if got != tc.want || maximized != tc.fromMaximized {
+				t.Fatalf("photo bounds %+v max=%v, want %+v max=%v", got, maximized, tc.want, tc.fromMaximized)
+			}
+			sub := &sdlSubWindow{kind: subWinPhoto, w: w, h: h, maximized: maximized}
+			for _, x := range []int{w - 110, w - 66, w - 22} {
+				if hit := photoSubWindowHitTest(sub, x, viewerHeaderH/2); hit != sdlHitTestNormal {
+					t.Fatalf("photo caption x=%d intercepted: %d", x, hit)
+				}
+			}
+		})
+	}
+}

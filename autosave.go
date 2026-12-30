@@ -149,7 +149,8 @@ type autosaveState struct {
 }
 
 func (n *network) preferences(id model.ID) accountPrefs {
-	return accountPrefs{Audio: selectedAudio(), Drafts: maps.Clone(n.drafts), DraftMarks: maps.Clone(n.draftMarks), Pins: maps.Clone(n.pins), Selected: id, Dark: theme == night}
+	pins, order := n.conversationPins()
+	return accountPrefs{Audio: selectedAudio(), Drafts: maps.Clone(n.drafts), DraftMarks: maps.Clone(n.draftMarks), Pins: pins, PinOrder: order, Selected: id, Dark: theme == night}
 }
 func (n *network) autosave(now time.Time) bool {
 	s := &n.saver

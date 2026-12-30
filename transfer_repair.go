@@ -64,9 +64,12 @@ func (z *zaloTransferAPI) legacyPhoneBindings(ctx context.Context, a *archive, k
 	}
 	users, err := z.ResolveGlobalUserIDs(ctx, direct)
 	var groups map[string]model.ID
+	var hidden hiddenSnapshot
 	if len(group) > 0 {
 		var e error
-		groups, e = z.ResolveGlobalGroupIDs(ctx, group)
+		if e = a.readSetting(hiddenKey, &hidden); e == nil {
+			groups, e = z.ResolveGlobalGroupIDs(ctx, group)
+		}
 		if e != nil {
 			err = errors.Join(err, e)
 		}
@@ -90,7 +93,7 @@ func (z *zaloTransferAPI) legacyPhoneBindings(ctx context.Context, a *archive, k
 			}
 		case 'g':
 			to = groups[raw]
-			if !validID(to) || left[to] {
+			if !validID(to) || left[to] || hidden.Threads[to] {
 				continue
 			}
 		}
