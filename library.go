@@ -523,6 +523,11 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 		if len(inline) > 0 && len(inline) <= embeddedPhotoMaxChars && !strings.Contains(inline, ":") {
 			payloadMap["previewThumb"] = inline
 		}
+		if msgType == model.MsgTypePhoto {
+			if original := mediaJSONString(obj, "oriUrl", "originalUrl", "ori_url", "original_url"); avatarURL(original) && original != srcURL && original != hdURL {
+				payloadMap["oriUrl"] = original
+			}
+		}
 		if expiredTime > 0 {
 			payloadMap["expiredTime"] = expiredTime
 		}
@@ -642,14 +647,18 @@ func refreshLibraryPhoto(m inbox.Message, x inbox.Extra, local, server inbox.Car
 	if avatarURL(server.URL) && server.URL != server.HDURL {
 		x.URL = server.URL
 		put("href", server.URL)
-	} else if avatarURL(server.HDURL) && x.URL == local.HDURL && avatarURL(local.URL) {
-		// Metadata can retain the old HD URL in Extra.URL while the normal
+	} else if avatarURL(local.URL) && ((avatarURL(server.HDURL) && x.URL == local.HDURL) ||
+		(avatarURL(server.OriginalURL) && x.URL == local.OriginalURL)) {
+		// Metadata can retain the old HD or original URL in Extra.URL while the normal
 		// rendition lives only in href. Preserve that normal rendition.
 		x.URL = local.URL
 	}
 	if avatarURL(server.HDURL) {
 		// A top-level hd wins over an outdated params.hd in V2 attachments.
 		put("hd", server.HDURL)
+	}
+	if avatarURL(server.OriginalURL) {
+		put("oriUrl", server.OriginalURL)
 	}
 	if avatarURL(server.Thumbnail) {
 		thumb = server.Thumbnail

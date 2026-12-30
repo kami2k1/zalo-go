@@ -33,7 +33,9 @@ func pendingPhotoPlaceholder(c inbox.Card) *tex {
 	if c.PreviewThumb == "" || c.Recalled || c.Expired || previews == nil {
 		return nil
 	}
-	for _, link := range [3]string{c.Thumbnail, c.URL, c.HDURL} {
+	// Keep the inline image through every fallback, including a distinct
+	// original that can still load after both resized versions failed.
+	for _, link := range photoPreviewSources(c, false) {
 		if mediaURL(link) && !previews.isExhausted(link) {
 			return embeddedPhotoTexture(c.PreviewThumb)
 		}

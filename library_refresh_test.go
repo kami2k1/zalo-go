@@ -148,3 +148,26 @@ func TestLibraryRefreshPhotoAmbiguousRowsAndOverflow(t *testing.T) {
 		t.Fatal("longer links erased the original metadata")
 	}
 }
+
+func TestLibraryPhotoPreservesIndependentOriginalURL(t *testing.T) {
+	const base = "https://photo.zadn.vn/"
+	raw := json.RawMessage(`[{"global_msg_id":9007199254740993021,"id":"203","type":"photo","src_url":"https://photo.zadn.vn/new","hd_url":"https://photo.zadn.vn/new-hd","oriUrl":"https://photo.zadn.vn/new-original"}]`)
+	rows, _, _, ok := parseServerMediaItems(raw, "111", libraryTabMedia)
+	if !ok || len(rows) != 1 {
+		t.Fatal("failed to parse media row")
+	}
+	local, _ := libraryPhotoPair(t)
+	merged := mergeLibraryItems([]inbox.Message{local}, rows)
+	if len(merged) != 1 {
+		t.Fatal("failed to merge media row")
+	}
+	for _, row := range []inbox.Message{rows[0], merged[0]} {
+		c := row.Card()
+		if c.URL != base+"new" || c.HDURL != base+"new-hd" || c.OriginalURL != base+"new-original" {
+			t.Fatalf("renditions after library refresh: normal=%q HD=%q original=%q", c.URL, c.HDURL, c.OriginalURL)
+		}
+	}
+	if twice := mergeLibraryItems(merged, rows); len(twice) != 1 || twice[0] != merged[0] {
+		t.Fatal("repeated source refresh destabilized the gallery")
+	}
+}

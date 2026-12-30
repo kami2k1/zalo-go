@@ -1,5 +1,20 @@
 # Ảnh trong chat và cửa sổ xem ảnh
 
+## Lượt rà ngày 30/12/2026
+
+- [Tin đơn và album](../internal/inbox/photo_sources_regression_test.go) giữ riêng nguồn thường, HD và gốc nếu máy chủ cung cấp đủ. [Kho ảnh](../library_refresh_test.go) cũng giữ nguồn gốc khi làm mới. Nguồn thiếu hoặc trùng không tạo thêm một mức ảnh.
+- [Ảnh xem trước khi chờ ảnh gốc](../photo_placeholder_test.go) kiểm tra từng khung hình trong chat và kho ảnh. Nếu các nguồn đầu đã lỗi nhưng ảnh gốc còn đang tải, ô ảnh vẫn giữ bản xem trước. Khi tất cả nguồn đã lỗi, ứng dụng hiện trạng thái lỗi để thử lại.
+
+- [Mở, xoay và thử lại ảnh](../photo_viewer_parity_test.go) kiểm tra ảnh nhỏ giữ đúng kích thước ban đầu. Ảnh thu nhỏ lưu trong ô chat không được dùng để che lỗi tải ảnh lớn. Nhấp vào biểu tượng lỗi để thử lại khi nguồn chưa hết hạn.
+- [Dải ảnh quanh tin đang mở](../photo_neighbors_test.go) dùng thời gian và mã tin của hội thoại gốc. Khi người dùng chuyển chat, việc đọc kho vẫn chạy ở nền. Mỗi phía lấy tối đa 20 tin media trong 16 trang, mỗi trang 32 tin. Khoảng cách lớn hơn có thể thiếu ảnh. Bảng thông tin giữ bộ lọc riêng. Hai bài thử ban đầu chỉ thấy một ảnh sau khi đổi chat và hai ảnh khi có tin mới. Sau sửa lần lượt thấy đủ năm và sáu ảnh, không đưa ảnh thu hồi trở lại.
+- [Nhận dạng chữ](../photo_ocr_test.go) thử với bộ nhận dạng giả lập bị trễ. Ứng dụng giữ một ảnh chụp của khung đang hiển thị, chạy Tesseract cục bộ ở nền và hủy khi đóng hoặc chuyển ảnh. Kết quả cũ không được mở đè lên hộp thoại khác. Chất lượng chữ phụ thuộc bộ nhận dạng và dữ liệu ngôn ngữ cài trên máy.
+
+- Ảnh đã được người dùng lưu có thể hiển thị sau khi mở lại ứng dụng. Chỉ mục gắn với tài khoản, hội thoại, mã tin và thời điểm. Chương trình kiểm tra quyền hiển thị tin, nhận dạng tệp và nội dung trước khi dùng lại. Không quét thư mục ảnh của người dùng.
+- Ô ảnh và cửa sổ xem thử cả nguồn gốc trước khi chỉ còn ảnh thu nhỏ. Nếu máy chủ trả về 404 hoặc lỗi tạm thời, người dùng có thể thử lại. Chỉ hiện hết hạn khi các nguồn khả dụng đều báo 410.
+- [Test khôi phục và thao tác trên SDL](../photo_timeline_failure_test.go) kiểm tra ba ảnh đã lưu khi mở lại với 0 yêu cầu mạng. [Test chỉ mục](../photo_saved_index_test.go) kiểm tra ảnh bị thay thế, sai tài khoản và tin đã thu hồi. Kết quả với ảnh mẫu không bảo đảm nguồn ảnh cũ trên máy chủ còn truy cập được.
+
+## Kiểm tra trước đó
+
 Kiểm tra trên Windows với SDL2, Go 1.27.1 và core công khai `7583560`. Đối chiếu hành vi với Zalo PC 26.12.20. Các số đo bên dưới dùng dữ liệu mẫu. Thời gian vẽ phụ thuộc máy và trình kết xuất.
 
 ## Cách tái hiện

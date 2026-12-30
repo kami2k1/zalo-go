@@ -598,8 +598,8 @@ func inlinePhotoThumb(s string) string {
 }
 
 // Some phone and desktop payloads use hd=1 as a flag and put the actual
-// URL in hdUrl or inside params. An older archive may also have stored the
-// HD URL as Extra.URL. Preserve the separate standard rendition for fallback.
+// URL in hdUrl or inside params. Extra.URL can hold the HD or original URL.
+// In either case recover the separate standard rendition from the payload.
 func photoSources(current string, objects ...map[string]json.RawMessage) (string, string, string) {
 	urlFor := func(exclude string, keys ...string) string {
 		for _, key := range keys {
@@ -617,12 +617,12 @@ func photoSources(current string, objects ...map[string]json.RawMessage) (string
 	// The PC downloader also accepts a direct HTTPS URL in params. Other
 	// payloads carry a JSON object (or its string encoding) in the same field.
 	hd := urlFor("", "hd", "hdUrl", "hd_url", "params", "oriUrl", "originalUrl")
-	if current == hd || !strings.HasPrefix(current, "https://") {
+	original := urlFor("", "oriUrl", "originalUrl")
+	if current == hd || current == original || !strings.HasPrefix(current, "https://") {
 		if standard := urlFor(hd, "normalUrl", "href", "url", "oriUrl"); standard != "" {
 			current = standard
 		}
 	}
-	original := urlFor("", "oriUrl", "originalUrl")
 	if original == current || original == hd {
 		original = ""
 	}

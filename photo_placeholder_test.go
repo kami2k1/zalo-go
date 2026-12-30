@@ -53,6 +53,14 @@ func TestPhotoInlineEnvelopeAndAlbum(t *testing.T) {
 }
 
 func TestPhotoInlinePlaceholderReplacedSDL(t *testing.T) {
+	testPhotoInlinePlaceholderSDL(t, false)
+}
+
+func TestPhotoInlinePlaceholderOriginalFallbackSDL(t *testing.T) {
+	testPhotoInlinePlaceholderSDL(t, true)
+}
+
+func testPhotoInlinePlaceholderSDL(t *testing.T, originalOnly bool) {
 	if os.Getenv("TEST_GPU") != "1" {
 		t.Skip("requires SDL2")
 	}
@@ -66,10 +74,20 @@ func TestPhotoInlinePlaceholderReplacedSDL(t *testing.T) {
 	defer shutdown()
 	old := previews
 	defer func() { previews = old }()
-	previews = &avatarCache{media: true, want: make(chan avatarRequest, 10), done: make(chan avatarResult, 10)}
+	previews = &avatarCache{media: true, want: make(chan avatarRequest, 10), done: make(chan avatarResult, 10), failures: make(map[string]avatarFailure)}
 	scan := base64.StdEncoding.EncodeToString(embeddedPhotoTestPayload(2))
 	const link = "https://photo.zadn.vn/inline.jpg"
 	m := syntheticCard(model.MsgTypePhoto, `{"width":240,"height":230,"href":"`+link+`","previewThumb":"`+scan+`"}`)
+	if originalOnly {
+		const standard = "https://photo.zadn.vn/standard.jpg"
+		const hd = "https://photo.zadn.vn/hd.jpg"
+		m = syntheticCard(model.MsgTypePhoto, `{"width":240,"height":230,"href":"`+standard+`","hdUrl":"`+hd+`","oriUrl":"`+link+`","previewThumb":"`+scan+`"}`)
+		if c := m.Card(); c.URL != standard || c.HDURL != hd || c.OriginalURL != link {
+			t.Fatal("fixture must supply three distinct renditions")
+		}
+		previews.failures[standard] = avatarFailure{permanent: true}
+		previews.failures[hd] = avatarFailure{exhausted: true}
+	}
 	v := cardView{msg: m, card: m.Card(), mediaH: 230, w: 240, h: 230, state: cardStateLoading}
 	rp := rightPanelState{}
 	var cached *tex
@@ -122,7 +140,7 @@ func TestPhotoInlinePlaceholderReplacedSDL(t *testing.T) {
 	if v.preview == nil || !v.preview.nativeStill || len(previews.want) != 0 {
 		t.Fatal("full image was not reused")
 	}
-	previews.failures = map[string]avatarFailure{link: {permanent: true}}
+	previews.failures[link] = avatarFailure{permanent: true}
 	if pendingPhotoPlaceholder(v.card) != nil {
 		t.Fatal("placeholder masked a final error")
 	}
