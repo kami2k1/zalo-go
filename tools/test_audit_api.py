@@ -8,6 +8,25 @@ import audit_api as audit
 
 
 class AuditTests(unittest.TestCase):
+    def test_znoise_separates_the_two_pc_callers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            js, startup = Path(tmp) / "desktop.js", Path(tmp) / "startup.js"
+            startup.write_text("a.getnuid(users,groups)", encoding="utf-8")
+            content = ('static getNoisedUids(){\nlet a="/api/znoise?";\nreturn this._get(a,null,12390);\n}\n'
+                       'static getnuid(){\nlet x="https://zwid.api.zalo.me/api/znoise?"+this._getCommonParams();\n'
+                       'return this._post(x,"params="+r,null,12390);\n}\nstatic other(){}')
+            for s, expected in [(content, {"POST"}), (content.replace("_post(x,", "_post(y,"), set()),
+                                (content.replace("getnuid()", "other()"), set()),
+                                (content.replace("zwid.api.zalo.me", "other.invalid"), set())]:
+                js.write_text(s, encoding="utf-8")
+                _, verbs, ev, linked, _ = audit.desktop_calls(js, startup)
+                self.assertEqual(ev["/api/znoise"], {2, 6})
+                self.assertEqual(verbs["/api/znoise"], {"GET", "POST"})
+                self.assertEqual(linked["/api/znoise", "12390"], expected)
+            startup.write_text("a.getNoisedUids(users,groups)", encoding="utf-8")
+            js.write_text(content, encoding="utf-8")
+            self.assertFalse(audit.desktop_calls(js, startup)[3]["/api/znoise", "12390"])
+
     def test_wrong_method_or_command_is_not_a_match(self):
         self.assertEqual(audit.compare("GET", "13579", {"POST"}, {"13578"}, {1}),
                          "different_verb,different_cmd")

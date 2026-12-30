@@ -1,5 +1,18 @@
 # Kiểm tra từng màn hình với Zalo PC
 
+## Lượt rà ngày 30/12/2026
+
+Xem [bản đồ từng file JS](../map.md), [tra ngược từ Go](JS-GO.md) và [các đoạn đã đọc](JS-EVIDENCE.md). Lượt chạy với core `24c9a5e` tìm thấy cả 426 đường dẫn trong 76 file JS của pc-dist 26.12.20. Trong 435 lời gọi, 429 khớp phương thức và mã lệnh ở mức phân tích tĩnh. Sáu lời gọi còn thiếu bằng chứng về phương thức HTTP. Bảng [API-CONTRACTS.tsv](API-CONTRACTS.tsv) ghi chi tiết từng dòng. Với `/api/znoise`, luồng V1 dùng POST của `getnuid`. GET của `getNoisedUids` thuộc luồng khác.
+
+Trong 435 lời gọi, có 352 nơi gọi trực tiếp từ ứng dụng, 34 qua hàm trung gian của core, 15 có ứng viên qua interface và 34 chưa xác định được nơi gọi bằng phân tích tĩnh. Những con số này chỉ cho biết vị trí tham chiếu trong mã nguồn. Việc xác minh tham số, dữ liệu trả về và hành vi trên màn hình cần bài kiểm tra riêng.
+
+- [Ghim hội thoại](../conversation_pins_test.go) kiểm tra thứ tự riêng của hai thẻ, cập nhật từ thiết bị khác và khôi phục sau khi mở lại. Ghim hội thoại và ghim tin trong bảng tin nhóm dùng hai danh sách khác nhau.
+- [Gợi ý GIF](../sticker_suggestion_gif_test.go) kiểm tra cả trường hợp không có sticker, giao diện chat chính và cửa sổ tách. Core giữ đúng kiểu của `contentId` khi máy chủ có trả trường này.
+- [Thẻ Zinstant V1](../internal/inbox/zinstant_pc_test.go) kiểm tra cách ghép `item`, `pcItem` và `bundle_data`, gồm cả trường hợp `layoutPC` bằng 0. Phạm vi kiểm tra là các trường tĩnh. Mẫu động và chuỗi thao tác của thẻ vẫn cần rà thêm.
+- [Phím chụp màn hình](../screenshot_hotkeys_windows_test.go) kiểm tra đăng ký tổ hợp mới, xung đột, giữ tổ hợp cũ và chuyển yêu cầu về đúng cửa sổ. Bài thử dùng bộ đăng ký phím giả lập và SDL ẩn. Chưa xác minh trên hệ thống có hai màn hình vật lý.
+
+## Lượt rà ngày 28/12/2026
+
 Xem [kiểm tra ảnh, album và cửa sổ chat](MEDIA-REGRESSIONS.md) cho lượt sửa sau với core `7583560`. Các số liệu trong bảng dưới được giữ theo phiên bản đã đo.
 
 Rà soát ngày 28/12/2026 trên Windows. Bản tham chiếu là Zalo PC **26.12.20**, client 700. Kiểm thử với core công khai `fe1618d`, tắt `go.work`. Bảng dưới phân biệt việc tìm thấy một lệnh, kiểm tra luồng bằng dữ liệu mẫu và quan sát trên tài khoản thật.

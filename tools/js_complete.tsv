@@ -1,0 +1,28 @@
+source	sha256	note
+study/main/main/5U9b.js	a24c73b8cec36a0e745b19c7b4bec6e4dbf33ac73d7ad5bbb956ea0737c5bae6	Định nghĩa tài nguyên đếm lượt nhấp sticker. Logic xếp hạng nằm ở module khác.
+study/main/main/IUBu.js	b35e19a6de229cae2b461d09d7ba92e1f90c75a8a00a0828f02a23e984cfb3ce	Đọc cờ di chuyển từ kho cấu hình có theo dõi thay đổi. Có bộ nhớ đệm, cho đọc lại và trả false khi lỗi.
+study/main/main/gq9c.js	8944f58ac3fd28f13d13f25f61b6808ed623b4e0fe703fbf6ad360e41557abb8	Đăng ký tên dịch vụ quản lý đường dẫn ổ Windows. File này không có phần đo dung lượng.
+study/main/main/hwZC.js	f0f7414bd5042acb3f84327e810e69ae0b6445e90cc019b1be873c5ba595f794	Khai báo tên tài nguyên điểm sticker. File này không chứa thuật toán tính điểm.
+study/main/main/tG6E.js	9a95b1005394a7a7291f674cee5c35fec0c84a1bc1598a9ec396dec1861f24a9	Bọc get và set của kho cấu hình cho vị trí cuối của trình ảnh, có giá trị dự phòng.
+study/main/main/vKQV.js	445a479dd18ee564ac9d850cae6e11c1102f9b9e597c57e6c728ed56035ed44f	Khai báo tên tài nguyên nối mã mục với sticker.
+study/main/main/xE0C.js	f24ec7100a74c417de518579ee4a8129158f6e801c9f6c054e6729b7e4eea50b	Phân loại sticker, GIF và dạng chưa biết. Đăng ký tài nguyên từ khóa gợi ý.
+study/main/migration/IUBu.js	b35e19a6de229cae2b461d09d7ba92e1f90c75a8a00a0828f02a23e984cfb3ce	Bản thuộc gói migration đọc và lưu đệm cờ chuyển thư mục, khi có lỗi thì trả false.
+study/main/migration/KC1c.js	430cf69dab0dad7ed8caca2ee1327a07daf0b5eacf8cd1864ceb6fd15d4645ce	Tạo nhãn thành công, lỗi, bỏ qua, đổi tên và sao chép. Hàm gửi thống kê trong module này có thân rỗng.
+study/main/migration/index.js	5d97e3e50cf51d7af0e222a43dab33be859332d959c43a04b5ea2ab7a76c57c0	Chỉ chuyển tiếp đầu vào đến kAtO.js. Phần thực thi của kAtO vẫn cần rà riêng.
+study/main/migration/ngh0.js	a838492a5ccca4a612d516cd25580555514299d5dfca085b251542438609eeff	Bốn giá trị cố định cho phiên bản, cờ sao lưu và tên hai thư mục dữ liệu.
+study/pc-26.12.20/bootstrap.js	39c887b30e45bf8dc213107e5eeb740f69e1fa3ae7d9c46cb1dcc808578e1e47	Kiểm tra điều kiện khởi động, ghi mốc, chuyển thư mục và chọn cửa sổ chính hoặc rút gọn theo khóa phiên. Các module được nạp có hàng riêng.
+study/pc-26.12.20/libs/perf-tracing/runtime.js	5e26e02771eca0460a1a344bdbc8c1c78a56ba602f674649122401165be968a4	Tạo mốc theo cấp và lưu thời điểm khởi động, hiển thị cửa sổ, chọn cuộc trò chuyện. Ghi ra console mặc định tắt.
+study/pc-26.12.20/main-dist/second-instance.js	cd115d9b3a9456d5848f9947b4648b696399fb4ebdcdf87b52a75f220bfbf12d	Sau phần khởi tạo Webpack, tiến trình phụ thử ghi mốc khởi động, bỏ qua lỗi ghi và thoát.
+study/pc-26.12.20/main-dist/9.js	e45da1a953d2801e554347cfab60e78a17d62a474393552eb030c4b3c57e8a63	Nguồn định danh máy theo BSD, có đường dự phòng khi cách đọc đầu tiên lỗi. Không thực thi thao tác này.
+study/pc-26.12.20/main-dist/10.js	ac75a61a8b48723fc8a5820ec103695bdf172989e8eaa6969750edbe01cc6752	Nguồn định danh máy trên macOS, kiểm tra định dạng kết quả và xử lý lỗi.
+study/pc-26.12.20/main-dist/11.js	e0545f8d8f7ab83811ce1f2f69dbf4f165b6eb1646b172b0b49438890d066826	Nhánh Windows phân biệt kiến trúc tiến trình, kiểm tra kết quả và xử lý lỗi lấy định danh.
+study/pc-26.12.20/main-dist/12.js	ba2e0460df9f8961292bb0ec193990ef541bb619375be3676f3d58a9d579ff18	Nhánh Linux thử hai vị trí cấu hình, dừng ở kết quả hợp lệ đầu tiên.
+study/pc-26.12.20/main-dist/13.js	0adbc911d537e276332da4ff3154a95a8380ee0067cc82dbba301de7f93198d3	Nhánh nền tảng chưa hỗ trợ chỉ ghi thông tin chẩn đoán.
+study/pc-26.12.20/main-dist/14.js	b2960d0652efa395e98c93d9dd88f73e04406782b23c94dd4d5d58dfe66d1323	Chỉ xuất lại hàm lấy danh sách ổ đĩa của module khác.
+study/pc-26.12.20/native/nativelibs/index.js	a2a8bb27c21df07d216f2a5986af888e6c5edfcea770a67e37516aefd59b584e	Điểm nạp thư viện native theo nhu cầu. Có xử lý thiếu tiện ích tệp và một hàm thử không được gọi. Không bao gồm nội dung addon.
+study/pc-26.12.20/native/nativelibs/db-cross-v4/dist/binding.js	78d03bc8aaffc3504d15a6269fbdc34ba3e6be60e760496e0403dd220aef15db	Chọn thư viện bộ đọc theo nền tảng và kiến trúc, xuất đối tượng addon. Phạm vi chỉ gồm lớp JS.
+study/pc-26.12.20/native/nativelibs/file-utils/index.js	d4601f137661722329f89566858e6dfc8b8a5f9b1d06fbfc4e0ffe8cdc8b0bce	Chọn thư viện tệp theo nền tảng và kiến trúc. Trả lỗi nếu không hỗ trợ.
+study/pc-26.12.20/native/nativelibs/sqlite3/index.js	07bf0057b3778c9c37b2ff047ed8b78052889fe2aa87e78b600c9a9a556ce4c0	Chuyển tiếp sang module sqlite3 cùng thư mục.
+study/pc-26.12.20/native/nativelibs/sqlite3/sqlite3-binding.js	2e3052a5a624b4b85a10766f60d8cbd4ec63b584bdbdfd7c4e7af967976448b4	Ghép đường dẫn binding, ghi thông tin chẩn đoán và xuất thư viện.
+study/pc-26.12.20/native/nativelibs/win-utils/index.js	1ab5df1a8186fd5dbcebfc3fb00b933ba1c99883963fec9d39647307df8397f2	Chọn tiện ích Windows x64 hoặc ia32, có nhánh nền tảng chưa hỗ trợ.
+study/pc-26.12.20/native/nativelibs/zfile/index.js	77fc5a7a8216020fd230c7706dd747032e6ac5cc44cbc31a90102de5fadb2b9a	Trên Windows gom các truy vấn đĩa đang chạy, kiểm tra thư mục và quyền đọc ghi. Nền tảng khác chỉ có hàm thay thế.

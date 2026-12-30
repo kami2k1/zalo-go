@@ -1,6 +1,11 @@
 route	pc_http	pc_cmd	pc_lines
+/api/3/minidump/			631659
+/api/4509632503087104/envelope/			201259
 /api/action/query	POST	12013	654749
 /api/chk	GET		654782
+/api/e2ee/pc/group/	POST		651640
+/api/e2ee/pc/message/	POST		651644
+/api/emoticon/sticker/webpc			40237
 /api/enterprise/login/emailPassword		11177	136892
 /api/exta/rnw	POST	15301	654794
 /api/flp/sn	GET	16228	137013,652363,652373
@@ -26,6 +31,8 @@ route	pc_http	pc_cmd	pc_lines
 /api/login/popup	GET	11327	136919,652854
 /api/login/ssoSyncMp3	GET	12600	136923,654083
 /api/message/voicemp3	POST	11148	136586,652151
+/api/qos/uploadcalllog			386297,386329
+/api/qos/uploadpc			372891
 /api/register/	GET	11347	652700
 /api/register/verifyExt		11347	136908
 /api/session/kickout-info	POST	15300	654777
@@ -33,4 +40,3 @@ route	pc_http	pc_cmd	pc_lines
 /api/social/profile/me	GET	11139	650625
 /api/survey/iap/nps	POST		654771
 /api/update/profile	GET	11334	136914,652786
-/api/znoise	GET	12390	136788,137179,652608

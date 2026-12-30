@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ROUTE = re.compile(r'["`](/api/[\w./-]+)')
+PC_ROUTE = re.compile(r"""["'\x60](?:https://[a-z0-9.-]+)?(/api/[\w./-]+)""", re.I)
 RECEIVER = re.compile(r"^func \(\w+ \*(\w+)\) (\w+)\(")
 NUMBER = r"(?:\d+(?:e\d+)?)"
 TABLE = re.compile(r'\b(?:commandId|CMD):\s*(' + NUMBER + r'),\s*(?:path|PATH):\s*"(/api/[\w./-]+)"')
@@ -77,14 +78,14 @@ def desktop_calls(path, startup=None):
     lines = path.read_text(encoding="utf-8").splitlines()
     ids, methods, evidence = defaultdict(set), defaultdict(set), defaultdict(set)
     for i, line in enumerate(lines):
-        if '"/api/' not in line:
+        if '/api/' not in line:
             continue
         for pattern in (TABLE, PAIR):
             for match in pattern.finditer(line):
                 cmd, route = match.groups()
                 ids[route].add(str(int(float(cmd))))
                 evidence[route].add(i + 1)
-        for route in ROUTE.findall(line):
+        for route in PC_ROUTE.findall(line):
             evidence[route].add(i + 1)
             if TABLE.search(line) or PAIR.search(line):
                 continue
@@ -103,7 +104,7 @@ def desktop_calls(path, startup=None):
                 methods[route].add(call[1].upper())
                 args = fragment[call.end():].split(");", 1)[0]
                 command = re.search(r"(?:^|,\s*)(\d{5}|\d{1,2}e3)(?=\s*[,)]|\s*$)", args)
-                if command and fragment.count('"/api/') == 1:
+                if command and len(PC_ROUTE.findall(fragment)) == 1:
                     ids[route].add(str(int(float(command[1]))))
     linked = defaultdict(set)
     locations = defaultdict(set)
@@ -154,6 +155,22 @@ def desktop_calls(path, startup=None):
         (396546, 396547, "banner/v1/info", "PLyl", "c", "a"),
     ]
     lazy = startup.read_text(encoding="utf-8") if startup else ""
+    # Two different helpers share 12390 and /api/znoise. Only getnuid
+    # is called by the V1 restore path. Bind it to its own URL variable,
+    # host and command. A route-only hit could also be getNoisedUids (GET).
+    use = re.search(r"\.getnuid\(", lazy)
+    if use:
+        for n in sorted(evidence.get("/api/znoise", ())):
+            if "https://zwid.api.zalo.me/api/znoise?" not in lines[n - 1]:
+                continue
+            method = span(max(1, n - 12), n).rsplit("static ", 1)[-1]
+            method += " " + span(n + 1, n + 3).split("static ", 1)[0]
+            part = re.search(r"""(?:let|var|const)\s+([\w$]+)\s*=\s*["']https://zwid\.api\.zalo\.me/api/znoise\?["']""", method)
+            if (part and method.startswith("getnuid(")
+                    and re.search(r"\._post\(\s*" + re.escape(part[1]) +
+                                  r'\s*,\s*"params="\s*\+\s*[\w$]+\s*,\s*null\s*,\s*12390\s*\)',
+                                  method[part.end():].split("}", 1)[0])):
+                bind("/api/znoise", "POST", "12390", f"renderer:{n} startup@{use.start()}")
     for line, number, suffix, module, name, code in constants:
         route = "/api/" + suffix
         if not at(line, '"' + route + '"'):

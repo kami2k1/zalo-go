@@ -5,7 +5,7 @@
 > [!WARNING]
 > **Đây là dự án cộng đồng không chính thức, độc lập với Zalo và VNG.** Zalo và VNG không phát hành, tài trợ hay bảo chứng cho dự án này. Giao thức có thể thay đổi, dẫn đến lỗi đăng nhập, thiếu tin hoặc gián đoạn dịch vụ. Hãy bắt đầu bằng dữ liệu mẫu và chỉ thử trực tuyến với tài khoản được phép sử dụng. Không gửi mã QR đăng nhập, cookie, khóa phiên hay nội dung trò chuyện cho người khác.
 
-[Đóng góp](CONTRIBUTING.md) · [Đối chiếu JavaScript của Zalo PC](docs/PC-REFERENCE.md) · [Báo lỗi bảo mật](SECURITY.md) · [MIT](LICENSE)
+[Đóng góp](CONTRIBUTING.md) · [Bản đồ JS ↔ Go](map.md) · [Đối chiếu JavaScript của Zalo PC](docs/PC-REFERENCE.md) · [Báo lỗi bảo mật](SECURITY.md) · [MIT](LICENSE)
 
 ## Bắt đầu từ mã nguồn
 
@@ -33,7 +33,7 @@ Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài ngu
 
 **Đồng bộ từ điện thoại** nằm trong **Cài đặt → Đồng bộ và sao lưu**. Chọn **Tự động**, **V1** hoặc **V2**. PC hiển thị tín hiệu cuối, thời gian chờ còn lại và số byte đã nhận. Mã V2 5 cho phép bỏ qua xác nhận, chưa cho biết điện thoại đã gửi tệp. V2 lấy thời hạn chờ gói theo tài khoản, mặc định 10 giây nếu thiếu cấu hình. Tín hiệu đang hoạt động của đúng phiên có thể gia hạn thời gian chờ. Khi điện thoại báo tạm dừng, PC gửi lệnh đánh thức và chờ tối đa 180 giây. Khi mở lại, PC kiểm tra lần đồng bộ trước và xử lý xác nhận hoặc dọn phiên còn dở. Bạn có thể xem riêng lần đồng bộ gần nhất của V1 và V2, kể cả khi lượt sau dùng giao thức khác. Giai đoạn chuẩn bị gói trên điện thoại không cung cấp phần trăm. Khi tải gói có kích thước xác định, PC hiển thị phần trăm của gói đó.
 
-Nếu đồng bộ dừng ở 0 byte, chọn **Sao chép chẩn đoán** để xem các lệnh, thời điểm, mã trạng thái và bộ đếm. Xem [cách đọc tín hiệu và các giới hạn](https://github.com/kami2k1/zalo-go/blob/main/docs/DESKTOP-SYNC-CALL-REVIEW.md). V1 đọc được JSON và SQLite `ChatContent`. Container `$zdb/ZDB4` cần addon native x86 chính thức nên bản Go sẽ báo rõ và gợi ý thử V2. WASM cho V2 đã có sẵn trong repo.
+Nếu đồng bộ dừng ở 0 byte, chọn **Sao chép chẩn đoán** để xem các lệnh, thời điểm, mã trạng thái và bộ đếm. Xem [cách đọc tín hiệu và các giới hạn](https://github.com/kami2k1/zalo-go/blob/main/docs/DESKTOP-SYNC-CALL-REVIEW.md). V1 đọc được JSON và SQLite `ChatContent`. Trên Windows x64, V1 cũng hỗ trợ `$zdb/ZDB4` qua bộ đọc có sẵn của Zalo PC 26.12.20 hoặc 26.12.10 cùng Node.js 24.21.0 x64. Ứng dụng kiểm tra chữ ký và phiên bản của hai thành phần trước khi chạy. Nếu thiếu bộ đọc tương thích, có thể chọn V2. WASM cho V2 đã có sẵn trong repo.
 
 **Tin cũ và My Documents.** V1 tải gói sao lưu từ điện thoại. V2 lấy danh sách hội thoại rồi nhận tin theo từng lô. Ứng dụng kiểm tra các lô, lưu dữ liệu và gửi xác nhận. Trước khi báo thành công trên màn hình, ứng dụng còn cập nhật danh sách chat, trang tin đang mở và lịch sử My Documents. Tải lại phần hiển thị không gửi lại xác nhận đồng bộ.
 
@@ -47,6 +47,8 @@ Ghim một **hội thoại** lên đầu danh sách và ghim một **tin nhắn*
 
 ## Đối chiếu với Zalo PC
 
+- [Bản đồ từng file JS sang Zalo Go và core](map.md) có vị trí trong bản gốc, file tương ứng của hai dự án, test và danh sách phần chưa rà.
+- [Tra ngược từ file Go](docs/JS-GO.md) khi đã biết nơi cần sửa. Mỗi dòng dẫn đến ghi chú đối chiếu với JS và bài kiểm thử liên quan.
 - [Kiểm tra giao diện và API theo màn hình](docs/API-SCREEN-AUDIT.md) gồm đường dẫn, mã lệnh, vị trí gọi từ Go và các trường hợp chưa xác minh.
 - [Hành vi khi dùng](docs/API-STATE-AUDIT.md) mô tả cách kiểm tra gợi ý sticker, chia sẻ, xóa hội thoại, rời nhóm, tách cửa sổ, xác nhận đã xem và khôi phục đồng bộ.
 
@@ -140,7 +142,7 @@ Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc 
 ## Ảnh, video, ghi âm và cuộc gọi
 
 - Bấm ảnh để mở trên nền tối. Dùng con lăn hoặc phím cộng và trừ để thu phóng, kéo ảnh để di chuyển, phím R để xoay, phím 0 để đặt lại. Hai phím mũi tên trái và phải chuyển ảnh trên trang. Esc đóng ảnh. Giới hạn nạp ảnh đầy đủ là 16 MiB và 24 triệu điểm ảnh.
-- Khi xem album, các ô trong vùng nhìn thấy được ưu tiên tải. Nếu tải HD lỗi, ảnh đang xem vẫn được giữ lại. Ảnh đã bấm lưu có thể mở lại trong cùng phiên khi tệp còn nguyên. Việc đồng bộ xong tin nhắn không bảo đảm máy chủ còn lưu mọi tệp ảnh cũ. Xem [kiểm tra ảnh và album](docs/MEDIA-REGRESSIONS.md).
+- Khi xem album, các ô trong vùng nhìn thấy được ưu tiên tải. Nếu tải HD lỗi, ảnh đang xem vẫn được giữ lại. Sau khi mở lại ứng dụng, ảnh đã bấm lưu có thể dùng lại nếu tệp còn nguyên và đúng tài khoản, hội thoại, tin nhắn. Việc đồng bộ xong tin nhắn không bảo đảm máy chủ còn lưu mọi tệp ảnh cũ. Xem [kiểm tra ảnh và album](docs/MEDIA-REGRESSIONS.md).
 - Chọn tối đa 20 tệp, mỗi tệp tối đa 8 MiB. Bấm từng mục để đổi thứ tự, loại bỏ, xem ảnh hoặc MP4, thêm chú thích hoặc chuyển sang gửi dưới dạng tệp. Các mục được gửi lần lượt sau khi xác nhận. Bấm Dừng để kết thúc sau tệp hiện tại. Nếu bị gián đoạn, kiểm tra tin đã gửi trước khi thử lại các mục còn lại.
 - Ctrl+V trong ô soạn ưu tiên văn bản. Có thể dán ảnh để xem trước, thêm chú thích rồi xác nhận gửi. Windows còn hỗ trợ dán tệp từ Explorer. Trên Linux, dán ảnh PNG cần wl-paste trên Wayland hoặc xclip trên X11.
 - Bấm micrô trên thanh soạn để ghi âm tối đa 60 giây. Nghe lại hoặc hủy trước khi gửi. Tệp thoại và video tối đa 64 MiB có thể phát trong ứng dụng, tùy định dạng. Phím cách để tạm dừng hoặc tiếp tục, M để tắt hoặc bật âm, Esc để quay lại. MP4 phân mảnh hoặc dùng codec đặc biệt có thể không phát được.
@@ -164,4 +166,4 @@ Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc 
 
 ## Phạm vi hiện tại
 
-Lịch sử nhóm được tải theo trang và ghép với tin mới, chống trùng theo mã tin. Khi đọc sâu trong lịch sử đã lưu, ứng dụng giữ tối đa 128 tin trong khung cuộn và đọc lại trang từ SQLite theo nhu cầu. Tìm kiếm chạy trong nền, giải mã theo trang và dừng sau 20 giây nếu chưa có kết quả. Chat cá nhân dùng tin mới, dữ liệu gần nhất do core trả về và lịch sử đã nhận trên máy này. V1 container `$zdb/ZDB4` vẫn phụ thuộc addon native x86 chính thức, còn V2 dùng WASM trong repo. E2EE vẫn không được đưa vào kho lịch sử thường. Các thao tác đọc hồ sơ, lấy lịch sử nhóm và tìm gợi ý sticker đã được kiểm tra trên tài khoản thật. Còn cần kiểm tra việc nhận trọn lịch sử từ điện thoại, cuộc gọi hai đầu và nhiều màn hình vật lý. Bộ kiểm thử mặc định chạy tách biệt với tài khoản thật. Bản công khai dùng cùng bộ tài nguyên với bản phát triển. Mức độ tương thích với Zalo PC có thể thay đổi theo phiên bản. Xem bảng phạm vi trong FEATURES.md. Quyền quản trị nhóm và dịch tin phụ thuộc tài khoản. Tìm toàn bộ đọc tối đa 50 kết quả mỗi trang theo thứ tự ghi vào máy, có nút xem thêm. Ô soạn giới hạn 4.096 byte UTF-8. Ảnh được nạp theo nhu cầu từ máy chủ ảnh được hỗ trợ với giới hạn kích thước. Không phải mọi định dạng đính kèm đều có bản xem trước.
+Lịch sử nhóm được tải theo trang và ghép với tin mới, chống trùng theo mã tin. Khi đọc sâu trong lịch sử đã lưu, ứng dụng giữ tối đa 128 tin trong khung cuộn và đọc lại trang từ SQLite theo nhu cầu. Tìm kiếm chạy trong nền, giải mã theo trang và dừng sau 20 giây nếu chưa có kết quả. Chat cá nhân dùng tin mới, dữ liệu gần nhất do core trả về và lịch sử đã nhận trên máy này. V1 với `$zdb/ZDB4` phụ thuộc bộ đọc Windows x64 nêu ở trên. V2 dùng WASM trong repo. E2EE vẫn không được đưa vào kho lịch sử thường. Các thao tác đọc hồ sơ, lấy lịch sử nhóm và tìm gợi ý sticker đã được kiểm tra trên tài khoản thật. Còn cần kiểm tra việc nhận trọn lịch sử từ điện thoại, cuộc gọi hai đầu và nhiều màn hình vật lý. Bộ kiểm thử mặc định chạy tách biệt với tài khoản thật. Bản công khai dùng cùng bộ tài nguyên với bản phát triển. Mức độ tương thích với Zalo PC có thể thay đổi theo phiên bản. Xem bảng phạm vi trong FEATURES.md. Quyền quản trị nhóm và dịch tin phụ thuộc tài khoản. Tìm toàn bộ đọc tối đa 50 kết quả mỗi trang theo thứ tự ghi vào máy, có nút xem thêm. Ô soạn giới hạn 4.096 byte UTF-8. Ảnh được nạp theo nhu cầu từ máy chủ ảnh được hỗ trợ với giới hạn kích thước. Không phải mọi định dạng đính kèm đều có bản xem trước.

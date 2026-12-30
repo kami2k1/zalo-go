@@ -424,3 +424,4 @@ PRESENT	/api/voicecall/requestsharescreen	2
 PRESENT	/api/voicecall/ringring	2
 PRESENT	/api/voicecall/unholdreq	2
 PRESENT	/api/voicecall/unholdresp	2
+PRESENT	/api/znoise	2
