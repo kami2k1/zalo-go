@@ -407,6 +407,7 @@ type TransferImportReport struct {
 // TransferCheckpoint is durably persisted in the account's encrypted preferences
 // atomically alongside imported messages, enabling safe crash/error recovery.
 type TransferCheckpoint struct {
+	V2                transferV2Progress    `json:"v2,omitzero"`
 	V1                transferV1Progress    `json:"v1,omitempty,omitzero"`
 	PhoneResults      [2]*phoneResultRecord `json:"phoneResults,omitempty"`
 	recoveryAttempted bool                  // transient, suppress repeat notices for a previously closed session
@@ -466,6 +467,7 @@ type BackupUploadCheckpoint struct {
 
 // TransferSnapshot is an immutable UI/caller view of the state machine.
 type TransferSnapshot struct {
+	V2                            transferV2Progress `json:"v2,omitzero"`
 	V1                            transferV1Progress `json:"v1,omitempty,omitzero"`
 	historyView                   transferViewPhase
 	RetryRound                    int `json:"retryRound,omitempty"`
@@ -1076,6 +1078,9 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 		cp.ImportedMessages += rep.Imported
 		cp.DeduplicatedMsgs += rep.Deduplicated
 		cp.RecallsApplied += rep.RecallsApplied
+		if cp.Mode == ModePhoneTransferV2 {
+			cp.V2.addImport(rep)
+		}
 		cp.UpdatedAtMS = time.Now().UnixMilli()
 		rawCP, err := json.Marshal(cp)
 		if err != nil {
@@ -1620,6 +1625,7 @@ type PCBackupUploadOptions struct {
 // proving receive, verify, decrypt, import, ACK, and cancel handlers are all bound.
 type PhoneTransferManager struct {
 	v1              transferV1Progress
+	v2              transferV2Progress
 	openV1          func(context.Context) (v1Reader, error)
 	recoveryPending bool
 	recoveryChecked bool
@@ -2023,6 +2029,9 @@ func phoneTransferSummary(n *network) string {
 	if snap.CanRetryAck {
 		return "Đã cập nhật tin nhắn, chờ hoàn tất"
 	}
+	if snap.incompleteHistory() {
+		return snap.StatusLabel
+	}
 	if snap.State == TransferCompleted && snap.ImportedMessages > 0 {
 		return fmt.Sprintf("Đã đồng bộ %d tin nhắn từ điện thoại", snap.ImportedMessages)
 	}
@@ -2195,7 +2204,7 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 						} else if refreshErr != nil {
 							notice(transferHistoryWarning)
 						} else {
-							notice("Đồng bộ tin nhắn thành công")
+							notice(mgr.Snapshot().StatusLabel)
 						}
 						if sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == mgr {
 							openPhoneTransferStatusSheet(mgr)
@@ -2219,16 +2228,21 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 	case snap.State == TransferCompleted:
 		doneTitle := "Đồng bộ tin nhắn thành công"
 		doneDesc := "Tin nhắn của bạn đã được đồng bộ với điện thoại."
+		icon := "Check_Circle_24_Filled"
 		if snap.Mode == ModePCBackupUpload {
 			doneTitle = "Sao lưu tin nhắn thành công"
 			doneDesc = "Bản sao lưu tin nhắn trên máy tính đã sẵn sàng để khôi phục trên điện thoại."
 		} else if snap.Mode == ModePhoneTransferV1 && snap.V1.Rejected > 0 {
+			icon = "Info_24_Line"
 			doneTitle = "Đã đồng bộ các tin nhắn đọc được"
 			doneDesc = "Không đọc được " + groupedCount(snap.V1.Rejected) + " tin có tệp đính kèm."
+		} else if snap.Mode == ModePhoneTransferV2 && snap.V2.partial() {
+			icon, doneTitle = "Info_24_Line", snap.StatusLabel
+			doneDesc = "Đã lưu " + groupedCount(snap.ImportedMessages) + " tin nhắn từ điện thoại."
 		} else if snap.ImportedMessages > 0 {
 			doneDesc = "Đã lưu " + groupedCount(snap.ImportedMessages) + " tin nhắn từ điện thoại."
 		}
-		d.add("Check_Circle_24_Filled", doneTitle, doneDesc, nil)
+		d.add(icon, doneTitle, doneDesc, nil)
 		addTransferCounters(d, snap)
 		addTransferTraceButton(d, mgr, snap)
 		d.add("Backup_24_Line", "Đồng bộ từ điện thoại", "Chọn Tự động, V1 hoặc V2", func() { openPhoneProtocolSheet(mgr, phoneSyncManual) })
@@ -2405,7 +2419,7 @@ func startPhoneTransferWithHint(mgr *PhoneTransferManager, mode TransferMode, so
 				if refreshErr != nil {
 					notice(transferHistoryWarning)
 				} else if err == nil {
-					notice("Đồng bộ tin nhắn thành công")
+					notice(snap.StatusLabel)
 				} else if !errors.Is(err, ErrTransferCancelled) && !errors.Is(err, context.Canceled) && snap.State != TransferCancelled {
 					notice(snap.StatusLabel)
 				}
@@ -2587,7 +2601,9 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 	progress := 0
 	switch m.state {
 	case TransferCompleted:
-		progress = 100
+		if !incompletePhoneHistory(m.mode, m.v1, m.v2) {
+			progress = 100
+		}
 	case TransferUploading:
 		if m.totalChunks > 0 {
 			progress = min(99, (m.uploadedChunks*100)/m.totalChunks)
@@ -2610,6 +2626,7 @@ func (m *PhoneTransferManager) snapshotLocked() TransferSnapshot {
 		}
 	}
 	return TransferSnapshot{
+		V2:              m.v2,
 		V1:              m.v1,
 		Mode:            m.mode,
 		Domain:          m.domain,
@@ -5082,9 +5099,7 @@ func (m *PhoneTransferManager) resolveSync2GlobalIDs(ctx context.Context, chunk 
 			}
 		}
 	}
-	if resolver, ok := m.api.(interface {
-		ResolveGlobalGroupIDs(context.Context, []string) (map[string]model.ID, error)
-	}); ok && len(groupIDs) > 0 {
+	if resolver, ok := m.api.(syncV2GroupResolver); ok && len(groupIDs) > 0 {
 		mapped, err := resolver.ResolveGlobalGroupIDs(ctx, groupIDs)
 		if err != nil {
 			return nil, &TransferError{Code: TransferErrNetwork, Message: "resolve group partitions failed", Err: err}
@@ -5212,6 +5227,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 		}
 
 		var entries []TransferMessageEntry
+		unmappedRows := 0
 		counts := make(map[string]int)
 		for _, protoBytes := range protoChunks {
 			if dbType == "conversation" && !IsSync2MessageChunkWire(protoBytes) {
@@ -5245,15 +5261,19 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 			if resolveErr != nil {
 				return resolveErr
 			}
-			chunkEntries := Sync2MessageChunkToTransferEntries(msgChunk, m.selfID, m.rawUIN, globalToPC)
+			_, authoritative := m.api.(syncV2GroupResolver)
+			filtered, missing := filterV2MessageGroups(msgChunk, globalToPC, authoritative)
+			unmappedRows += missing
+			chunkEntries := Sync2MessageChunkToTransferEntries(filtered, m.selfID, m.rawUIN, globalToPC)
 			entries = append(entries, chunkEntries...)
 		}
 
 		m.transition(TransferImporting)
 		var rep TransferImportReport
-		if len(entries) > 0 || dbType != "conversation" {
+		if len(entries) > 0 || unmappedRows > 0 || dbType != "conversation" {
 			m.mu.Lock()
 			cp := m.buildCheckpointLocked()
+			cp.V2.UnmappedRows += unmappedRows
 			if cp.ReceivedChunks == nil {
 				cp.ReceivedChunks = make(map[int]string)
 			}
@@ -5275,6 +5295,8 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 		m.importedMessages += rep.Imported
 		m.deduplicatedMsgs += rep.Deduplicated
 		m.recallsApplied += rep.RecallsApplied
+		m.v2.UnmappedRows += unmappedRows
+		m.v2.addImport(rep)
 		m.mu.Unlock()
 		// Only verified, committed data can satisfy a requested range.
 		if dbType == "message" {
@@ -5585,6 +5607,7 @@ func (m *PhoneTransferManager) buildCheckpointLocked() TransferCheckpoint {
 	}
 	cp := TransferCheckpoint{
 		V1:            m.v1,
+		V2:            m.v2,
 		SessionID:     m.sessionID,
 		Mode:          m.mode,
 		AccountID:     m.selfID,

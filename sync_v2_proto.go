@@ -97,8 +97,10 @@ func (c Sync2Conversation) PartitionKey() string {
 	if strings.HasPrefix(id, "group/") || strings.HasPrefix(id, "oneone/") {
 		return id
 	}
+	// Conversation metadata already supplies the type. Every byte of the
+	// global ID belongs to the partition, including a leading g or u.
 	if c.ConvType == Sync2ConvTypeGroup {
-		return "group/" + cleanTransferPartitionID(id, "g")
+		return "group/" + id
 	}
 	return "oneone/" + id
 }
@@ -1295,15 +1297,15 @@ func optStr(p *string) string {
 	return *p
 }
 
-// ParseSync2PartitionID splits an upstream Sync V2 partition string
-// ("group/<id>", "oneone/<id>", "g<id>", "u<id>", or bare "<id>") into (rawID, isGroup).
+// ParseSync2PartitionID removes one namespace only. The bare g/u prefixes
+// are legacy alternatives to group/ and oneone/, never a second prefix.
 func ParseSync2PartitionID(part string) (rawID string, isGroup bool) {
 	s := strings.TrimSpace(part)
 	switch {
 	case strings.HasPrefix(s, "group/"):
-		return cleanTransferPartitionID(strings.TrimPrefix(s, "group/"), "g"), true
+		return strings.TrimPrefix(s, "group/"), true
 	case strings.HasPrefix(s, "oneone/"):
-		return cleanTransferPartitionID(strings.TrimPrefix(s, "oneone/"), "u"), false
+		return strings.TrimPrefix(s, "oneone/"), false
 	case strings.HasPrefix(s, "g"):
 		return strings.TrimPrefix(s, "g"), true
 	case strings.HasPrefix(s, "u"):

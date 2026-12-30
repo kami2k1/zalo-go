@@ -16,10 +16,11 @@ import (
 // Transfer partitions carry opaque global identifiers. The local inbox uses
 // decimal group IDs and "u" + a PC peer ID. Never interchange the namespaces.
 type transferIdentityCache struct {
-	mu          sync.Mutex
-	users       map[string]model.ID
-	groups      map[string]model.ID
-	groupLoaded time.Time
+	mu            sync.Mutex
+	users         map[string]model.ID
+	groups        map[string]model.ID
+	groupLoaded   time.Time
+	groupRevision uint64
 }
 
 func (c *transferIdentityCache) rememberUser(global string, pc model.ID) {
@@ -37,6 +38,10 @@ func (c *transferIdentityCache) rememberUser(global string, pc model.ID) {
 // The directory loader already reads every joined group on sign-in. Publish
 // only a complete, immutable snapshot belonging to this transport.
 func (c *transferIdentityCache) rememberGroups(groups map[string]model.ID) bool {
+	return c.publishGroups(groups, nil)
+}
+
+func (c *transferIdentityCache) publishGroups(groups map[string]model.ID, expected *uint64) bool {
 	// Duplicate global IDs are checked when the map is built. Also reject
 	// the reverse collision, including duplicate "g42" and "42" wire rows.
 	seen := make(map[model.ID]bool, len(groups))
@@ -47,7 +52,10 @@ func (c *transferIdentityCache) rememberGroups(groups map[string]model.ID) bool 
 		seen[id] = true
 	}
 	c.mu.Lock()
-	c.groups, c.groupLoaded = groups, time.Now()
+	if expected == nil || c.groupRevision == *expected {
+		c.groups, c.groupLoaded = groups, time.Now()
+		c.groupRevision++
+	}
 	c.mu.Unlock()
 	return true
 }
@@ -160,16 +168,27 @@ func groupTransferID(g model.GroupInfo) string {
 }
 
 // PC resolves group partitions from group info, never from the user endpoint.
-// A complete directory also tells us which historical groups we no longer
-// belong to. Do not make such conversations reappear in the active list.
+// Absence from the current directory does not prove why a historical group
+// is unavailable. Never guess a destination based on a title or a sender.
 func (z *zaloTransferAPI) globalGroupDirectory(ctx context.Context) (map[string]model.ID, error) {
+	return z.groupDirectorySince(ctx, 0)
+}
+
+func (z *zaloTransferAPI) groupDirectoryRevision() uint64 {
+	z.identityCache.mu.Lock()
+	defer z.identityCache.mu.Unlock()
+	return z.identityCache.groupRevision
+}
+
+func (z *zaloTransferAPI) groupDirectorySince(ctx context.Context, refreshAfter uint64) (map[string]model.ID, error) {
 	if z == nil || z.c == nil || z.c.Group == nil {
 		return nil, errors.New("group directory unavailable")
 	}
 	z.identityCache.mu.Lock()
 	cached, loaded := z.identityCache.groups, z.identityCache.groupLoaded
+	revision := z.identityCache.groupRevision
 	z.identityCache.mu.Unlock()
-	if cached != nil && time.Since(loaded) < 10*time.Minute {
+	if cached != nil && (refreshAfter == 0 || revision != refreshAfter) && time.Since(loaded) < 10*time.Minute {
 		return cached, nil
 	}
 	raw, err := z.c.Group.ListV4(ctx)
@@ -228,14 +247,22 @@ func (z *zaloTransferAPI) globalGroupDirectory(ctx context.Context) (map[string]
 	if len(out) != len(idx) {
 		return out, errors.New("incomplete active group directory")
 	}
-	if !z.identityCache.rememberGroups(out) {
+	if !z.identityCache.publishGroups(out, &revision) {
 		return nil, errors.New("ambiguous active group directory")
 	}
-	return out, nil
+	// A simultaneous directory reload may have already published fresher data.
+	z.identityCache.mu.Lock()
+	latest := z.identityCache.groups
+	z.identityCache.mu.Unlock()
+	return latest, nil
 }
 
 func (z *zaloTransferAPI) ResolveGlobalGroupIDs(ctx context.Context, ids []string) (map[string]model.ID, error) {
-	m, err := z.globalGroupDirectory(ctx)
+	return z.resolveGroupsSince(ctx, ids, 0)
+}
+
+func (z *zaloTransferAPI) resolveGroupsSince(ctx context.Context, ids []string, since uint64) (map[string]model.ID, error) {
+	m, err := z.groupDirectorySince(ctx, since)
 	if err != nil {
 		// A partial directory may be missing the second half of a collision.
 		// Never expose it to an importer or a resumable archive repair.
@@ -248,15 +275,6 @@ func (z *zaloTransferAPI) ResolveGlobalGroupIDs(ctx context.Context, ids []strin
 		}
 	}
 	return out, nil
-}
-
-// Numeric IDs in older fixtures have an optional local prefix. A leading
-// 'u' or 'g' on an opaque global ID is data, not a removable prefix.
-func cleanTransferPartitionID(s, prefix string) string {
-	if bare, ok := strings.CutPrefix(s, prefix); ok && validID(model.ID(bare)) {
-		return bare
-	}
-	return s
 }
 
 // A group can include senders who were never direct contacts. Resolve

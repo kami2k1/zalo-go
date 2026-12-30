@@ -296,6 +296,9 @@ func currentSyncV2Banner() syncV2BannerInfo {
 		if !mgr.BannerDismissed() {
 			switch snap.State {
 			case TransferCompleted:
+				if snap.incompleteHistory() {
+					return syncV2BannerInfo{active: true, label: snap.StatusLabel, kind: "transfer", tone: "waiting", cta: "Xem"}
+				}
 				label := "Đồng bộ tin nhắn thành công"
 				if snap.Mode == ModePCBackupUpload {
 					label = "Sao lưu tin nhắn thành công"

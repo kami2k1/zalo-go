@@ -317,6 +317,16 @@ func (m *PhoneTransferManager) runSyncV2Requests(ctx context.Context, opts Phone
 			continue
 		}
 		if work.kind == "conversation" {
+			if resolver, ok := m.api.(syncV2GroupResolver); ok {
+				var missing int
+				parts, missing, err = knownV2Groups(ctx, resolver, parts, awaitGroupDirectory)
+				if err != nil {
+					return sid, err
+				}
+				m.mu.Lock()
+				m.v2.UnmappedGroups += missing
+				m.mu.Unlock()
+			}
 			parts, err = m.ensureSyncV2SendToMePartition(ctx, parts)
 			if err != nil {
 				return sid, err

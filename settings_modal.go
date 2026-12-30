@@ -2755,6 +2755,8 @@ func (s *settingsModalState) drawTabSync(x, y, w, clipTop, clipBot int) int {
 				bg = p.surfaceSubtle
 				ink = p.err
 				ic = "Warning_Circle_24_Line"
+			} else if activeSnap.incompleteHistory() {
+				ic = "Info_24_Line"
 			} else if activeSnap.State == TransferCompleted {
 				ink = p.success
 				ic = "Check_Circle_24_Filled"
@@ -2765,7 +2767,7 @@ func (s *settingsModalState) drawTabSync(x, y, w, clipTop, clipBot int) int {
 			statusLine := activeSnap.StatusLabel
 			if isActiveTransferState(activeSnap.State) {
 				statusLine, _, _ = transferActivityText(activeSnap, mgr.IsMobileIdle())
-			} else if activeSnap.State == TransferCompleted && activeSnap.ImportedMessages > 0 {
+			} else if activeSnap.State == TransferCompleted && !activeSnap.incompleteHistory() && activeSnap.ImportedMessages > 0 {
 				statusLine = fmt.Sprintf("%s · %d tin nhắn", activeSnap.StatusLabel, activeSnap.ImportedMessages)
 			}
 			str(x+36, y+bannerH/2, 12, trim(statusLine, w-48, 12, 1), ink, 1)

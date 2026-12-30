@@ -21,6 +21,14 @@
 - My Documents dùng mã SendToMe riêng của tài khoản. Lịch sử PC dùng `/api/cm/getrecentv2`, `getoldv2` và `rgetv2` với `isOA=1`. Mốc trang cũ được lưu riêng với nhóm trùng mã số. Bản chỉ có mã tin tạm được ghép với bản trên máy chủ khi cùng hội thoại, người gửi, mã máy khách, loại, nội dung và thời gian gần nhau.
 - Danh sách ghim hội thoại dùng `/api/pinconvers/list`. Dữ liệu ghim tin dùng `/api/friendboard/list` cho chat cá nhân và `/api/board/pin/list` cho nhóm. Kiểm thử thông thường dùng dữ liệu mẫu. Các kiểm tra tài khoản thật mặc định tắt và chỉ báo số liệu tổng.
 
+### Nhóm V2 và đồng bộ chưa đầy đủ
+
+Ở bản PC 26.12.20, trình xử lý hội thoại trong `shared-worker` tra mã nhóm trước khi yêu cầu tin. Các lần tra bổ sung chỉ xét mã còn thiếu, chờ lần lượt 0,5 giây, 1,5 giây và 3 giây. Hai lần liên tiếp không tìm thêm được mã nào thì dừng. Bản Go [đối chiếu danh sách nhóm](../transfer_v2_groups.go) và cho phép làm mới danh sách cũ một lần nếu chưa có lần tải mới trong lượt đó. Lỗi tải danh sách ban đầu được báo riêng. Ứng dụng giữ nguyên phần mã sau `group/` và `oneone/`, kể cả khi mã bắt đầu bằng g hoặc u rồi đến chữ số.
+
+Khi nhận xong nhưng chưa ghép được nhóm, ứng dụng báo **Đồng bộ chưa đầy đủ**. Trong chẩn đoán, `unmapped_groups` đếm nhóm bị bỏ qua trước khi yêu cầu tin và `unmapped_rows` đếm tin đã nhận nhưng chưa xác định được nhóm. Không thể suy ra số tin của nhóm chưa yêu cầu. Hai số này được ghi riêng trong kết quả của từng lượt mới, kể cả sau khi mở lại. Xác nhận cuối chỉ cho biết đã hoàn thành phiên truyền. Ứng dụng không tự gán lịch sử theo tên nhóm hoặc theo người gửi.
+
+Xem [kiểm thử hai giai đoạn, danh sách cũ và màn hình kết quả](../transfer_v2_groups_test.go) cùng [kiểm thử mã giống nhau và số tin đã thu hồi](../transfer_v2_identity_regression_test.go). Các ca này dùng dữ liệu mô phỏng. Kết quả lưu từ phiên bản cũ không có các bộ đếm mới.
+
 ### Tiếp tục sau lỗi hoặc gián đoạn
 
 - Khi một yêu cầu nhiều hội thoại hết thời gian chờ gói, bản PC lọc phần chưa nhận trong `takeUndeliveredScopes` và dùng `rePrepare` trong `shared-worker`. Cấu hình `sync_re_prepare_max_rounds` nằm trong `sync_2_pc`, mặc định 0, tối đa 3. Bản Go chỉ lùi mốc sau khi gói đã được kiểm tra và ghi thành công. Với một đoạn đã nhận liên tục, PC hạ mốc kết thúc xuống trước đoạn đó và trừ số dòng đã dùng khỏi giới hạn truy vấn nếu có. Nếu phiên thử lại nhiều hội thoại đã nhận thêm dữ liệu nhưng vẫn thiếu gói, ứng dụng có thể tách phần còn thiếu để yêu cầu từng hội thoại. Khi thiếu bằng chứng, bản Go có thể tải lại phần trùng. Khóa hội thoại và mã tin ngăn ghi lặp. Phiên bị gián đoạn được đóng bằng WS 591 với lý do lỗi, trước khi WS 590 yêu cầu phần còn thiếu với mã phiên mới.
@@ -46,10 +54,15 @@ Lượt thử lớn hơn trên Windows ngày 30-12-2026 chạy đồng thời v�
 | Ghi và xử lý | Mẫu giao diện | Phân vị 95 | Chậm nhất | Bộ nhớ riêng cao nhất | Thường trú cao nhất | CPU trung bình toàn máy của tiến trình thử |
 | --- | --- | --- | --- | --- | --- | --- |
 | 162,55 giây | 2.043 | 13,55 ms | 46,64 ms | 85,7 MiB | 61,2 MiB | 5,61% |
+| 104,85 giây | 1.411 | 8,90 ms | 43,40 ms | 87,73 MiB | 62,27 MiB | 7,08% |
 
-CPU được ước tính từ 73,56 giây CPU trong 163,80 giây chạy tiến trình, chia cho 8 bộ xử lý logic. Có 624 mẫu quan sát bộ nhớ. Lượt thử dùng kho tạm và tin văn bản tạo sẵn, không tải ảnh hoặc truyền gói từ điện thoại.
+Lượt đầu dùng 73,56 giây CPU trong 163,80 giây chạy tiến trình và có 624 mẫu quan sát bộ nhớ. Khi chạy lại riêng cùng khối lượng dữ liệu, tiến trình dùng 60 giây CPU trong 105,90 giây và có 207 mẫu bộ nhớ. Tỉ lệ CPU đã chia cho 8 bộ xử lý logic. Cả hai lượt dùng kho tạm và tin văn bản tạo sẵn, không tải ảnh hoặc truyền gói từ điện thoại.
 
 Trong lần chạy chung với bộ kiểm thử toàn ứng dụng, có một mẫu giao diện mất 210 ms. Các phép đo này dùng dữ liệu tổng hợp và không thể khẳng định độ trễ khi đang dùng tài khoản thật, tải tệp, giải mã gói hay xử lý nhiều sự kiện mạng cùng lúc.
+
+### Nội dung trích dẫn tự xóa
+
+Tin trả lời có thể còn tồn tại sau khi tin được trích dẫn hết hạn. Khi nhập mới, [V1](../transfer_v1_quote_expiry_test.go) và [V2](../sync_v2_quote_expiry_test.go) giữ tin trả lời nhưng bỏ nội dung trích dẫn có thời hạn riêng. Kho hiện tại chưa có lịch xóa riêng từng trích dẫn như bản PC. Trong khoảng trước khi hết hạn, bản Go vì thế có thể hiển thị ít thông tin hơn. Thay đổi áp dụng cho các lượt nhập mới, không sửa lại lịch sử đã lưu trước đó.
 
 ## Đọc trạng thái đồng bộ điện thoại
 
@@ -66,7 +79,9 @@ Mục **Lần đồng bộ gần nhất** hoặc **Lần trước** lưu riêng 
 
 **Sao chép chẩn đoán** lấy tối đa 24 sự kiện gần nhất trong bộ nhớ, kèm thời điểm, lệnh, mã số, giới hạn chờ nếu có và bộ đếm. Báo cáo bỏ qua nội dung tin, tên thiết bị, ID tài khoản, mã phiên, khóa, URL và nội dung lỗi thô. Nút này chỉ chép vào clipboard. Ứng dụng không tự gửi báo cáo.
 
-Giới hạn hiện tại của V1 là container `$zdb/ZDB4` cần addon native x86 chính thức. Khi app báo không hỗ trợ định dạng này, có thể chọn V2 nếu tài khoản cho phép. Lỗi định dạng xảy ra sau khi nhận gói và khác với hết thời gian chờ ở 0 byte.
+V1 đọc JSON, SQLite và, trên Windows x64, container `$zdb/ZDB4` khi đã cài sẵn bộ đọc tương thích của Zalo PC 26.12.20 hoặc 26.12.10 và Node.js 24.21.0 x64. Hai thành phần này không được đóng gói theo ứng dụng. Chương trình kiểm tra chữ ký và SHA-256 theo [danh sách phiên bản](../transfer_v1_host_windows.go), chạy bộ đọc trong tiến trình phụ và dọn dữ liệu tạm trước khi xác nhận hoàn tất. Thiếu thành phần tương thích thì ứng dụng báo ở bước mở gói. Có thể chọn V2 nếu tài khoản cho phép.
+
+Đường nhập V1 dùng lệnh 12390 để chuyển hai danh sách mã tài khoản và mã nhóm, kiểm tra độ dài kết quả và đối chiếu thành viên nhóm. Xem [mã ánh xạ](../transfer_v1_identity.go) và [test nhập dữ liệu](../transfer_v1_import_test.go). Đã chạy test dữ liệu mẫu và kiểm tra bộ đọc cài sẵn với tệp thử. Vẫn cần một lượt V1 mới từ điện thoại để xác nhận toàn bộ quá trình với gói thật.
 
 Khi chẩn đoán, hãy phân biệt ba trường hợp.
 

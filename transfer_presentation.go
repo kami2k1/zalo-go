@@ -106,7 +106,7 @@ func retryTransferredView(n *network, mgr *PhoneTransferManager) {
 		if err != nil {
 			notice(transferHistoryWarning)
 		} else {
-			notice("Đồng bộ tin nhắn thành công")
+			notice(mgr.Snapshot().StatusLabel)
 		}
 		if sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == mgr {
 			openPhoneTransferStatusSheet(mgr)

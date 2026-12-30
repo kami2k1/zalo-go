@@ -67,6 +67,12 @@ func (m *PhoneTransferManager) closeV2ForNext(ctx context.Context, sessionID str
 const missingV2EndStep = "V2 · thiếu tín hiệu kết thúc"
 
 func (m *PhoneTransferManager) transferLabelLocked() string {
+	if m.state == TransferCompleted && m.mode == ModePhoneTransferV1 && m.v1.Rejected > 0 {
+		return "Đã đồng bộ các tin nhắn đọc được"
+	}
+	if m.state == TransferCompleted && m.mode == ModePhoneTransferV2 && m.v2.partial() {
+		return partialV2Label
+	}
 	if m.state == TransferFailed && m.errCode == TransferErrReceiveTimeout && transferFailureStep(m.errDetail) == missingV2EndStep {
 		return "Đã nhận dữ liệu nhưng chưa có tín hiệu kết thúc từ điện thoại."
 	}

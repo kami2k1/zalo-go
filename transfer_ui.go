@@ -226,7 +226,7 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 			count = fmt.Sprintf("Chưa nhập xong gói dữ liệu · Đã lưu %d tin", s.ImportedMessages)
 		}
 	}
-	if s.State == TransferCompleted {
+	if s.State == TransferCompleted && !s.incompleteHistory() {
 		line = "100% · " + line
 	} else if s.State == TransferReceiving && s.ChunkBytes > 0 {
 		count = fmt.Sprintf("Đang nhận gói %d · Đã lưu %d tin", s.ReceivedChunks+1, s.ImportedMessages)
@@ -261,6 +261,17 @@ func addTransferCounters(d *deskSheet, s TransferSnapshot) {
 		count = "Đang xử lý dữ liệu đã nhận"
 	}
 	d.add("Backup_24_Line", line, count, nil)
+	if s.Mode == ModePhoneTransferV2 && s.V2.partial() {
+		if s.V2.UnmappedGroups > 0 {
+			d.add("Info_24_Line", groupedCount(s.V2.UnmappedGroups)+" nhóm chưa đồng bộ", "Chưa tìm thấy nhóm tương ứng trong danh sách trên máy tính", nil)
+		}
+		if s.V2.UnmappedRows > 0 {
+			d.add("Info_24_Line", groupedCount(s.V2.UnmappedRows)+" tin chưa ghép được vào nhóm", "Máy tính chưa xác định được nhóm tương ứng", nil)
+		}
+		if s.V2.Invalid > 0 {
+			d.add("Info_24_Line", "Không đọc được "+groupedCount(s.V2.Invalid)+" tin", "Dữ liệu tin nhắn không hợp lệ", nil)
+		}
+	}
 	if s.Mode == ModePhoneTransferV1 && s.V1.Scanned > 0 && (s.DeduplicatedMsgs > 0 || s.V1.Omitted > 0 || s.V1.Rejected > 0) {
 		detail := "Đã có trên máy " + groupedCount(s.DeduplicatedMsgs) + " tin"
 		if skipped := s.V1.Omitted + s.V1.Rejected; skipped > 0 {
