@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	zalo "github.com/kami2k1/zalo-api"
@@ -177,140 +175,16 @@ func openForwardMessageSheet(m inbox.Message, src model.ID) {
 }
 
 func fetchOffPageMessages(ctx context.Context, c *zalo.Client, id model.ID, mid string) ([]inbox.Message, int, bool) {
-	if c == nil || id == "" || mid == "" {
-		return nil, -1, false
-	}
-	if _, direct := cloudTargetID(id); direct {
-		// A regular direct chat has no PC cloud history. SendToMe uses
-		// the dedicated OA wire flag and never a group history request.
-		if !isCloudOfMeThread(c, id) {
-			return nil, -1, false
-		}
-		b, err := fetchCloudRangeV2(ctx, c, nil, id, mid, true, nil)
-		if err != nil {
-			return nil, -1, false
-		}
-		page := mergeHistory(b.messages, nil)
-		for j, m := range page {
-			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, time.Now().UnixMilli()) {
-				return page, j, true
-			}
-		}
-		return nil, -1, false
-	}
-	var raw json.RawMessage
-	var err error
-	raw, err = c.Cloud.RangeGetV2(ctx, map[string]any{
-		"groupId":     id.StripGroupPrefix(),
-		"globalMsgId": mid,
-		"count":       50,
-		"msgJump":     1,
-	})
-	if err != nil {
-		raw, err = c.Group.GetHistory(ctx, id, mid, 32)
-		if err != nil {
-			return nil, -1, false
-		}
-	}
-	page, ok := decodeHistory(raw, c.SelfID(), id)
-	if !ok || len(page) == 0 {
-		return nil, -1, false
-	}
-	idx := -1
-	for j, m := range page {
-		if m.ID == mid || m.GlobalID == mid {
-			idx = j
-			break
-		}
-	}
-	if idx < 0 {
+	page, idx, recalled, err := fetchMissingMessagePage(ctx, c, id, mid)
+	if err != nil || recalled || idx < 0 {
 		return nil, -1, false
 	}
 	return page, idx, true
 }
 
 func jumpToMessage(slot int, id model.ID, mid, fallback string) {
-	if groups == nil || slot < 0 || slot >= len(groups.rows) || groups.rows[slot].ID != id {
-		notice("Hội thoại đã thay đổi")
-		return
-	}
-	if !chatAccess(id) {
-		notice("Mở khóa hội thoại trước khi xem tin nhắn")
-		return
-	}
-	now := time.Now().UnixMilli()
-	if slot == selected && mid != "" {
-		for j, m := range groups.page {
-			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, now) {
-				dismissSheet()
-				groups.pageOffset = j
-				groups.highlight(m.ID)
-				return
-			}
-		}
-		for j, m := range groups.history {
-			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, now) {
-				dismissSheet()
-				groups.page = slices.Clone(groups.history)
-				groups.pageOffset = j
-				groups.detached = true
-				groups.highlight(m.ID)
-				return
-			}
-		}
-	}
-	if local != nil {
-		jumpMessage(slot, id, mid, fallback)
-		return
-	}
-	if online == nil || mid == "" || online.archive != nil {
-		jumpMessage(slot, id, mid, fallback)
-		return
-	}
-	row := groups.rows[slot]
-	if online.c == nil || (row.Direct && !isCloudOfMeThread(online.c, row.ID)) || row.Left || !validID(model.ID(mid)) {
-		jumpMessage(slot, id, mid, fallback)
-		return
-	}
-	d := sheet
-	if d == nil {
-		d = newSheet("Xem tin nhắn gốc", nil)
-	}
-	n := online
-	originSelected := selected
-	originSequence := n.sequence
-	d.asyncFor(false, 12*time.Second, func(ctx context.Context, c *zalo.Client) (func(), error) {
-		page, idx, ok := fetchOffPageMessages(ctx, c, id, mid)
-		return func() {
-			if online != n || n.sequence != originSequence || selected != originSelected || groups == nil || slot < 0 || slot >= len(groups.rows) || groups.rows[slot].ID != id || !chatAccess(id) {
-				dismissSheet()
-				return
-			}
-			if !ok {
-				dismissSheet()
-				if fallback != "" {
-					confirm("Tin nhắn đã ghim", fallback, nil)
-				} else {
-					notice("Không tìm được tin nhắn gốc")
-				}
-				return
-			}
-			r := historyMatch{page: page, index: idx}
-			if !r.prepareForDisplay(groups.store, slot, time.Now().UnixMilli()) {
-				d.status = "Tin nhắn không còn trên máy"
-				return
-			}
-			dismissSheet()
-			if slot != selected {
-				focusConversation(slot)
-			}
-			groups.page = r.page
-			groups.history = mergeHistory(groups.history, r.page)
-			groups.pageOffset = r.index
-			groups.detached = true
-			groups.highlight(r.page[r.index].ID)
-		}, nil
-	})
+	// Quotes and pins share the same guards, including RAM-only windows.
+	jumpBoardMessage(slot, id, mid, fallback)
 }
 
 func reorderBoardPin(ctx context.Context, c *zalo.Client, row inbox.Row, topics []boardTopic, version int64, fromIdx, toIdx int) ([]boardTopic, error) {

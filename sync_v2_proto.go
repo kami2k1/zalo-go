@@ -1403,6 +1403,14 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 					if v := optStr(att.Params); v != "" {
 						payloadObj["params"] = v
 					}
+					if wireType == inbox.MsgTypeZinstantV2 || wireType == inbox.MsgTypeZinstant {
+						if v := optStr(att.ZInstantMsg); v != "" {
+							payloadObj["zinstant_msg"] = v
+						}
+						if v := optStr(att.ZInstantData); v != "" {
+							payloadObj["zinstant_data"] = v
+						}
+					}
 					if title != "" {
 						payloadObj["title"] = title
 					}
@@ -1427,6 +1435,9 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 					if len(payloadObj) > 0 {
 						if b, err := json.Marshal(payloadObj); err == nil {
 							extra.Payload = b
+							if wireType == inbox.MsgTypeZinstantV2 || wireType == inbox.MsgTypeZinstant {
+								text, _ = inbox.Content(model.Message{MsgType: wireType, Content: m.Content, RawContent: b})
+							}
 						}
 					}
 				}

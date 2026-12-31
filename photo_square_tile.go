@@ -1,6 +1,9 @@
 package main
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // The decoder limits the long edge. A square crop displays only the short
 // edge, so a panoramic photo needs a wider decode than a square thumbnail.
@@ -13,16 +16,16 @@ func squarePhotoDecodeSide(pixels, w, h int) int {
 	return min(previewMaxOutDim, max(192, (side+63)&^63))
 }
 
-func (a *avatarCache) squarePhotoTile(links [3]string, size, w, h int) *tex {
+func (a *avatarCache) squarePhotoTile(links [4]string, size, w, h int) *tex {
 	pixels := max(1, int(math.Ceil(float64(size)*currentDPIScale())))
 	if short := min(w, h); short > 0 {
 		pixels = min(pixels, short)
 	}
 	var best, pending, next string
 	var bestPixels, nextSide int
-	var undersized [3]string
+	var undersized [len(links)]string
 	for i, link := range links {
-		if link == "" || i > 0 && link == links[0] || i > 1 && link == links[1] || !mediaURL(link) {
+		if link == "" || slices.Contains(links[:i], link) || !mediaURL(link) {
 			continue
 		}
 		k := a.key(link)

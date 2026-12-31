@@ -304,7 +304,8 @@ func resolvePhotoPreview(c inbox.Card, side int) (t *tex, failed, hasAny bool) {
 			waiting = true
 		}
 	}
-	return nil, !waiting, hasAny
+	processing := previews != nil && previews.processing.frame == frame && previews.processing.waiting
+	return nil, !waiting && !processing, hasAny
 }
 
 func albumPreviewSide(w, h int) int {

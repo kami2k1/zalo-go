@@ -1447,6 +1447,11 @@ func ContentFor(m model.Message, isSelf bool) (string, string) {
 		return title, boundThumb(thumb)
 	}
 	if m.MsgType == MsgTypeZinstant || m.MsgType == MsgTypeZinstantV2 {
+		if m.MsgType == MsgTypeZinstantV2 {
+			if preview := zinstantPreview(payloadObject(obj["zinstant_msg"])); preview != "" {
+				return preview, boundThumb(rawThumb())
+			}
+		}
 		p := payloadObject(obj["params"])
 		z := payloadObject(obj["zinstant_data"])
 		for _, cand := range []string{
@@ -1830,9 +1835,9 @@ func (s *Store) Replay(v event.GroupMessage, cursor string) bool {
 	return s.ingest(v, ingestOptions{replay: true, cursor: cursor})
 }
 
-// PageReplay coalesces UI changes for one worker reading missing rows checked
-// against committed history. Each message still releases the snapshot lock
-// before disk I/O. Live messages keep their own immediate wakeups.
+// PageReplay coalesces UI changes for one worker. Each message still
+// releases the snapshot lock before disk I/O. Live messages keep their own
+// immediate wakeups. Call Publish after processing the last item.
 type PageReplay struct {
 	store    *Store
 	interval time.Duration
@@ -1844,21 +1849,36 @@ func (s *Store) NewPageReplay(interval time.Duration) *PageReplay {
 	return &PageReplay{store: s, interval: interval}
 }
 
+// Preview accepts the newest row for one conversation. Unlike a checked
+// history page, a preload response can repeat an already persisted head.
+// Reconcile it with the saved high-water mark even when coalescing redraws.
+func (b *PageReplay) Preview(v event.GroupMessage, cursor string, reconcile bool) bool {
+	if !b.store.ingest(v, ingestOptions{replay: reconcile, cursor: cursor, batch: true}) {
+		return false
+	}
+	b.changed()
+	return true
+}
+
 func (b *PageReplay) ReplayPage(page []event.GroupMessage, cursor string) int {
 	added := 0
 	for _, v := range page {
-		if b.store.ingest(v, ingestOptions{replay: true, cursor: cursor, checkedPage: true}) {
+		if b.store.ingest(v, ingestOptions{replay: true, cursor: cursor, checkedPage: true, batch: true}) {
 			added++
 		}
 	}
 	if added > 0 {
-		b.pending = true
-		if now := time.Now(); !now.Before(b.next) {
-			b.Publish()
-			b.next = now.Add(b.interval)
-		}
+		b.changed()
 	}
 	return added
+}
+
+func (b *PageReplay) changed() {
+	b.pending = true
+	if now := time.Now(); !now.Before(b.next) {
+		b.Publish()
+		b.next = now.Add(b.interval)
+	}
 }
 
 func (b *PageReplay) Publish() {
@@ -1869,8 +1889,8 @@ func (b *PageReplay) Publish() {
 }
 
 type ingestOptions struct {
-	notify, echo, replay, checkedPage bool
-	cursor                            string
+	notify, echo, replay, checkedPage, batch bool
+	cursor                                   string
 }
 
 func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) {
@@ -2116,7 +2136,7 @@ func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) 
 		badge = s.checkpoint(g)
 	}
 	s.stats.Accepted++
-	if !opt.checkedPage {
+	if !opt.batch {
 		s.change()
 	}
 	return true
@@ -2347,30 +2367,39 @@ func (s *Store) Flush() error {
 // Page returns newest first. Cursor -1 begins at the latest record. A stale
 // cursor stops at the retention boundary instead of returning another group.
 func (s *Store) Page(i int, cursor int64, limit int) ([]Message, int64, error) {
+	page, next, _, err := s.PageWithRetention(i, cursor, limit)
+	return page, next, err
+}
+
+// PageWithRetention distinguishes the beginning of a chat from a journal
+// link overwritten by a busy thread. A client with an archive can then page
+// across that boundary instead of joining two disconnected snapshots.
+func (s *Store) PageWithRetention(i int, cursor int64, limit int) ([]Message, int64, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.history == nil {
-		return nil, -1, os.ErrClosed
+		return nil, -1, false, os.ErrClosed
 	}
 	if i < 0 || i >= len(s.groups) || limit < 1 {
-		return nil, -1, nil
+		return nil, -1, false, nil
 	}
 	if cursor < 0 {
 		cursor = s.groups[i].tail
 	}
-	page, next, err := s.history.page(i, cursor, min(limit, MaxPage))
+	page, next, evicted, err := s.history.pageBoundary(i, cursor, min(limit, MaxPage))
 	if b := s.groups[i].deleted; b.At > 0 {
 		old := len(page)
 		page = slices.DeleteFunc(page, func(m Message) bool { return b.Covers(m.At, m.ID) })
 		if len(page) != old {
 			next = -1
+			evicted = false
 		}
 	}
 	s.decorate(i, page)
 	if len(s.deletedMessages) > 0 || s.groups[i].deletedAtOpen != nil || s.documentSource != nil && s.isSendToMeLocked(s.groups[i].ID) {
 		page = slices.DeleteFunc(page, func(m Message) bool { return m.DeletedForMe })
 	}
-	return page, next, err
+	return page, next, evicted, err
 }
 func (m *Message) Recall() {
 	m.Recalled = true

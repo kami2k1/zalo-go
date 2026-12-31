@@ -1854,6 +1854,7 @@ func drawVideoSurface(v *videoSurface, x, y, w, h int, cover, mirror bool) bool 
 	if !v.ensureTextureForCurrentRenderer() {
 		return false
 	}
+	videoWidth, videoHeight := v.dimensions()
 	var src rect
 	var dst rect
 	if cover {
@@ -1866,7 +1867,7 @@ func drawVideoSurface(v *videoSurface, x, y, w, h int, cover, mirror bool) bool 
 		src = rr((videoWidth-srcW)/2, (videoHeight-srcH)/2, srcW, srcH)
 		dst = rr(x, y, w, h)
 	} else {
-		tw := min(w, h*videoWidth/videoHeight)
+		tw := max(1, min(w, h*videoWidth/videoHeight))
 		th := max(1, tw*videoHeight/videoWidth)
 		src = rr(0, 0, videoWidth, videoHeight)
 		dst = rr(x+(w-tw)/2, y+(h-th)/2, tw, th)
@@ -2832,7 +2833,7 @@ func (a *callState) drawSelfPipTile(sx, sy, sw, sh int) {
 	if paused {
 		callSelfPipImg = nil
 		callSelfPipGen = 0
-		if a.bridge != nil && a.bridge.selfSurface != nil && (a.bridge.selfSurface.texture != 0 || len(a.bridge.selfSurface.lastRGBA) > 0) {
+		if a.bridge != nil && a.bridge.selfSurface != nil && (a.bridge.selfSurface.texture != 0 || len(a.bridge.selfSurface.last.pixels) > 0) {
 			a.bridge.selfSurface.destroy()
 		}
 	} else if a.bridge != nil {
@@ -2915,7 +2916,7 @@ func (a *callState) drawSplitScreen1v1(sx, sy, sw, sh int, remoteCamOff bool) {
 			drewRemote = drawVideoSurface(a.bridge.screenSurface, leftX, tileY, tileW, tileH, false, false)
 		}
 		if !drewRemote && (!remoteCamOff || remoteSharing) && (a.video || remoteSharing) && a.bridge.remoteVideoFresh(2500*time.Millisecond) && a.bridge.surface != nil {
-			drewRemote = drawVideoSurface(a.bridge.surface, leftX, tileY, tileW, tileH, true, false)
+			drewRemote = drawVideoSurface(a.bridge.surface, leftX, tileY, tileW, tileH, !remoteSharing, false)
 		}
 	}
 	if !drewRemote {
@@ -3243,7 +3244,7 @@ func (a *callState) draw() {
 		}
 		remoteFresh := a.bridge != nil && a.bridge.remoteVideoFresh(2500*time.Millisecond)
 		if !drewStageVideo && (video || remoteSharing) && (!remoteCamOff || remoteSharing) && remoteFresh && a.bridge != nil && a.bridge.surface != nil {
-			drewStageVideo = drawVideoSurface(a.bridge.surface, x, stageY, w, stageH, true, false)
+			drewStageVideo = drawVideoSurface(a.bridge.surface, x, stageY, w, stageH, !remoteSharing, false)
 		}
 		if drewStageVideo {
 			if video {
@@ -3827,7 +3828,8 @@ func (a *callState) drawGroupStage(sx, sy, sw, sh int) {
 	primaryRemoteID := model.ID("")
 	for _, tile := range tiles {
 		p := tile.participant
-		if !p.IsSelf && p.SharingScreen {
+		if !p.IsSelf && p.State == "connected" && p.SharingScreen {
+			remoteShare = true
 			primaryRemoteID = p.ID
 			break
 		}
@@ -3864,12 +3866,12 @@ func (a *callState) drawGroupStage(sx, sy, sw, sh int) {
 		if a.bridge != nil {
 			if p.IsSelf {
 				if p.SharingScreen && a.bridge.screenSurface != nil {
-					drewVideo = drawVideoSurface(a.bridge.screenSurface, tile.x+2, tile.y+2, tile.w-4, tile.h-4, true, false)
+					drewVideo = drawVideoSurface(a.bridge.screenSurface, tile.x+2, tile.y+2, tile.w-4, tile.h-4, false, false)
 				} else if video && !p.CamOff && !a.bridge.paused.Load() && !a.bridge.selfCamPlaceholder.Load() && a.bridge.selfSurface != nil {
 					drewVideo = drawVideoSurface(a.bridge.selfSurface, tile.x+2, tile.y+2, tile.w-4, tile.h-4, true, true)
 				}
 			} else if p.ID == primaryRemoteID && (video || remoteShare) && (!p.CamOff || p.SharingScreen) && a.bridge.remoteVideoFresh(2500*time.Millisecond) && a.bridge.surface != nil {
-				drewVideo = drawVideoSurface(a.bridge.surface, tile.x+2, tile.y+2, tile.w-4, tile.h-4, true, false)
+				drewVideo = drawVideoSurface(a.bridge.surface, tile.x+2, tile.y+2, tile.w-4, tile.h-4, !p.SharingScreen, false)
 			}
 		}
 
@@ -4531,7 +4533,7 @@ func drawFloatingMinimizedCallBar(a *callState) {
 	drewVid := false
 	if g.isVideoPiP && a.bridge != nil && connected {
 		if sharing && a.bridge.screenSurface != nil {
-			drewVid = drawVideoSurface(a.bridge.screenSurface, x, y, w, h, true, false)
+			drewVid = drawVideoSurface(a.bridge.screenSurface, x, y, w, h, false, false)
 		}
 		// The remote camera can be off while a screen is being sent.
 		// A stale share must not look like a live feed of our own camera.
@@ -4541,7 +4543,7 @@ func drawFloatingMinimizedCallBar(a *callState) {
 				drawRoundedDynamicNRGBA("call:minipip:remote", gen, img, x, y, w, h, 0, 0, 0, 0, true)
 				drewVid = true
 			} else if a.bridge.surface != nil {
-				drewVid = drawVideoSurface(a.bridge.surface, x, y, w, h, true, false)
+				drewVid = drawVideoSurface(a.bridge.surface, x, y, w, h, !remoteSharing, false)
 			}
 		}
 		if !drewVid && !sharing && !remoteSharing && video && !a.bridge.paused.Load() && !a.bridge.selfCamPlaceholder.Load() {

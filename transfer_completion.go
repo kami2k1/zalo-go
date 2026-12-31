@@ -127,6 +127,9 @@ func (n *network) refreshTransferredHistoryWithDone(done func(error)) {
 				}
 				if directoryErr == nil {
 					g.refresh()
+					if directory {
+						refreshPopoutPins(n, "")
+					}
 					if directory && done != nil {
 						n.refreshPreviews()
 					}

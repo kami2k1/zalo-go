@@ -1,10 +1,10 @@
 # Bản đồ JS của Zalo PC và mã Go tương ứng
 
-**4,373 file JS** trong hai thư mục upstream và study, gồm **2,869 nội dung khác nhau** theo SHA-256. Có **749 mốc trong 202 file**. Đã đọc hết JS của **32 file**, đọc một phần **170 file**. **4,110 file chưa rà**.
+**4,373 file JS** trong hai thư mục upstream và study, gồm **2,869 nội dung khác nhau** theo SHA-256. Có **800 mốc trong 202 file**. Đã đọc hết JS của **57 file**, đọc một phần **145 file**. **4,110 file chưa rà**.
 
-**Riêng 118 file gốc của Zalo PC 26.12.20** có 19 file đã đọc hết JS, 96 file đã đọc một phần và 3 file chưa đọc trực tiếp. Phép đếm này tách riêng bản đã định dạng lại và các module tách từ bản cũ.
+**Riêng 118 file gốc của Zalo PC 26.12.20** có 44 file đã đọc hết JS, 71 file đã đọc một phần và 3 file chưa đọc trực tiếp. Phép đếm này tách riêng bản đã định dạng lại và các module tách từ bản cũ.
 
-Trong **202 file đã đọc trực tiếp**, 130 file có mốc bên ứng dụng hoặc core, 72 file chưa xác định được phần tương ứng và 112 file có test liên quan. Một file JS có thể chứa nhiều chức năng. Mỗi chức năng có thể đi qua nhiều file Go.
+Trong **202 file đã đọc trực tiếp**, 130 file có mốc bên ứng dụng hoặc core, 72 file chưa xác định được phần tương ứng và 113 file có test liên quan. Một file JS có thể chứa nhiều chức năng. Mỗi chức năng có thể đi qua nhiều file Go.
 
 **[Tra từ file Go về JS](docs/JS-GO.md)** · [Tra bằng tên API](docs/API-CONTRACTS.tsv) · [Tra từ hàm core](https://github.com/kami2k1/zalo-api/blob/main/map.md)
 
@@ -14,11 +14,11 @@ Tìm tên JS, ID Webpack hoặc tên file Go bằng Ctrl+F. Chọn số mốc đ
 
 | Chức năng | JS và vị trí | zalo-go | zalo-api | Test liên quan |
 |---|---|---|---|---|
-| [V1 · yêu cầu điện thoại](docs/JS-EVIDENCE.md#sync-9) | `study/pc-26.12.20/compact-app-pc.pretty.js:653725` | [phone_transfer.go:4416](phone_transfer.go#L4416) `PhoneTransferManager.requestTransferChunks` | [service_cloud.go:507](https://github.com/kami2k1/zalo-api/blob/main/service_cloud.go#L507) `CloudService.PullMobileMsg` | [phone_transfer_test.go:796](phone_transfer_test.go#L796) `TestPhoneTransferV1PullMobileAndCrossDBHappyPath` |
+| [V1 · yêu cầu điện thoại](docs/JS-EVIDENCE.md#sync-9) | `study/pc-26.12.20/compact-app-pc.pretty.js:653725` | [phone_transfer.go:4427](phone_transfer.go#L4427) `PhoneTransferManager.requestTransferChunks` | [service_cloud.go:507](https://github.com/kami2k1/zalo-api/blob/main/service_cloud.go#L507) `CloudService.PullMobileMsg` | [phone_transfer_test.go:796](phone_transfer_test.go#L796) `TestPhoneTransferV1PullMobileAndCrossDBHappyPath` |
 | [V1 · đổi mã hội thoại di động](docs/JS-EVIDENCE.md#sync-13) | `study/pc-26.12.20/compact-app-pc.pretty.js:653534` | [transfer_v1_identity.go:22](transfer_v1_identity.go#L22) `zaloTransferAPI.ResolveMobileIDs` | [service_mobile_ids.go:22](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go#L22) `ProfileService.ResolveMobileIDs` | [transfer_v1_identity_test.go:21](transfer_v1_identity_test.go#L21) `TestV1MapOwnersSendersAndArchive` |
 | [V1 · chọn bộ đọc](docs/JS-EVIDENCE.md#sync-32) | `study/pc-26.12.20/pc-dist/shared-worker.8d29812a9ec1789a3a18.js@104417` | [transfer_v1_reader.go:197](transfer_v1_reader.go#L197) `v1Process.unpack` | — | [transfer_v1_reader_test.go:18](transfer_v1_reader_test.go#L18) `TestInstalledV1ReaderReadOnly` |
-| [V2 · phân loại sự kiện](docs/JS-EVIDENCE.md#sync-23) | `study/pc-26.12.20/pc-dist/lazy/main-startup.46483c35d71ca7a89063.js@2761717` | [phone_transfer.go:3123](phone_transfer.go#L3123) `PhoneTransferManager.HandleControlEvent` | [client_events.go:1098](https://github.com/kami2k1/zalo-api/blob/main/client_events.go#L1098) `isSyncTransferControl` | [transfer_batch_test.go:9](transfer_batch_test.go#L9) `TestV2FlexibleBatchAndInvalidControlDiagnostics` |
-| [V2 · chờ sau xác nhận](docs/JS-EVIDENCE.md#sync-36) | `study/pc-26.12.20/pc-dist/shared-worker.8d29812a9ec1789a3a18.js@289221` | [transfer_receive.go:136](transfer_receive.go#L136) `PhoneTransferManager.waitPolicy` | [client_events.go:1098](https://github.com/kami2k1/zalo-api/blob/main/client_events.go#L1098) `isSyncTransferControl` | [transfer_wait_test.go:48](transfer_wait_test.go#L48) `TestV2BypassWithoutBatchHasBoundedWait` |
+| [V2 · phân loại sự kiện](docs/JS-EVIDENCE.md#sync-23) | `study/pc-26.12.20/pc-dist/lazy/main-startup.46483c35d71ca7a89063.js@2761717` | [phone_transfer.go:3124](phone_transfer.go#L3124) `PhoneTransferManager.HandleControlEvent` | [client_events.go:1098](https://github.com/kami2k1/zalo-api/blob/main/client_events.go#L1098) `isSyncTransferControl` | [transfer_batch_test.go:9](transfer_batch_test.go#L9) `TestV2FlexibleBatchAndInvalidControlDiagnostics` |
+| [V2 · chờ sau xác nhận](docs/JS-EVIDENCE.md#sync-36) | `study/pc-26.12.20/pc-dist/shared-worker.8d29812a9ec1789a3a18.js@289221` | [transfer_receive.go:137](transfer_receive.go#L137) `PhoneTransferManager.waitPolicy` | [client_events.go:1098](https://github.com/kami2k1/zalo-api/blob/main/client_events.go#L1098) `isSyncTransferControl` | [transfer_wait_test.go:48](transfer_wait_test.go#L48) `TestV2BypassWithoutBatchHasBoundedWait` |
 | [V2 · ghép mã nhóm trước khi yêu cầu tin](docs/JS-EVIDENCE.md#refresh-2) | `study/pc-26.12.20/pc-dist/shared-worker.8d29812a9ec1789a3a18.js@352339` | [transfer_v2_groups.go:60](transfer_v2_groups.go#L60) `knownV2Groups` | [service_group.go:1059](https://github.com/kami2k1/zalo-api/blob/main/service_group.go#L1059) `GroupService.ListV4` | [transfer_v2_groups_test.go:205](transfer_v2_groups_test.go#L205) `TestV2ConversationFiltersUnknownGroupsButRequestsDirectAndCloud` |
 | [V2 · nhận diện đúng hội thoại và My Documents](docs/JS-EVIDENCE.md#refresh-10) | `study/pc-26.12.20/pc-dist/lazy/default-login-main-startup-shared-worker.80680317b79fefd9f122.js@11490309` | [sync_v2_proto.go:92](sync_v2_proto.go#L92) `Sync2Conversation.PartitionKey` | — | [transfer_v2_identity_regression_test.go:11](transfer_v2_identity_regression_test.go#L11) `TestV2PartitionRemovesExactlyOneNamespace` |
 | [Lấy tin cuối theo hội thoại](docs/JS-EVIDENCE.md#sync-64) | `study/pc-26.12.20/compact-app-pc.pretty.js:654267` | [profiles.go:233](profiles.go#L233) `preloadLastMsgCursors` | [service_conv.go:31](https://github.com/kami2k1/zalo-api/blob/main/service_conv.go#L31) `ConvService.GetLastMsgs` | [offline_recovery_test.go:13](offline_recovery_test.go#L13) `TestOfflineReloadCloseDuringPreviewRecoversGap` |
@@ -29,16 +29,16 @@ Tìm tên JS, ID Webpack hoặc tên file Go bằng Ctrl+F. Chọn số mốc đ
 | [Rời nhóm · hợp đồng 26.12.20](docs/JS-EVIDENCE.md#sync-91) | `study/pc-26.12.20/compact-app-pc.pretty.js:651453` | [group_leave.go:322](group_leave.go#L322) `showGroupDeparture` | [service_group.go:1434](https://github.com/kami2k1/zalo-api/blob/main/service_group.go#L1434) `GroupService.Leave` | [group_leave_test.go:18](group_leave_test.go#L18) `TestGroupLeaveFromPanelAndRestart` |
 | [Xóa hội thoại nhóm](docs/JS-EVIDENCE.md#sync-96) | `study/pc-26.12.20/compact-app-pc.pretty.js:653862` | [conversation_delete.go:20](conversation_delete.go#L20) `deleteConversationRemote` | [service_group.go:785](https://github.com/kami2k1/zalo-api/blob/main/service_group.go#L785) `GroupService.DeleteConversationAt` | [conversation_delete_test.go:15](conversation_delete_test.go#L15) `TestDeleteConversationThroughConfirmationAndTransport` |
 | [Tìm sticker theo từ khóa đang soạn](docs/JS-EVIDENCE.md#media-61) | `study/pc-26.12.20/compact-app-pc.pretty.js:650821` | [sticker_suggestion.go:117](sticker_suggestion.go#L117) `stickerSuggestionCache.fetch` | [service_sticker.go:246](https://github.com/kami2k1/zalo-api/blob/main/service_sticker.go#L246) `StickerService.SuggestStickers` | [sticker_suggestion_test.go:125](sticker_suggestion_test.go#L125) `TestStickerSuggestionDebounceAndStaleResultGuard` |
-| [Ghim hội thoại · áp dụng thay đổi](docs/JS-EVIDENCE.md#sync-148) | `study/pc-26.12.20/pc-dist/lazy/main-startup.46483c35d71ca7a89063.js@648947` | [sync.go:2354](sync.go#L2354) `network.handleFinished` | — | [internal/inbox/pins_test.go:29](internal/inbox/pins_test.go#L29) `TestConversationPinPriorityIndependentOfMessageTime` |
+| [Ghim hội thoại · áp dụng thay đổi](docs/JS-EVIDENCE.md#sync-148) | `study/pc-26.12.20/pc-dist/lazy/main-startup.46483c35d71ca7a89063.js@648947` | [sync.go:2351](sync.go#L2351) `network.handleFinished` | — | [internal/inbox/pins_test.go:29](internal/inbox/pins_test.go#L29) `TestConversationPinPriorityIndependentOfMessageTime` |
 | [Hiện dải khi chỉ có GIF](docs/JS-EVIDENCE.md#media-145) | `study/pc-26.12.20/compact-app-pc.pretty.js:767253` | [sticker_suggestion.go:278](sticker_suggestion.go#L278) `stickerSuggestionPoll` | [service_sticker.go:246](https://github.com/kami2k1/zalo-api/blob/main/service_sticker.go#L246) `StickerService.SuggestStickers` | [sticker_suggestion_gif_test.go:126](sticker_suggestion_gif_test.go#L126) `TestStickerSuggestionGIFOnlyAndThreadGuard` |
 | [Gửi GIF từ dải gợi ý](docs/JS-EVIDENCE.md#media-151) | `study/pc-26.12.20/compact-app-pc.pretty.js:445861` | [sticker_suggestion.go:613](sticker_suggestion.go#L613) `sendSuggestedItem` | [service_message.go:665](https://github.com/kami2k1/zalo-api/blob/main/service_message.go#L665) `MessageService.SendGIF` | [sticker_suggestion_gif_test.go:187](sticker_suggestion_gif_test.go#L187) `TestStickerSuggestionGIFDoesNotClearOnRejectedSend` |
 | [Thứ tự thử các mức ảnh](docs/JS-EVIDENCE.md#media-74) | `study/pc-26.12.20/compact-app-pc.pretty.js:580993` | [photo_preview_cache.go:194](photo_preview_cache.go#L194) `photoPreviewSources` | — | [photo_album_sdl_test.go:319](photo_album_sdl_test.go#L319) `TestPhotoFallbackFlagAndNestedSources` |
 | [Vừa khung khi mở hoặc xoay ảnh](docs/JS-EVIDENCE.md#viewer-15) | `study/pc-26.12.20/compact-app-pc.pretty.js:320514` | [photo_viewer_layout.go:21](photo_viewer_layout.go#L21) `fitViewerImage` | — | [photo_viewer_parity_test.go:93](photo_viewer_parity_test.go#L93) `TestViewerNoImplicitUpscaleSDL` |
-| [Bấm biểu tượng lỗi để tải lại ảnh](docs/JS-EVIDENCE.md#viewer-9) | `study/pc-26.12.20/compact-app-pc.pretty.js:318779` | [photo_viewer.go:3103](photo_viewer.go#L3103) `photoViewer.click` | — | [photo_viewer_parity_test.go:28](photo_viewer_parity_test.go#L28) `TestViewerSmallImageAndCachedFailureSDL` |
+| [Bấm biểu tượng lỗi để tải lại ảnh](docs/JS-EVIDENCE.md#viewer-9) | `study/pc-26.12.20/compact-app-pc.pretty.js:318779` | [photo_viewer.go:3161](photo_viewer.go#L3161) `photoViewer.click` | — | [photo_viewer_parity_test.go:28](photo_viewer_parity_test.go#L28) `TestViewerSmallImageAndCachedFailureSDL` |
 | [Phím tắt chụp màn hình](docs/JS-EVIDENCE.md#media-15) | `study/main/main/j6F3.js:433` | [events.go:1693](events.go#L1693) `keyWithModsAlt` | — | [screenshot_actions_test.go:53](screenshot_actions_test.go#L53) `TestScreenshotModeAndSidebarKeepAccountChoice` |
-| [Trình ảnh · duyệt hai phía quanh ảnh đang mở](docs/JS-EVIDENCE.md#renderer-5) | `study/pc-26.12.20/pc-dist/lazy/default-login-main-startup-shared-worker.80680317b79fefd9f122.js@10181977` | [photo_viewer.go:1645](photo_viewer.go#L1645) `photoViewer.neighborEntries` | — | [photo_neighbors_test.go:63](photo_neighbors_test.go#L63) `TestPhotoOldAnchorStillHasBothNeighborsAfterSwitchingThreads` |
+| [Trình ảnh · duyệt hai phía quanh ảnh đang mở](docs/JS-EVIDENCE.md#renderer-5) | `study/pc-26.12.20/pc-dist/lazy/default-login-main-startup-shared-worker.80680317b79fefd9f122.js@10181977` | [photo_viewer.go:1703](photo_viewer.go#L1703) `photoViewer.neighborEntries` | — | [photo_neighbors_test.go:63](photo_neighbors_test.go#L63) `TestPhotoOldAnchorStillHasBothNeighborsAfterSwitchingThreads` |
 | [Nhận dạng chữ · giao diện gọi OCR](docs/JS-EVIDENCE.md#native-16) | `study/pc-26.12.20/main-dist/preload-render.js@1220134` | [photo_ocr.go:62](photo_ocr.go#L62) `photoViewer.runOCR` | — | [ptv_p6c_test.go:164](ptv_p6c_test.go#L164) `TestPTVP6CV2ChromeThreeGroupFooterReactionsOCRAndOuterBackdrop` |
-| [Thẻ Zinstant V1 · dữ liệu riêng cho PC](docs/JS-EVIDENCE.md#chunks-6) | `study/pc-26.12.20/pc-dist/lazy/19.ce0771912f8d280a7011.js@728` | [internal/inbox/card.go:2275](internal/inbox/card.go#L2275) `TemplateCard.applyZinstantV1` | — | [internal/inbox/zinstant_pc_test.go:30](internal/inbox/zinstant_pc_test.go#L30) `TestZinstantV1PCItemOnly` |
+| [Thẻ Zinstant V1 · dữ liệu riêng cho PC](docs/JS-EVIDENCE.md#chunks-6) | `study/pc-26.12.20/pc-dist/lazy/19.ce0771912f8d280a7011.js@728` | [internal/inbox/card.go:2292](internal/inbox/card.go#L2292) `TemplateCard.applyZinstantV1` | — | [internal/inbox/zinstant_pc_test.go:30](internal/inbox/zinstant_pc_test.go#L30) `TestZinstantV1PCItemOnly` |
 | [Đồng bộ V1 · tách trích dẫn khỏi tin trả lời](docs/JS-EVIDENCE.md#renderer-42) | `study/pc-26.12.20/pc-dist/shared-worker.8d29812a9ec1789a3a18.js@87957` | [transfer_v1_rows.go:530](transfer_v1_rows.go#L530) `v1Row.entry` | — | [transfer_v1_quote_expiry_test.go:14](transfer_v1_quote_expiry_test.go#L14) `TestV1QuoteExpiryArchive` |
 | [Đồng bộ V2 · thời hạn riêng của nội dung trích dẫn](docs/JS-EVIDENCE.md#renderer-39) | `study/pc-26.12.20/pc-dist/sync-v2-sub-worker.8d29812a9ec1789a3a18.js@1076183` | [sync_v2_proto.go:1149](sync_v2_proto.go#L1149) `unmarshalSync2Quote` | — | [sync_v2_quote_expiry_test.go:13](sync_v2_quote_expiry_test.go#L13) `TestSyncV2QuoteExpiryArchive` |
 | [Chụp màn hình · phím toàn hệ thống và cửa sổ đích](docs/JS-EVIDENCE.md#native-8) | `study/pc-26.12.20/main-dist/main.js@3370310` | [screenshot_hotkeys_windows.go:69](screenshot_hotkeys_windows.go#L69) `winScreenshotKeys.init` | — | [screenshot_hotkeys_windows_test.go:122](screenshot_hotkeys_windows_test.go#L122) `TestWinScreenshotHotkeyHiddenSDL` |
@@ -53,7 +53,7 @@ Bảng này nối các file cùng nguồn, kể cả khi chỉ mới đọc mộ
 
 | File gốc | Bản dễ đọc | Đoạn đã đọc | zalo-go | zalo-api |
 |---|---|---:|---|---|
-| `study/pc-26.12.20/pc-dist/compact-app-pc.8d29812a9ec1789a3a18.js` | `study/pc-26.12.20/compact-app-pc.pretty.js` | [309](docs/JS-EVIDENCE.md#continuity-2) | [seen_retry.go](seen_retry.go), [outbound_activity.go](outbound_activity.go), [internal/inbox/unread_receipts.go](internal/inbox/unread_receipts.go) +76 | [receipt_retry.go](https://github.com/kami2k1/zalo-api/blob/main/receipt_retry.go), [receipt.go](https://github.com/kami2k1/zalo-api/blob/main/receipt.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go) +19 |
+| `study/pc-26.12.20/pc-dist/compact-app-pc.8d29812a9ec1789a3a18.js` | `study/pc-26.12.20/compact-app-pc.pretty.js` | [353](docs/JS-EVIDENCE.md#continuity-2) | [seen_retry.go](seen_retry.go), [outbound_activity.go](outbound_activity.go), [internal/inbox/unread_receipts.go](internal/inbox/unread_receipts.go) +95 | [receipt_retry.go](https://github.com/kami2k1/zalo-api/blob/main/receipt_retry.go), [receipt.go](https://github.com/kami2k1/zalo-api/blob/main/receipt.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go) +21 |
 | `upstream/main-dist/compact-app.js` | `study/main/compact-app/` | 54 | [forward_dialog_ui.go](forward_dialog_ui.go), [popout_chat.go](popout_chat.go), [desktop_picker.go](desktop_picker.go) +21 | [service_file.go](https://github.com/kami2k1/zalo-api/blob/main/service_file.go), [service_sticker.go](https://github.com/kami2k1/zalo-api/blob/main/service_sticker.go) |
 | `upstream/main-dist/main.js` | `study/main/main/` | 138 | [profile_data.go](profile_data.go), [desktop_picker.go](desktop_picker.go), [popout_chat.go](popout_chat.go) +31 | [service_file.go](https://github.com/kami2k1/zalo-api/blob/main/service_file.go), [service_cloud.go](https://github.com/kami2k1/zalo-api/blob/main/service_cloud.go), [service_sticker.go](https://github.com/kami2k1/zalo-api/blob/main/service_sticker.go) |
 | `upstream/main-dist/mainless-worker.js` | `study/analysis/main-worker-pretty.js` | 0 | — | — |
@@ -89,9 +89,9 @@ Các cột Go ưu tiên mốc đọc trực tiếp. Nhãn **Bản tách** chỉ 
 | Webpack compact-app | 1918 | 24 | 14 | 0 | 1865 | 13 | 2 |
 | Webpack main | 1827 | 40 | 2 | 0 | 1764 | 14 | 7 |
 | Webpack migration | 390 | 5 | 0 | 0 | 381 | 0 | 4 |
-| Zalo PC 26.12.20 | 118 | 96 | 0 | 0 | 3 | 0 | 19 |
+| Zalo PC 26.12.20 | 118 | 71 | 0 | 0 | 3 | 0 | 44 |
 | Zalo PC 26.10.20 | 116 | 3 | 15 | 3 | 95 | 0 | 0 |
-| Tổng | 4373 | 170 | 31 | 3 | 4110 | 27 | 32 |
+| Tổng | 4373 | 145 | 31 | 3 | 4110 | 27 | 57 |
 
 ## Cách duy trì
 
@@ -112,7 +112,7 @@ Mỗi hàng là một đường dẫn vật lý. Ba bảng Webpack dùng ID từ
 |---|---|---|---|---|---:|---:|
 |`study/analysis/main-worker-pretty.js`|—|Chưa rà|—|—|—|—|
 |`study/analysis/worker-pretty.js`|—|Chưa rà|—|—|—|—|
-|`study/pc-26.12.20/compact-app-pc.pretty.js`|—|Đã đọc đoạn|[seen_retry.go](seen_retry.go), [outbound_activity.go](outbound_activity.go), [internal/inbox/unread_receipts.go](internal/inbox/unread_receipts.go) +76|[receipt_retry.go](https://github.com/kami2k1/zalo-api/blob/main/receipt_retry.go), [receipt.go](https://github.com/kami2k1/zalo-api/blob/main/receipt.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go) +19|[309](docs/JS-EVIDENCE.md#continuity-2)|426|
+|`study/pc-26.12.20/compact-app-pc.pretty.js`|—|Đã đọc đoạn|[seen_retry.go](seen_retry.go), [outbound_activity.go](outbound_activity.go), [internal/inbox/unread_receipts.go](internal/inbox/unread_receipts.go) +95|[receipt_retry.go](https://github.com/kami2k1/zalo-api/blob/main/receipt_retry.go), [receipt.go](https://github.com/kami2k1/zalo-api/blob/main/receipt.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go) +21|[353](docs/JS-EVIDENCE.md#continuity-2)|426|
 |`study/renderer/compact-app-pc.pretty.js`|—|Đã đọc đoạn|[unread.go](unread.go), [sync.go](sync.go), [message_info_status.go](message_info_status.go) +4|[service_conv.go](https://github.com/kami2k1/zalo-api/blob/main/service_conv.go), [service_message.go](https://github.com/kami2k1/zalo-api/blob/main/service_message.go), [service_group.go](https://github.com/kami2k1/zalo-api/blob/main/service_group.go)|[12](docs/JS-EVIDENCE.md#sync-68)|426|
 
 ### Webpack compact-app
@@ -4344,7 +4344,7 @@ Mỗi hàng là một đường dẫn vật lý. Ba bảng Webpack dùng ID từ
 |`study/pc-26.12.20/main-dist/12.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#runtime-12)|—|
 |`study/pc-26.12.20/main-dist/13.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#runtime-13)|—|
 |`study/pc-26.12.20/main-dist/14.js`|—|Đã đọc hết JS|[storage_volume_windows.go](storage_volume_windows.go), [storage_volume_linux.go](storage_volume_linux.go)|—|[1](docs/JS-EVIDENCE.md#runtime-8)|—|
-|`study/pc-26.12.20/main-dist/15.js`|—|Đã đọc đoạn|[profile_data.go](profile_data.go)|—|[1](docs/JS-EVIDENCE.md#runtime-7)|—|
+|`study/pc-26.12.20/main-dist/15.js`|—|Đã đọc hết JS|[profile_data.go](profile_data.go), [single_instance_profile.go](single_instance_profile.go)|—|[2](docs/JS-EVIDENCE.md#cycle31b-27)|—|
 |`study/pc-26.12.20/main-dist/9.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#runtime-9)|—|
 |`study/pc-26.12.20/main-dist/compact-app-preload.js`|—|Đã đọc đoạn|[local_data.go](local_data.go), [folder_picker_windows.go](folder_picker_windows.go), [picker_linux.go](picker_linux.go)|—|[2](docs/JS-EVIDENCE.md#native-2)|—|
 |`study/pc-26.12.20/main-dist/compact-app.js`|—|Đã đọc đoạn|[screenshot_hotkeys_windows.go](screenshot_hotkeys_windows.go), [screenshot_hotkeys.go](screenshot_hotkeys.go)|—|[2](docs/JS-EVIDENCE.md#native-4)|—|
@@ -4360,11 +4360,11 @@ Mỗi hàng là một đường dẫn vật lý. Ba bảng Webpack dùng ID từ
 |`study/pc-26.12.20/main-dist/utility-process-media.js`|—|Đã đọc đoạn|[photo_source.go](photo_source.go), [photo_viewer.go](photo_viewer.go), [paint.go](paint.go)|—|[2](docs/JS-EVIDENCE.md#native-21)|—|
 |`study/pc-26.12.20/main-dist/utility-process-sqlite.js`|—|Đã đọc đoạn|[transfer_v1_rows.go](transfer_v1_rows.go)|—|[2](docs/JS-EVIDENCE.md#native-23)|—|
 |`study/pc-26.12.20/native/nativelibs/db-cross-v4/dist/binding.js`|—|Đã đọc hết JS|[transfer_v1_host_windows.go](transfer_v1_host_windows.go), [transfer_v1_reader.go](transfer_v1_reader.go)|—|[1](docs/JS-EVIDENCE.md#contracts-2)|—|
-|`study/pc-26.12.20/native/nativelibs/file-utilities/index.js`|—|Đã đọc đoạn|[local_data.go](local_data.go)|—|[1](docs/JS-EVIDENCE.md#runtime-15)|—|
+|`study/pc-26.12.20/native/nativelibs/file-utilities/index.js`|—|Đã đọc hết JS|[profile_data.go](profile_data.go), [single_instance_windows.go](single_instance_windows.go), [local_data.go](local_data.go)|—|[2](docs/JS-EVIDENCE.md#cycle31b-26)|—|
 |`study/pc-26.12.20/native/nativelibs/file-utils/index.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#runtime-16)|—|
 |`study/pc-26.12.20/native/nativelibs/index.js`|—|Đã đọc hết JS|[transfer_v1_host_windows.go](transfer_v1_host_windows.go), [transfer_v1_worker.js](transfer_v1_worker.js)|—|[1](docs/JS-EVIDENCE.md#runtime-14)|—|
 |`study/pc-26.12.20/native/nativelibs/mp4thumb/index.js`|—|Đã đọc hết JS|[attachment.go](attachment.go), [native_video.go](native_video.go)|—|[2](docs/JS-EVIDENCE.md#controls-24)|—|
-|`study/pc-26.12.20/native/nativelibs/os-sys-info/index.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#runtime-18)|—|
+|`study/pc-26.12.20/native/nativelibs/os-sys-info/index.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#runtime-18)|—|
 |`study/pc-26.12.20/native/nativelibs/sqlite3/index.js`|—|Đã đọc hết JS|[archive.go](archive.go)|—|[1](docs/JS-EVIDENCE.md#runtime-19)|—|
 |`study/pc-26.12.20/native/nativelibs/sqlite3/sqlite3-binding.js`|—|Đã đọc hết JS|[archive.go](archive.go)|—|[1](docs/JS-EVIDENCE.md#runtime-20)|—|
 |`study/pc-26.12.20/native/nativelibs/sqlite3/sqlite3.js`|—|Đã đọc đoạn|[archive.go](archive.go)|—|[1](docs/JS-EVIDENCE.md#runtime-21)|—|
@@ -4376,40 +4376,40 @@ Mỗi hàng là một đường dẫn vật lý. Ba bảng Webpack dùng ID từ
 |`study/pc-26.12.20/native/nativelibs/zjxl/index.js`|—|Đã đọc hết JS|[photo_source.go](photo_source.go), [profiles.go](profiles.go)|—|[3](docs/JS-EVIDENCE.md#controls-22)|—|
 |`study/pc-26.12.20/native/nativelibs/zlang/index.js`|—|Đã đọc đoạn|[media_tools.go](media_tools.go)|—|[1](docs/JS-EVIDENCE.md#runtime-28)|—|
 |`study/pc-26.12.20/native/nativelibs/zocr/zocr.min.js`|—|Đã đọc đoạn|[photo_ocr.go](photo_ocr.go)|—|[2](docs/JS-EVIDENCE.md#native-25)|—|
-|`study/pc-26.12.20/native/nativelibs/zwalker/index.js`|—|Đã đọc đoạn|[local_data.go](local_data.go)|—|[1](docs/JS-EVIDENCE.md#runtime-29)|—|
-|`study/pc-26.12.20/pc-dist/compact-app-pc.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|[photo_viewer.go](photo_viewer.go), [photo_viewer_layout.go](photo_viewer_layout.go)<br>Bản tách [seen_retry.go](seen_retry.go), [outbound_activity.go](outbound_activity.go), [internal/inbox/unread_receipts.go](internal/inbox/unread_receipts.go) +74|Bản tách [receipt_retry.go](https://github.com/kami2k1/zalo-api/blob/main/receipt_retry.go), [receipt.go](https://github.com/kami2k1/zalo-api/blob/main/receipt.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go) +19|[4](docs/JS-EVIDENCE.md#renderer-26)|426|
+|`study/pc-26.12.20/native/nativelibs/zwalker/index.js`|—|Đã đọc hết JS|[local_data.go](local_data.go)|—|[1](docs/JS-EVIDENCE.md#runtime-29)|—|
+|`study/pc-26.12.20/pc-dist/compact-app-pc.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|[photo_viewer.go](photo_viewer.go), [photo_viewer_layout.go](photo_viewer_layout.go)<br>Bản tách [seen_retry.go](seen_retry.go), [outbound_activity.go](outbound_activity.go), [internal/inbox/unread_receipts.go](internal/inbox/unread_receipts.go) +93|Bản tách [receipt_retry.go](https://github.com/kami2k1/zalo-api/blob/main/receipt_retry.go), [receipt.go](https://github.com/kami2k1/zalo-api/blob/main/receipt.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go) +21|[4](docs/JS-EVIDENCE.md#renderer-26)|426|
 |`study/pc-26.12.20/pc-dist/cpu-heavy-worker.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-27)|—|
 |`study/pc-26.12.20/pc-dist/dal-worker.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-28)|—|
-|`study/pc-26.12.20/pc-dist/lazy/13.2dc47a38c7c156c1b28c.js`|—|Đã đọc đoạn|[transfer_identity.go](transfer_identity.go)|[service_profile.go](https://github.com/kami2k1/zalo-api/blob/main/service_profile.go), [service_group.go](https://github.com/kami2k1/zalo-api/blob/main/service_group.go)|[1](docs/JS-EVIDENCE.md#chunks-4)|—|
-|`study/pc-26.12.20/pc-dist/lazy/18.2c0ab3b819ab43c80fef.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-5)|—|
-|`study/pc-26.12.20/pc-dist/lazy/19.ce0771912f8d280a7011.js`|—|Đã đọc đoạn|[internal/inbox/card.go](internal/inbox/card.go), [message_cards_rich.go](message_cards_rich.go)|—|[2](docs/JS-EVIDENCE.md#chunks-6)|—|
-|`study/pc-26.12.20/pc-dist/lazy/20.2e49365378a9525619d5.js`|—|Đã đọc đoạn|[message_cards_rich.go](message_cards_rich.go)|—|[1](docs/JS-EVIDENCE.md#chunks-8)|—|
+|`study/pc-26.12.20/pc-dist/lazy/13.2dc47a38c7c156c1b28c.js`|—|Đã đọc hết JS|[transfer_identity.go](transfer_identity.go)|[service_profile.go](https://github.com/kami2k1/zalo-api/blob/main/service_profile.go), [service_group.go](https://github.com/kami2k1/zalo-api/blob/main/service_group.go)|[1](docs/JS-EVIDENCE.md#chunks-4)|—|
+|`study/pc-26.12.20/pc-dist/lazy/18.2c0ab3b819ab43c80fef.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-5)|—|
+|`study/pc-26.12.20/pc-dist/lazy/19.ce0771912f8d280a7011.js`|—|Đã đọc hết JS|[internal/inbox/card.go](internal/inbox/card.go), [message_cards_rich.go](message_cards_rich.go)|—|[3](docs/JS-EVIDENCE.md#chunks-6)|—|
+|`study/pc-26.12.20/pc-dist/lazy/20.2e49365378a9525619d5.js`|—|Đã đọc hết JS|[message_cards_rich.go](message_cards_rich.go)|—|[1](docs/JS-EVIDENCE.md#chunks-8)|—|
 |`study/pc-26.12.20/pc-dist/lazy/21.f7e2ceb782db10d9a1da.js`|—|Đã đọc đoạn|[internal/inbox/card.go](internal/inbox/card.go)|[model/message.go](https://github.com/kami2k1/zalo-api/blob/main/model/message.go)|[1](docs/JS-EVIDENCE.md#chunks-9)|—|
-|`study/pc-26.12.20/pc-dist/lazy/22.416c3c35c963cdc6b733.js`|—|Đã đọc đoạn|—|[model/id.go](https://github.com/kami2k1/zalo-api/blob/main/model/id.go)|[1](docs/JS-EVIDENCE.md#chunks-10)|—|
+|`study/pc-26.12.20/pc-dist/lazy/22.416c3c35c963cdc6b733.js`|—|Đã đọc hết JS|—|[model/id.go](https://github.com/kami2k1/zalo-api/blob/main/model/id.go)|[1](docs/JS-EVIDENCE.md#chunks-10)|—|
 |`study/pc-26.12.20/pc-dist/lazy/48.c68581560773f1f8eb9f.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-11)|—|
 |`study/pc-26.12.20/pc-dist/lazy/49.cf60f5040cbbc209daa9.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-12)|—|
 |`study/pc-26.12.20/pc-dist/lazy/5.6db33b19671bf84a44a5.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-2)|—|
 |`study/pc-26.12.20/pc-dist/lazy/50.4c1c26c299c043e04ae1.js`|—|Đã đọc đoạn|[login.go](login.go)|—|[1](docs/JS-EVIDENCE.md#chunks-13)|—|
 |`study/pc-26.12.20/pc-dist/lazy/51.74d25008bd10c90a18f1.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-14)|—|
-|`study/pc-26.12.20/pc-dist/lazy/52.425c72181c2e75bfd5ee.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-15)|—|
-|`study/pc-26.12.20/pc-dist/lazy/53.d4defcc3c81cd7dddec8.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-16)|—|
-|`study/pc-26.12.20/pc-dist/lazy/54.a99a0a4d732ca0f79b59.js`|—|Đã đọc đoạn|[message_cards_rich.go](message_cards_rich.go)|—|[1](docs/JS-EVIDENCE.md#chunks-17)|—|
-|`study/pc-26.12.20/pc-dist/lazy/55.a4a1df22018a8a9e648c.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-18)|—|
-|`study/pc-26.12.20/pc-dist/lazy/56.23ed8cb9ace774c4b679.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-19)|—|
+|`study/pc-26.12.20/pc-dist/lazy/52.425c72181c2e75bfd5ee.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-15)|—|
+|`study/pc-26.12.20/pc-dist/lazy/53.d4defcc3c81cd7dddec8.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-16)|—|
+|`study/pc-26.12.20/pc-dist/lazy/54.a99a0a4d732ca0f79b59.js`|—|Đã đọc hết JS|[message_cards_rich.go](message_cards_rich.go)|—|[2](docs/JS-EVIDENCE.md#chunks-17)|—|
+|`study/pc-26.12.20/pc-dist/lazy/55.a4a1df22018a8a9e648c.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-18)|—|
+|`study/pc-26.12.20/pc-dist/lazy/56.23ed8cb9ace774c4b679.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-19)|—|
 |`study/pc-26.12.20/pc-dist/lazy/57.1fb06ab006d6996f1268.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-20)|—|
-|`study/pc-26.12.20/pc-dist/lazy/58.1736df8991e2a4b1ec56.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-21)|—|
-|`study/pc-26.12.20/pc-dist/lazy/59.bd41d235947be6cdca8d.js`|—|Đã đọc đoạn|[profiles.go](profiles.go)|—|[1](docs/JS-EVIDENCE.md#chunks-22)|—|
-|`study/pc-26.12.20/pc-dist/lazy/6.b522ac273edc506147a9.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-3)|—|
-|`study/pc-26.12.20/pc-dist/lazy/60.d2a25108267cebffc9de.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-23)|—|
+|`study/pc-26.12.20/pc-dist/lazy/58.1736df8991e2a4b1ec56.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-21)|—|
+|`study/pc-26.12.20/pc-dist/lazy/59.bd41d235947be6cdca8d.js`|—|Đã đọc hết JS|[profiles.go](profiles.go)|—|[1](docs/JS-EVIDENCE.md#chunks-22)|—|
+|`study/pc-26.12.20/pc-dist/lazy/6.b522ac273edc506147a9.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-3)|—|
+|`study/pc-26.12.20/pc-dist/lazy/60.d2a25108267cebffc9de.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-23)|—|
 |`study/pc-26.12.20/pc-dist/lazy/61.314f5ea12a9aafe6a975.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-24)|—|
 |`study/pc-26.12.20/pc-dist/lazy/62.8a5750b0b6fd8e8c7671.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-25)|—|
-|`study/pc-26.12.20/pc-dist/lazy/63.0ca9eb734055b10813bb.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-26)|—|
-|`study/pc-26.12.20/pc-dist/lazy/64.d83b832158dbd713a1be.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-27)|—|
-|`study/pc-26.12.20/pc-dist/lazy/65.4193ce6d4f687432d9b5.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-28)|—|
-|`study/pc-26.12.20/pc-dist/lazy/66.d19b4c49355c8c622fc0.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-29)|—|
-|`study/pc-26.12.20/pc-dist/lazy/67.303743f81926233d46af.js`|—|Đã đọc đoạn|[settings_modal.go](settings_modal.go)|—|[1](docs/JS-EVIDENCE.md#chunks-30)|—|
-|`study/pc-26.12.20/pc-dist/lazy/68.3dcdc2e469c42519ca9f.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-31)|—|
-|`study/pc-26.12.20/pc-dist/lazy/69.d129e07f5a2d144506cb.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-32)|—|
+|`study/pc-26.12.20/pc-dist/lazy/63.0ca9eb734055b10813bb.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-26)|—|
+|`study/pc-26.12.20/pc-dist/lazy/64.d83b832158dbd713a1be.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-27)|—|
+|`study/pc-26.12.20/pc-dist/lazy/65.4193ce6d4f687432d9b5.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-28)|—|
+|`study/pc-26.12.20/pc-dist/lazy/66.d19b4c49355c8c622fc0.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-29)|—|
+|`study/pc-26.12.20/pc-dist/lazy/67.303743f81926233d46af.js`|—|Đã đọc hết JS|[settings_modal.go](settings_modal.go)|—|[1](docs/JS-EVIDENCE.md#chunks-30)|—|
+|`study/pc-26.12.20/pc-dist/lazy/68.3dcdc2e469c42519ca9f.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-31)|—|
+|`study/pc-26.12.20/pc-dist/lazy/69.d129e07f5a2d144506cb.js`|—|Đã đọc hết JS|—|—|[1](docs/JS-EVIDENCE.md#chunks-32)|—|
 |`study/pc-26.12.20/pc-dist/lazy/70.71c05fe991828ca17469.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-33)|—|
 |`study/pc-26.12.20/pc-dist/lazy/71.3f430061693ad14d19dd.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-34)|—|
 |`study/pc-26.12.20/pc-dist/lazy/72.84cd198315feefa608d9.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#chunks-35)|—|
@@ -4429,7 +4429,7 @@ Mỗi hàng là một đường dẫn vật lý. Ba bảng Webpack dùng ID từ
 |`study/pc-26.12.20/pc-dist/lazy/lang-en.8cf352d5273d25edd86d.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-13)|—|
 |`study/pc-26.12.20/pc-dist/lazy/lang-vi.ec5bc9d0e1fba3fd39ad.js`|—|Đã đọc đoạn|[photo_viewer.go](photo_viewer.go)|—|[1](docs/JS-EVIDENCE.md#renderer-14)|—|
 |`study/pc-26.12.20/pc-dist/lazy/login-startup.eb134248b65e8df8e93f.js`|—|Đã đọc đoạn|[login.go](login.go)|—|[1](docs/JS-EVIDENCE.md#renderer-15)|—|
-|`study/pc-26.12.20/pc-dist/lazy/main-startup.46483c35d71ca7a89063.js`|—|Đã đọc đoạn|[outbound_activity.go](outbound_activity.go), [seen_retry.go](seen_retry.go), [transfer_recovery.go](transfer_recovery.go) +24|[service_file.go](https://github.com/kami2k1/zalo-api/blob/main/service_file.go), [service_group.go](https://github.com/kami2k1/zalo-api/blob/main/service_group.go), [service_cloud.go](https://github.com/kami2k1/zalo-api/blob/main/service_cloud.go) +3|[30](docs/JS-EVIDENCE.md#continuity-8)|9|
+|`study/pc-26.12.20/pc-dist/lazy/main-startup.46483c35d71ca7a89063.js`|—|Đã đọc đoạn|[outbound_activity.go](outbound_activity.go), [seen_retry.go](seen_retry.go), [transfer_recovery.go](transfer_recovery.go) +24|[client_events.go](https://github.com/kami2k1/zalo-api/blob/main/client_events.go), [service_file.go](https://github.com/kami2k1/zalo-api/blob/main/service_file.go), [service_group.go](https://github.com/kami2k1/zalo-api/blob/main/service_group.go) +3|[31](docs/JS-EVIDENCE.md#continuity-8)|9|
 |`study/pc-26.12.20/pc-dist/lazy/vendors-login-main-startup-shared-worker-znotification.9aeecb49ee7424a9edee.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-17)|—|
 |`study/pc-26.12.20/pc-dist/lazy/vendors-login-main-startup-shared-worker.341c4dee496e7f024e1b.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-18)|—|
 |`study/pc-26.12.20/pc-dist/lazy/vendors-login-render-shared-worker-znotification.88117ba2517e66e2d722.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-19)|—|
@@ -4447,7 +4447,7 @@ Mỗi hàng là một đường dẫn vật lý. Ba bảng Webpack dùng ID từ
 |`study/pc-26.12.20/pc-dist/preview-thumb-worker.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|[photo_embedded.go](photo_embedded.go), [photo_placeholder.go](photo_placeholder.go)|—|[1](docs/JS-EVIDENCE.md#renderer-33)|—|
 |`study/pc-26.12.20/pc-dist/render.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-34)|—|
 |`study/pc-26.12.20/pc-dist/search-worker.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|[all_search.go](all_search.go)|—|[1](docs/JS-EVIDENCE.md#renderer-35)|—|
-|`study/pc-26.12.20/pc-dist/shared-worker.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|[transfer_repair.go](transfer_repair.go), [transfer_v2_groups.go](transfer_v2_groups.go), [phone_transfer.go](phone_transfer.go) +18|[service_group.go](https://github.com/kami2k1/zalo-api/blob/main/service_group.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go), [service_cloud.go](https://github.com/kami2k1/zalo-api/blob/main/service_cloud.go) +1|[30](docs/JS-EVIDENCE.md#continuity-20)|—|
+|`study/pc-26.12.20/pc-dist/shared-worker.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|[transfer_repair.go](transfer_repair.go), [transfer_v2_groups.go](transfer_v2_groups.go), [phone_transfer.go](phone_transfer.go) +18|[client_events.go](https://github.com/kami2k1/zalo-api/blob/main/client_events.go), [service_group.go](https://github.com/kami2k1/zalo-api/blob/main/service_group.go), [service_mobile_ids.go](https://github.com/kami2k1/zalo-api/blob/main/service_mobile_ids.go) +1|[32](docs/JS-EVIDENCE.md#continuity-20)|—|
 |`study/pc-26.12.20/pc-dist/sqlite.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|—|—|[1](docs/JS-EVIDENCE.md#renderer-37)|—|
 |`study/pc-26.12.20/pc-dist/sync-v2-sub-worker.8d29812a9ec1789a3a18.js`|—|Đã đọc đoạn|[phone_transfer.go](phone_transfer.go), [transfer_import_rows.go](transfer_import_rows.go), [sync_v2_proto.go](sync_v2_proto.go)|—|[2](docs/JS-EVIDENCE.md#renderer-38)|—|
 |`study/pc-26.12.20/pc-dist/trust-worker.8d29812a9ec1789a3a18.js`|—|Chưa rà|—|—|—|—|
@@ -4477,7 +4477,7 @@ Mỗi hàng là một đường dẫn vật lý. Ba bảng Webpack dùng ID từ
 |`upstream/main-dist/utility-process-media.js`|—|Chưa rà|—|—|—|—|
 |`upstream/main-dist/utility-process-sqlite.js`|—|Chưa rà|—|—|—|—|
 |`upstream/native/nativelibs/db-cross-v4/dist/binding.js`|—|Trùng đoạn|Trùng [transfer_v1_host_windows.go](transfer_v1_host_windows.go), [transfer_v1_reader.go](transfer_v1_reader.go)|—|[1](docs/JS-EVIDENCE.md#contracts-2)|—|
-|`upstream/native/nativelibs/file-utilities/index.js`|—|Trùng đoạn|Trùng [local_data.go](local_data.go)|—|[1](docs/JS-EVIDENCE.md#runtime-15)|—|
+|`upstream/native/nativelibs/file-utilities/index.js`|—|Trùng đoạn|Trùng [profile_data.go](profile_data.go), [single_instance_windows.go](single_instance_windows.go), [local_data.go](local_data.go)|—|[2](docs/JS-EVIDENCE.md#cycle31b-26)|—|
 |`upstream/native/nativelibs/file-utils/index.js`|—|Trùng đoạn|—|—|[1](docs/JS-EVIDENCE.md#runtime-16)|—|
 |`upstream/native/nativelibs/index.js`|—|Chưa rà|—|—|—|—|
 |`upstream/native/nativelibs/logger/abstract.js`|—|Chưa rà|—|—|—|—|

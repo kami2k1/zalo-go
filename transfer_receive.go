@@ -109,6 +109,7 @@ func (m *PhoneTransferManager) resetTransferTraceLocked() {
 }
 
 func (m *PhoneTransferManager) resetTransferSignalsLocked() {
+	m.v2Notices = nil
 	m.v1 = transferV1Progress{}
 	m.lastControlEvent, m.lastControlCode, m.lastControlAt = "", "", time.Time{}
 	m.requestStarted, m.waitStarted, m.waitDeadline = time.Time{}, time.Time{}, time.Time{}

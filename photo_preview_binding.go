@@ -21,6 +21,7 @@ func (a *avatarCache) bindSavedPhotoMessage(m inbox.Message, card inbox.Card) {
 	if a == nil || !a.media {
 		return
 	}
+	a.bindProcessingPhoto(m, card)
 	a.savedPreview = savedPreviewBinding{}
 	if m.ThreadID == "" || m.At <= 0 || m.ID == "" || m.Recalled || m.DeletedForMe ||
 		m.Transient || m.Expired || m.Expires != 0 || sessionPhotos(a.imageContext) == nil {
@@ -29,6 +30,15 @@ func (a *avatarCache) bindSavedPhotoMessage(m inbox.Message, card inbox.Card) {
 	a.savedPreview = savedPreviewBinding{
 		frame: frame, thread: m.ThreadID, mid: m.ID, at: m.At,
 		links: [4]string{card.URL, card.HDURL, card.Thumbnail, card.OriginalURL},
+	}
+}
+
+// A different card can reuse the same URL within one frame. Any queued
+// request already owns its immutable context when the current draw returns.
+func (a *avatarCache) clearPhotoBinding() {
+	if a != nil {
+		a.savedPreview = savedPreviewBinding{}
+		a.processing = processingPreview{}
 	}
 }
 

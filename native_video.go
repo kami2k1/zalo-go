@@ -35,21 +35,49 @@ type posterFrame struct {
 	RGBA   []byte
 }
 
+// Fixed-size clips and camera posters use RGBA. Call streams carry their
+// actual raster in a YUV4MPEG header, so a desktop never goes through the
+// 768x432 clip conversion. A frame owns its buffer until SDL releases it.
+type videoLayout struct {
+	w, h   int
+	format uint32
+}
+
+var clipLayout = videoLayout{videoWidth, videoHeight, rgba32}
+
+type surfaceFrame struct {
+	layout videoLayout
+	pixels []byte
+}
+
 type videoSurface struct {
-	pending     chan []byte
+	pending     chan surfaceFrame
 	free        chan []byte
-	texture     uintptr // only the SDL thread owns texture and calls drawing APIs
-	texRenderer uintptr // SDL_Renderer owning texture; re-created seamlessly on renderer handoff
-	lastRGBA    []byte  // retained last frame (videoBytes) for zero-flicker Call <-> Mini-PiP handoff
+	texture     uintptr // The SDL thread owns the texture and retained frame.
+	texRenderer uintptr
+	last        surfaceFrame
 	frames      atomic.Int64
 }
 
 func newVideoSurface() *videoSurface {
-	return &videoSurface{pending: make(chan []byte, 1), free: make(chan []byte, 2)}
+	return &videoSurface{pending: make(chan surfaceFrame, 1), free: make(chan []byte, 3)}
+}
+
+func (v *videoSurface) buffer(size int) []byte {
+	for {
+		select {
+		case b := <-v.free:
+			if cap(b) == size {
+				return b[:size]
+			}
+		default:
+			return make([]byte, size)
+		}
+	}
 }
 
 func (v *videoSurface) recycle(buf []byte) {
-	if v == nil || len(buf) != videoBytes {
+	if v == nil || len(buf) == 0 {
 		return
 	}
 	select {
@@ -65,10 +93,27 @@ func (v *videoSurface) clearPending() {
 	for {
 		select {
 		case old := <-v.pending:
-			v.recycle(old)
+			v.recycle(old.pixels)
 		default:
 			return
 		}
+	}
+}
+
+func (v *videoSurface) publish(frame surfaceFrame) bool {
+	select {
+	case old := <-v.pending:
+		v.recycle(old.pixels)
+	default:
+	}
+	select {
+	case v.pending <- frame:
+		v.frames.Add(1)
+		wakeUI()
+		return true
+	default:
+		v.recycle(frame.pixels)
+		return false
 	}
 }
 
@@ -76,45 +121,20 @@ func (v *videoSurface) setPoster(rgba []byte) bool {
 	if v == nil || len(rgba) != videoBytes {
 		return false
 	}
-	var buf []byte
-	select {
-	case buf = <-v.free:
-	default:
-		buf = make([]byte, videoBytes)
-	}
+	buf := v.buffer(videoBytes)
 	copy(buf, rgba)
-	select {
-	case old := <-v.pending:
-		v.recycle(old)
-	default:
-	}
-	select {
-	case v.pending <- buf:
-		v.frames.Add(1)
-		wakeUI()
-		return true
-	default:
-		v.recycle(buf)
-		return false
-	}
+	return v.publish(surfaceFrame{clipLayout, buf})
 }
 
-func (v *videoSurface) readFrames(ctx context.Context, r io.Reader, clock *transport) error {
-	return v.readFramesAt(ctx, r, clock, 0)
-}
-
-func (v *videoSurface) readFramesAt(ctx context.Context, r io.Reader, clock *transport, startAt time.Duration) error {
+// inspect sees the complete camera frame before the buffer moves to SDL.
+// It must not retain the slice and can reject a frame on pause.
+func (v *videoSurface) readRGBAFrames(ctx context.Context, r io.Reader, clock *transport, startAt time.Duration, inspect func([]byte) bool) error {
 	frameNo := 0
 	for {
 		if e := ctx.Err(); e != nil {
 			return e
 		}
-		var buf []byte
-		select {
-		case buf = <-v.free:
-		default:
-			buf = make([]byte, videoBytes)
-		}
+		buf := v.buffer(videoBytes)
 		_, err := io.ReadFull(r, buf)
 		if err == io.EOF && frameNo > 0 {
 			v.recycle(buf)
@@ -139,20 +159,59 @@ func (v *videoSurface) readFramesAt(ctx context.Context, r io.Reader, clock *tra
 			}
 		}
 		frameNo++
-		v.frames.Add(1)
-		select {
-		case old := <-v.pending:
-			v.recycle(old)
-		default:
-		}
-		select {
-		case v.pending <- buf:
-			wakeUI()
-		case <-ctx.Done():
+		if err := ctx.Err(); err != nil {
 			v.recycle(buf)
-			return ctx.Err()
+			return err
+		}
+		if inspect != nil && !inspect(buf) {
+			v.recycle(buf)
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			v.recycle(buf)
+			return err
+		}
+		v.publish(surfaceFrame{clipLayout, buf})
+	}
+}
+
+// A renderer change needs one upload of the retained frame. During normal
+// playback reuse both the texture and the previous frame's storage.
+func (v *videoSurface) upload(f surfaceFrame) bool {
+	l := f.layout
+	if v == nil || renderer == 0 || len(f.pixels) == 0 || len(f.pixels) != l.size() {
+		return false
+	}
+	replace := v.texture == 0 || (v.texRenderer != 0 && v.texRenderer != renderer) || l != v.last.layout
+	tex := v.texture
+	if replace {
+		if api.CreateTexture == nil {
+			return false
+		}
+		tex = api.CreateTexture(renderer, l.format, 1, int32(l.w), int32(l.h))
+		if tex == 0 {
+			return false
 		}
 	}
+	ok := false
+	stride := int32(l.w)
+	if l.format == iyuv {
+		y := l.w * l.h
+		ok = api.UpdateYUVTexture != nil && api.UpdateYUVTexture(tex, nil, &f.pixels[0], stride, &f.pixels[y], stride/2, &f.pixels[y+y/4], stride/2) == 0
+	} else {
+		ok = api.UpdateTexture != nil && api.UpdateTexture(tex, nil, &f.pixels[0], stride*4) == 0
+	}
+	if !ok {
+		if replace && api.DestroyTexture != nil {
+			api.DestroyTexture(tex)
+		}
+		return false
+	}
+	if replace {
+		v.destroyTextureOnly()
+	}
+	v.texture, v.texRenderer = tex, renderer
+	return true
 }
 
 func (v *videoSurface) ensureTextureForCurrentRenderer() bool {
@@ -160,34 +219,10 @@ func (v *videoSurface) ensureTextureForCurrentRenderer() bool {
 		return false
 	}
 	if v.texture != 0 && (v.texRenderer == 0 || v.texRenderer == renderer) {
-		if v.texRenderer == 0 {
-			v.texRenderer = renderer
-		}
+		v.texRenderer = renderer
 		return true
 	}
-	if v.texture != 0 && v.texRenderer != renderer {
-		if api.DestroyTexture != nil {
-			api.DestroyTexture(v.texture)
-		}
-		v.texture = 0
-		v.texRenderer = 0
-	}
-	if len(v.lastRGBA) != videoBytes || api.CreateTexture == nil || api.UpdateTexture == nil {
-		return false
-	}
-	tex := api.CreateTexture(renderer, rgba32, 1, videoWidth, videoHeight)
-	if tex == 0 {
-		return false
-	}
-	if api.UpdateTexture(tex, nil, &v.lastRGBA[0], videoWidth*4) != 0 {
-		if api.DestroyTexture != nil {
-			api.DestroyTexture(tex)
-		}
-		return false
-	}
-	v.texture = tex
-	v.texRenderer = renderer
-	return true
+	return v.upload(v.last)
 }
 
 func (v *videoSurface) collect() bool {
@@ -195,36 +230,25 @@ func (v *videoSurface) collect() bool {
 		return false
 	}
 	select {
-	case pixels := <-v.pending:
-		defer v.recycle(pixels)
-		if len(pixels) == videoBytes {
-			if len(v.lastRGBA) != videoBytes {
-				v.lastRGBA = make([]byte, videoBytes)
-			}
-			copy(v.lastRGBA, pixels)
+	case frame := <-v.pending:
+		if !v.upload(frame) {
+			v.recycle(frame.pixels)
+			return false
 		}
-		if v.texture != 0 && v.texRenderer != 0 && v.texRenderer != renderer {
-			if api.DestroyTexture != nil {
-				api.DestroyTexture(v.texture)
-			}
-			v.texture = 0
-			v.texRenderer = 0
-		}
-		if v.texture == 0 {
-			v.texture = api.CreateTexture(renderer, rgba32, 1, videoWidth, videoHeight)
-			if v.texture != 0 {
-				v.texRenderer = renderer
-			}
-		} else if v.texRenderer == 0 {
-			v.texRenderer = renderer
-		}
-		return v.texture != 0 && api.UpdateTexture(v.texture, nil, &pixels[0], videoWidth*4) == 0
+		old := v.last
+		v.last = frame
+		v.recycle(old.pixels)
+		return true
 	default:
-		if v.texRenderer != renderer && len(v.lastRGBA) == videoBytes {
-			return v.ensureTextureForCurrentRenderer()
-		}
-		return false
+		return v.texRenderer != renderer && len(v.last.pixels) > 0 && v.ensureTextureForCurrentRenderer()
 	}
+}
+
+func (v *videoSurface) dimensions() (int, int) {
+	if v.last.layout.w > 0 && v.last.layout.h > 0 {
+		return v.last.layout.w, v.last.layout.h
+	}
+	return videoWidth, videoHeight
 }
 
 func (v *videoSurface) draw(x, y, w, h int) bool {
@@ -239,8 +263,9 @@ func (v *videoSurface) drawFit(x, y, w, h int) (image.Rectangle, bool) {
 	if !v.ensureTextureForCurrentRenderer() {
 		return image.Rectangle{}, false
 	}
-	tw := min(w, h*videoWidth/videoHeight)
-	th := tw * videoHeight / videoWidth
+	width, height := v.dimensions()
+	tw := max(1, min(w, h*width/height))
+	th := max(1, tw*height/width)
 	rx, ry := x+(w-tw)/2, y+(h-th)/2
 	dest := rr(rx, ry, tw, th)
 	if api.RenderCopy(renderer, v.texture, nil, &dest) != 0 {
@@ -276,7 +301,14 @@ func (v *videoSurface) destroy() {
 	}
 	v.clearPending()
 	v.destroyTextureOnly()
-	v.lastRGBA = nil
+	v.last = surfaceFrame{}
+	for {
+		select {
+		case <-v.free:
+		default:
+			return
+		}
+	}
 }
 
 // Playback and a call use the same SDL surfaces. FFmpeg only decodes bytes
@@ -680,7 +712,7 @@ func decodeStreamAt(ctx context.Context, exe string, src io.Reader, video *video
 		return e
 	}
 	if video != nil {
-		e = video.readFramesAt(ctx, out, t, startAt)
+		e = video.readRGBAFrames(ctx, out, t, startAt, nil)
 	} else {
 		e = speaker.play(ctx, &pcmVolumeReader{src: out, track: t}, t, false)
 	}

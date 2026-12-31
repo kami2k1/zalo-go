@@ -142,23 +142,26 @@ func multiInviteCounts(entries []multiInviteEntry) (succeeded, failed, unconfirm
 }
 
 type socialTask struct {
-	action      string
-	target      model.ID
-	name        string
-	members     []model.ID
-	groups      []personChoice
-	note        string
-	customName  bool
-	profileEdit profileEditReq
-	photoID     string
-	postSocial  int
-	page        int
-	count       int
-	flag        bool
-	fileName    string
-	uploadBytes []byte
+	extra         *peerExtraCache
+	skipPeerExtra bool
+	action        string
+	target        model.ID
+	name          string
+	members       []model.ID
+	groups        []personChoice
+	note          string
+	customName    bool
+	profileEdit   profileEditReq
+	photoID       string
+	postSocial    int
+	page          int
+	count         int
+	flag          bool
+	fileName      string
+	uploadBytes   []byte
 }
 type socialResult struct {
+	peerPhotos     []sharedPhotoThumb
 	action         string
 	person         *model.UserProfile
 	group          *model.GroupInfo
@@ -564,36 +567,10 @@ func parseDeleteAvatarResult(raw json.RawMessage, photoID string) error {
 }
 
 func parseMutualGroups(raw json.RawMessage, peerUID model.ID, rows []inbox.Row, names []string) []mutualGroupItem {
-	data := decodeObject(raw)
-	if len(data) == 0 {
+	entries, ok := relatedGroupRows(raw, peerUID)
+	if !ok {
 		return nil
 	}
-	// GetRelatedGroups may key its payload by peer UID (e.g. {"25": {"groupIds": [...]}}).
-	// Unwrap ONLY the matching peer UID so map keys are never confused with group IDs.
-	if obj := socialJSONObj(data); obj != nil {
-		if entry, ok := obj[peerUID.String()]; ok && len(entry) > 0 && string(entry) != "null" {
-			data = decodeObject(entry)
-		} else if sub := socialJSONObj(obj["groupIdMap"]); sub != nil {
-			if entry, ok := sub[peerUID.String()]; ok && len(entry) > 0 && string(entry) != "null" {
-				data = decodeObject(entry)
-			} else {
-				return nil
-			}
-		} else {
-			hasKnownList := false
-			for _, k := range []string{"relatedGroups", "groupIds", "groups", "items", "list"} {
-				if len(obj[k]) > 0 {
-					hasKnownList = true
-					break
-				}
-			}
-			if !hasKnownList {
-				// Map contains only unrelated UIDs or empty object — never interpret keys as group IDs.
-				return nil
-			}
-		}
-	}
-
 	knownGroups := make(map[model.ID]struct {
 		slot    int
 		name    string
@@ -620,25 +597,10 @@ func parseMutualGroups(raw json.RawMessage, peerUID model.ID, rows []inbox.Row, 
 		}{slot: i, name: label, avatar: r.Avatar, members: r.Members}
 	}
 
-	items := socialJSONArray(data, "relatedGroups", "groupIds", "groups", "items", "list")
-	seen := make(map[model.ID]bool, len(items))
-	var out []mutualGroupItem
-	for _, r := range items {
-		rawID := socialJSONStr(r, "groupId", "grid", "id")
-		gid, ok := socialStripGroupID(rawID)
-		if !ok || seen[gid] {
-			continue
-		}
-		seen[gid] = true
-		item := mutualGroupItem{
-			GroupID: gid,
-			Name:    strings.TrimSpace(socialJSONStr(r, "name", "groupName")),
-			Avatar:  sanitizeProfileURL(socialJSONStr(r, "avatar", "avt")),
-			Slot:    -1,
-		}
-		if cnt, ok := socialJSONInt64(r, "totalMember"); ok && cnt > 0 {
-			item.MemberCount = int(cnt)
-		}
+	out := make([]mutualGroupItem, 0, len(entries))
+	for _, e := range entries {
+		gid := e.GroupID
+		item := mutualGroupItem{GroupID: gid, Name: e.Name, Avatar: e.Avatar, MemberCount: e.Members, Slot: -1}
 		if k, found := knownGroups[gid]; found {
 			item.Slot = k.slot
 			if k.name != "" {
@@ -961,10 +923,12 @@ func runSocial(ctx context.Context, c *zalo.Client, job socialTask) socialResult
 			break
 		}
 		out.profile = rec
-		if relRaw, relErr := c.Friend.GetRelatedGroups(ctx, []model.ID{uid}); relErr != nil {
-			out.mutualErr = relErr
-		} else {
-			out.mutualGroups = parseMutualGroups(relRaw, uid, nil, nil)
+		if !job.skipPeerExtra && peerExtraEligible(c, uid) {
+			extra, err := job.extra.get(ctx, c, uid, time.Now())
+			out.peerPhotos = extra.photos
+			if peerGroupsEnabled(c, uid) {
+				out.mutualGroups, out.mutualErr = extra.groups, err
+			}
 		}
 	case "updateProfile":
 		req, nameErr, dobErr, genErr := validateProfileEdit(job.profileEdit, time.Now())
@@ -1069,12 +1033,7 @@ func runSocial(ctx context.Context, c *zalo.Client, job socialTask) socialResult
 			out.err = invalid
 			break
 		}
-		raw, err := c.Friend.GetRelatedGroups(ctx, []model.ID{uid})
-		if err != nil {
-			out.err = err
-			break
-		}
-		out.mutualGroups = parseMutualGroups(raw, uid, nil, nil)
+		out.mutualGroups, out.err = job.extra.groups(ctx, c, uid)
 	case "multiInvite":
 		uid := socialStripUserID(job.target)
 		if !socialNumericID(uid) || uid == c.SelfID() || len(job.groups) == 0 {

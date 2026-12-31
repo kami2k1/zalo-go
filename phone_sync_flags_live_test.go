@@ -41,6 +41,8 @@ func TestLivePhoneSyncFlagsReadOnly(t *testing.T) {
 	} else {
 		logSyncFeaturePresence(t, "settings", version.ZPWVersion, response)
 	}
+	img, chat := c.ImageLoadConfig(), c.ChatDisplayConfig()
+	t.Logf("desktop features image_configured=%t window_ms=%d delay_ms=%d retries=%d profile_groups=%t friends_groups=%t", img.Configured, img.MaxServerProcessMS, img.NotReadyDelayMS, img.MaxRetries, chat.CommonGroupsProfile, chat.CommonGroupsFriendList)
 	flags := c.PhoneSyncConfig()
 	t.Logf("server sync flags: legacy_known=%t legacy_enabled=%t legacy_off=%t legacy_manual=%t legacy_first_login=%t v2_known=%t v2_enabled=%t v2_setting=%t v2_auto=%t",
 		flags.LegacyEnabledSet, flags.LegacyEnabled, flags.LegacyOffFeature, flags.LegacyManualEnabled, flags.LegacyFirstLoginEnabled,

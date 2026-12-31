@@ -2,10 +2,18 @@
 
 ## Lượt rà ngày 31/12/2026
 
-Đối chiếu renderer PC **26.12.20** và core [dfc096d](https://github.com/kami2k1/zalo-api/commit/dfc096d81d6451ff037410eae2db83b79b0e961f). Tra [từng file JS](../map.md), [hàm Go tương ứng](JS-GO.md), [lệnh gọi từ ứng dụng](API-CONTRACTS.tsv) và [nhãn trên màn hình](UI-LABELS.tsv) để xem phạm vi đã kiểm.
+Đối chiếu renderer PC **26.12.20** và core [5308b66](https://github.com/kami2k1/zalo-api/commit/5308b6690eeedb9cd7b02896202bb74a1aaba296). Tra [từng file JS](../map.md), [hàm Go tương ứng](JS-GO.md), [lệnh gọi từ ứng dụng](API-CONTRACTS.tsv) và [nhãn trên màn hình](UI-LABELS.tsv) để xem phạm vi đã kiểm.
 
 | Chức năng | Ca đã tái hiện và cách xác minh | Giới hạn |
 | --- | --- | --- |
+| Kiểm thử đóng gói ngày 31/12 | 1.449 bài đạt, gồm 64 bài ở các gói nội bộ và 1.385 bài của ứng dụng. Bộ công cụ đối chiếu có thêm 24 bài đạt. | 20 bài cần điều kiện riêng được bỏ qua trong lượt mặc định. Các lượt dùng tài khoản thật ở dưới chỉ đọc dữ liệu. |
+| Dữ liệu thật | Sáu cửa sổ riêng gồm My Documents, một chat cá nhân và bốn nhóm. Ba cửa sổ có ghim, ba cửa sổ trống. Cuộn hai chiều trong My Documents khớp 564 mục cần hiển thị sau khi đối chiếu dữ liệu và lệnh điều khiển. | Đọc lại trạng thái V2 đã lưu cho thấy đã ghi dữ liệu và nhận xác nhận. Chưa chạy một lượt đồng bộ điện thoại mới trong lần kiểm tra này. |
+| Nhóm chung | [Hồ sơ và khung chat](../profile_extra_test.go) dùng GET 11864. [Lời mời và gợi ý](../contact_center_related_test.go) lấy theo lô bằng POST 11439, lọc trùng, ẩn nhóm riêng tư, kiểm tra vùng bấm ở ba độ rộng. | Kiểm tra thực tế chỉ đọc thông tin hồ sơ. Thử phản hồi lời mời bằng máy chủ giả. |
+| Xóa thành viên | [Thông báo nhóm](../group_member_pc_test.go) nhận cả remove_member, tên mã nhóm dùng groupId hoặc group_id. Đóng chat nếu tài khoản hiện tại nằm trong danh sách bị gỡ. | Không thực hiện xóa thành viên thật. |
+| Ghim và lịch sử nhiều cửa sổ | [Kiểm thử ghim](../popout_pins_test.go) tách phiên bản theo chat và cập nhật sau nhập. [Kiểm thử phân trang](../paging_live_gap_test.go) đọc lại phần bị ghi đè khi có tin mới. | [Kiểm tra trực tuyến](../popout_pins_live_test.go) chỉ cho phép đọc. Không tạo, sửa hay bỏ ghim. |
+| Tìm tin, trích dẫn và ghim | [Chọn đúng tin](../search_jump_identity_test.go) kiểm tra ID chính, ID phụ trùng, kết quả về trễ, chat khác và tin đã bị xóa. | Phạm vi này kiểm đích đến, chưa đánh giá toàn bộ giao diện tìm kiếm. |
+| Thẻ tin Zinstant | [Bản tin Sync2](../zinstant_pc_actions_test.go) giữ nội dung thẻ, lệnh sao chép và điều hướng. Chỉ thao tác khi người dùng bấm được nút tương ứng. | Chưa dựng đầy đủ mẫu động. Các bản tin bị mất dữ liệu trong lượt nhập cũ không thể tự tạo lại nội dung đã mất. |
+| Đường dẫn profile | [Kiểm thử di chuyển](../profile_move_isolation_test.go) dùng thư mục tạm, khóa nguồn, junction NTFS và lỗi ghi cấu hình. | Không đổi thư mục người dùng khi chạy thử. Nếu bước công bố cấu hình cuối cùng lỗi, giữ cả nguồn lẫn bản sao để kiểm tra. |
 | F5 sau khi mở lại | [Kho SQLite và máy chủ giả](../cursor_restart_guard_test.go) đặt bản tạm từ điện thoại lên đầu lịch sử. F5 phải tìm được mốc hợp lệ, lấy hai tin bị thiếu và giữ số chưa đọc. | Chỉ tìm lùi tối đa 16 dòng khi khôi phục mốc. Nếu chưa đủ bằng chứng, bỏ mốc tạm và dùng đường tải ban đầu. |
 | Trạng thái đã xem | [V1, V2 và lịch sử đám mây](../read_status_sources_test.go) kiểm tra riêng cờ đọc của PC và xác nhận từ bên kia. [Hai cửa sổ SDL](../read_occlusion_test.go) kiểm tra tin bị thanh thông báo che, đổi tiêu điểm và đổi kích thước. | Không tự sửa mọi dấu đã xem cũ khi không còn bằng chứng về nguồn. |
 | My Documents | [Lệnh điều khiển](../document_controls_test.go) và [tệp đính kèm trùng](../document_view_duplicates_test.go) đi qua các trang hai chiều. Kiểm tra chỉ đọc còn đối chiếu từng mã gốc với mục thực sự được vẽ. | Khi chưa chứng minh được hai bản là một, giữ cả hai. Mỗi lần tìm cặp gần mép trang đọc bổ sung tối đa 64 dòng. |
@@ -14,7 +22,7 @@
 | Chuyển tiếp và cửa sổ chat | [Vùng tiêu đề của cửa sổ](../window_caption_cycle_test.go) kiểm tra thao tác đóng hộp chia sẻ, thu nhỏ và khôi phục. | Kiểm tra sự kiện SDL chưa bao phủ mọi thiết lập tỷ lệ màn hình Windows. |
 | Rời nhóm | [Chọn quản trị viên ở trang tiếp theo](../group_leave_pages_test.go) kiểm tra phân trang, lỗi tải và số lần thử lại. | Không rời nhóm trên tài khoản thật trong lượt này. |
 
-Phân tích tĩnh tìm thấy 426 đường dẫn trong 76 file JavaScript. Trong 435 lời gọi có 429 khớp hợp đồng đã nhận diện, 6 chưa xác định được phương thức HTTP. Có 353 nơi gọi trực tiếp, 33 qua hàm trung gian của core, 15 có thể qua interface, 34 cần kiểm tra thêm. Kết quả này không chứng minh từng thao tác đã hoàn tất trên máy chủ.
+Phân tích tĩnh tìm thấy 426 đường dẫn trong 76 file JavaScript. Trong 435 lời gọi có 429 khớp hợp đồng đã nhận diện, 6 chưa xác định được phương thức HTTP. Có 352 nơi gọi trực tiếp, 34 qua hàm trung gian của core, 15 có thể qua interface, 34 cần kiểm tra thêm. Kết quả này không chứng minh từng thao tác đã hoàn tất trên máy chủ.
 
 ## Lượt rà ngày 30/12/2026
 
@@ -37,11 +45,11 @@ Rà soát ngày 28/12/2026 trên Windows. Bản tham chiếu là Zalo PC **26.12
 
 | Bằng chứng | Kết quả và giới hạn |
 | --- | --- |
-| Tên đường dẫn | [425/425 đường dẫn của Go](API-ROUTE-CROSSCHECK.tsv) xuất hiện trong 76 tệp JS. Một số tên chỉ nằm trong bảng khai báo. |
-| Phương thức HTTP và mã lệnh | Trong [434 lời gọi thuộc 20 nhóm](API-CONTRACTS.tsv), 428 có bằng chứng khớp cả hai. Sáu trường hợp chỉ xác định được mã lệnh. Không suy ra định dạng tham số hoặc quyền tài khoản từ tên đường dẫn. |
-| Nơi gọi trong ứng dụng | 350 lời gọi có điểm tham chiếu trực tiếp, 34 qua hàm trung gian của core, 15 có ứng viên qua interface, 35 chưa nối được tới UI bằng phân tích tĩnh. Mỗi dòng ghi vị trí trong Go và JS. |
-| Chiều ngược lại | [35 đường dẫn riêng trong renderer](API-RENDERER-ONLY.tsv) gồm các phiên bản khác của API nhóm, đăng nhập, cập nhật phiên, tệp và hồ sơ. Cần kiểm tra điều kiện sử dụng từng nhánh trước khi kết luận thiếu tính năng. |
-| Chữ trên màn hình | [1.377 vị trí với 874 nhãn khác nhau](UI-LABELS.tsv). 693 khớp nguyên văn, 19 khác kiểu chữ hoặc dấu câu, 665 cần xem theo ngữ cảnh. Các câu ghép động, dữ liệu tài khoản và mức độ giống nhau về bố cục không đo được bằng phép so này. |
+| Tên đường dẫn | [426/426 đường dẫn của Go](API-ROUTE-CROSSCHECK.tsv) xuất hiện trong 76 tệp JS. Một số tên chỉ nằm trong bảng khai báo. |
+| Phương thức HTTP và mã lệnh | Trong [435 lời gọi thuộc 20 nhóm](API-CONTRACTS.tsv), 429 có bằng chứng khớp cả hai. Sáu trường hợp chỉ xác định được mã lệnh. Không suy ra định dạng tham số hoặc quyền tài khoản từ tên đường dẫn. |
+| Nơi gọi trong ứng dụng | 352 lời gọi có điểm tham chiếu trực tiếp, 34 qua hàm trung gian của core, 15 có ứng viên qua interface, 34 chưa nối được tới UI bằng phân tích tĩnh. Mỗi dòng ghi vị trí trong Go và JS. |
+| Chiều ngược lại | [41 đường dẫn riêng trong renderer](API-RENDERER-ONLY.tsv) gồm các phiên bản khác của API nhóm, đăng nhập, cập nhật phiên, tệp và hồ sơ. Cần kiểm tra điều kiện sử dụng từng nhánh trước khi kết luận thiếu tính năng. |
+| Chữ trên màn hình | [1.367 vị trí với 875 nhãn khác nhau](UI-LABELS.tsv). 685 khớp nguyên văn, 20 khác kiểu chữ hoặc dấu câu, 662 cần xem theo ngữ cảnh. Các câu ghép động, dữ liệu tài khoản và mức độ giống nhau về bố cục không đo được bằng phép so này. |
 | Kiểm thử đóng gói | Lượt tích hợp có 890 bài đạt, gồm bài tải lớn bằng SDL, và 9 bài bỏ qua. Lượt kiểm tra riêng sau khi sửa phạm vi tải lại có 86 bài đạt. Hai lượt có bài trùng nhau. |
 | Tài khoản thật | Đã kiểm tra trạng thái đăng nhập ở hai ứng dụng. Bản Go đọc được hồ sơ, nhóm, bản xem trước, mốc đã xem và một trang lịch sử nhóm khớp bản xem trước. Từ điển và gợi ý sticker trả dữ liệu. Kiểm tra riêng cấu hình phiên bản 694/700 cho kết quả giống nhau về cờ và thời gian chờ trên tài khoản thử. |
 | Giới hạn | Chưa thực hiện xóa, rời nhóm, gửi tin hoặc gọi cho người khác trên tài khoản thật. Cần thiết bị nhận để đánh giá hình ảnh, âm thanh và nhiều màn hình vật lý. |

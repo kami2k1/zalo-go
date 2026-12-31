@@ -110,6 +110,33 @@ func (e photoEntry) primaryKey() string {
 	return e.hdURL
 }
 
+// The slider selects a message, not a signed thumbnail URL. Inline albums
+// add an item index because all their children share one server message.
+func (e photoEntry) sameSelection(other photoEntry) bool {
+	a, b := e.message, other.message
+	if e.itemIndex != other.itemIndex || a.GlobalMsgID() != b.GlobalMsgID() ||
+		a.ThreadID != "" && b.ThreadID != "" && !sameViewerThread(a.ThreadID, b.ThreadID) ||
+		a.ClientID != "" && b.ClientID != "" && a.ClientID != b.ClientID ||
+		a.UID != "" && b.UID != "" && a.UID != b.UID && !(a.Self && b.Self && (a.UID == "0" || b.UID == "0")) ||
+		e.kind != "" && other.kind != "" && e.kind != other.kind ||
+		e.albumID != "" && other.albumID != "" && e.albumID != other.albumID {
+		return false
+	}
+	if id := a.GlobalMsgID(); id == "" || id == "0" {
+		// Profile and draft previews can have no message identity.
+		return e.primaryKey() != "" && e.primaryKey() == other.primaryKey() &&
+			e.stdURL == other.stdURL && e.hdURL == other.hdURL && e.originalURL == other.originalURL
+	}
+	if e.primaryKey() == other.primaryKey() {
+		return true
+	}
+	if e.itemIndex < 0 {
+		return sameViewerPhotoRecord(a, b)
+	}
+	return a.ThreadID != "" && b.ThreadID != "" && e.albumTotal == other.albumTotal &&
+		(a.At == 0 || b.At == 0 || a.At == b.At)
+}
+
 func (e photoEntry) isVideo() bool {
 	if e.kind != "" {
 		return e.kind == model.MsgTypeVideo
@@ -232,6 +259,7 @@ type photoViewer struct {
 	pending                <-chan viewerFetchResult
 	waitPreview            string
 	loadStarted            time.Time
+	processing             viewerProcessing
 	railPage               []inbox.Message
 	railStore              *inbox.Store
 	railStoreSlot          int
@@ -373,6 +401,7 @@ func (v *photoViewer) cleanupResources() {
 	if v == nil {
 		return
 	}
+	v.processing = viewerProcessing{}
 	if v.nearby != nil {
 		v.nearby.cancel()
 		v.nearby = nil
@@ -778,6 +807,11 @@ func (v *photoViewer) startFetch() {
 	if v == nil || v.sample >= 0 {
 		return
 	}
+	v.processing = viewerProcessing{}
+	v.startPhotoRequest()
+}
+
+func (v *photoViewer) startPhotoRequest() {
 	if v.failed && !v.expired && v.full == nil {
 		v.refreshPhotoSources()
 	}
@@ -800,6 +834,10 @@ func (v *photoViewer) startFetch() {
 		return
 	}
 	link := v.entry.fetchURL(v.hdMode)
+	retrying := v.processing.source != ""
+	if retrying {
+		link = v.processing.source
+	}
 	if !mediaURL(link) {
 		if !v.isVideo() {
 			v.fetchFailed(viewerFetchResult{err: errAttachmentHostBlocked})
@@ -807,6 +845,9 @@ func (v *photoViewer) startFetch() {
 		return
 	}
 	wantHD := v.hdMode && mediaURL(v.entry.hdURL) && link == v.entry.hdURL
+	if retrying {
+		wantHD = v.processing.hd
+	}
 	standard := v.entry.stdURL
 	if v.useNativePreview(link, wantHD) {
 		return
@@ -837,9 +878,9 @@ func (v *photoViewer) startFetch() {
 	ch := make(chan viewerFetchResult, 1)
 	v.cancel, v.pending = stop, ch
 	client := http.DefaultClient
-	fallback := v.full == nil && wantHD && mediaURL(standard) && photoCompatibilityURL(standard) != photoCompatibilityURL(link)
+	fallback := !retrying && v.full == nil && wantHD && mediaURL(standard) && photoCompatibilityURL(standard) != photoCompatibilityURL(link)
 	original := v.entry.originalURL
-	tryOriginal := v.full == nil && !v.isVideo() && mediaURL(original) &&
+	tryOriginal := !retrying && v.full == nil && !v.isVideo() && mediaURL(original) &&
 		photoCompatibilityURL(original) != photoCompatibilityURL(link) &&
 		(!fallback || photoCompatibilityURL(original) != photoCompatibilityURL(standard))
 	online.wg.Go(func() {
@@ -971,10 +1012,10 @@ func (v *photoViewer) setPixels(im *image.NRGBA) {
 	if v.full != nil {
 		api.DestroyTexture(v.full.id)
 	}
-	ck := ""
-	if v.link != "" {
-		ck = "ptv-full:" + v.link
-	}
+	// A toggle or a different message may upload entirely new pixels
+	// under the same thumbnail URL. Invalidate its rounded rail crop too.
+	previewUploadID++
+	ck := "ptv-full:" + strconv.FormatUint(previewUploadID, 10)
 	v.full = &tex{id: id, w: w, h: h, src: rr(0, 0, w, h), srcNRGBA: im, cacheKey: ck}
 	v.lastPixels = im
 	v.texRenderer = renderer
@@ -1047,7 +1088,7 @@ func currentPhoto() *photoViewer {
 // An unrelated thumbnail may load while it runs, but drawing the stage or rail
 // must never turn a failed download into a new request.
 func (v *photoViewer) ownsPhotoLoad(link string) bool {
-	if link == "" || (v.pending == nil && v.waitPreview == "" && !v.failed) {
+	if link == "" || (v.pending == nil && v.waitPreview == "" && v.processing.due.IsZero() && !v.failed) {
 		return false
 	}
 	return link == v.entry.fetchURL(v.hdMode) || (v.hdMode && link == v.entry.stdURL) || link == v.entry.originalURL
@@ -1056,17 +1097,15 @@ func (v *photoViewer) ownsPhotoLoad(link string) bool {
 // The rail must not launch a second set of full-size downloads. Reuse an
 // available frame first, then ask one loader for just the thumbnail.
 func (v *photoViewer) railPreview(e photoEntry) *tex {
-	var first string
-	sources := [3]string{e.thumb, e.stdURL, e.hdURL}
+	var first, pending string
+	sources := [4]string{e.thumb, e.stdURL, e.hdURL, e.originalURL}
 	if e.isVideo() {
-		sources = [3]string{e.fetchURL(false)}
+		sources = [4]string{e.fetchURL(false)}
 	} else {
-		previews.bindSavedPhotoMessage(e.message, inbox.Card{URL: e.stdURL, HDURL: e.hdURL, Thumbnail: e.thumb, OriginalURL: e.originalURL})
-		if mediaURL(e.originalURL) && (!mediaURL(e.hdURL) || previewFailed(e.hdURL)) {
-			sources[2] = e.originalURL
-		}
+		previews.bindSavedPhotoMessage(e.message, inbox.Card{Type: e.kind, URL: e.stdURL, HDURL: e.hdURL, Thumbnail: e.thumb, OriginalURL: e.originalURL})
+		defer previews.clearPhotoBinding()
 	}
-	if tx, _, _ := previews.cachedTile(sources, viewerThumbSide); tx != nil {
+	if tx, _, _ := previews.cachedPhotoTile(sources[:], viewerThumbSide); tx != nil {
 		return tx
 	}
 	for _, link := range sources {
@@ -1078,17 +1117,25 @@ func (v *photoViewer) railPreview(e photoEntry) *tex {
 				return tx
 			}
 		}
-		if first == "" && !previewFailed(link) {
+		if pending == "" && previews != nil && previews.pending[link] != 0 {
+			pending = link
+		}
+		if first == "" && (!previewFailed(link) || previews != nil && previews.photoRetryDue(link)) {
 			first = link
 		}
 	}
-	if e.primaryKey() == v.link {
+	if e.sameSelection(v.entry) {
 		if v.full != nil && (v.texRenderer == 0 || v.texRenderer == renderer) {
 			return v.full
 		}
 		if v.failed {
 			return nil
 		}
+	}
+	if pending != "" {
+		previews.usePreview(pending)
+		previews.promotePrefetchedImage(pending)
+		return nil
 	}
 	if first != "" && !v.ownsPhotoLoad(first) {
 		v.enqueueRailThumb(first)
@@ -1241,14 +1288,18 @@ func (v *photoViewer) collectRailThumbs() bool {
 			} else {
 				v.railThumbOrder = append(v.railThumbOrder, res.key)
 			}
-			v.railThumbs[res.key] = &tex{id: id, w: w, h: h, src: rr(0, 0, w, h), srcNRGBA: res.im, cacheKey: "rail:" + res.key}
+			previewUploadID++
+			v.railThumbs[res.key] = &tex{id: id, w: w, h: h, src: rr(0, 0, w, h), srcNRGBA: res.im, cacheKey: "rail:" + strconv.FormatUint(previewUploadID, 10)}
 			v.texRenderer = renderer
 			for len(v.railThumbOrder) > viewerRailThumbLimit {
-				evictKey := v.railThumbOrder[0]
-				v.railThumbOrder = v.railThumbOrder[1:]
-				if evictKey == res.key || evictKey == v.link {
-					continue
+				// Keep protected keys in the queue so a later slide can
+				// evict them. Dropping only their FIFO entry leaks textures.
+				i := slices.IndexFunc(v.railThumbOrder, func(k string) bool { return k != res.key && k != v.link })
+				if i < 0 {
+					break
 				}
+				evictKey := v.railThumbOrder[i]
+				v.railThumbOrder = slices.Delete(v.railThumbOrder, i, i+1)
 				if old := v.railThumbs[evictKey]; old != nil {
 					api.DestroyTexture(old.id)
 					delete(v.railThumbs, evictKey)
@@ -1362,6 +1413,10 @@ func (r viewerFetchResult) withFallback(alt viewerFetchResult) viewerFetchResult
 }
 
 func (v *photoViewer) fetchFailed(res viewerFetchResult) {
+	if v.scheduleProcessing(res) {
+		return
+	}
+	v.processing = viewerProcessing{}
 	// An unsuccessful resolution change must not hide the pixels, animation
 	// or zoom of the rendition that is still visible.
 	if v.full != nil {
@@ -1439,6 +1494,9 @@ func pollPhotoLocked() bool {
 	if v.pollOCR() {
 		changed = true
 	}
+	if v.pollProcessing(now) {
+		changed = true
+	}
 	if v.retryOnReconnect {
 		v.retryOnReconnect = false
 		if v.failed && v.networkFailure && !v.expired && !v.loadingPhoto() && !v.isVideo() && !screenLock.open() {
@@ -1451,7 +1509,7 @@ func pollPhotoLocked() bool {
 		v.fetchFailed(viewerFetchResult{err: context.DeadlineExceeded})
 		changed = true
 	} else if v.waitPreview != "" && (previews == nil || previews.pending[v.waitPreview] == 0) {
-		v.startFetch()
+		v.startPhotoRequest()
 		changed = true
 	}
 	if v.collectRailThumbs() {
@@ -1500,6 +1558,7 @@ func pollPhotoLocked() bool {
 				v.setPixels(res.pixels)
 			}
 			if res.pixels != nil && !v.failed {
+				v.processing = viewerProcessing{}
 				v.animation = res.animation
 				v.hdLoaded = res.hd
 				v.hdMode = res.hd
@@ -1566,7 +1625,7 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 				if !ok || (!mediaURL(e.fetchURL(true)) && !mediaURL(e.thumb) && !mediaURL(e.stdURL)) {
 					continue
 				}
-				if m.GlobalMsgID() == current.message.GlobalMsgID() && e.primaryKey() == current.primaryKey() && k == current.itemIndex {
+				if current.sameSelection(e) {
 					at = len(list)
 				}
 				list = append(list, e)
@@ -1581,8 +1640,7 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 			e.albumIndex = albumPos
 			e.albumTotal = albumTotal
 		}
-		if m.GlobalMsgID() == current.message.GlobalMsgID() &&
-			(e.primaryKey() == current.primaryKey() || sameViewerPhotoRecord(current.message, m)) {
+		if current.sameSelection(e) {
 			at = len(list)
 		}
 		list = append(list, e)
@@ -2531,7 +2589,7 @@ func (v *photoViewer) draw() {
 		} else {
 			status = "Space · Tạm dừng"
 		}
-	} else if v.loadingIndicator(viewerNowFn()) {
+	} else if v.loadingIndicator(viewerNowFn()) || !v.processing.due.IsZero() {
 		status = "Đang tải ảnh…"
 	} else if v.hdLoaded {
 		status = fmt.Sprintf("HD · %d%%", v.zoom)

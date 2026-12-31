@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -10,14 +11,63 @@ import (
 	"github.com/kami2k1/zalo-api/model"
 )
 
+// Keep only a bounded, in-memory identity for a remote notice. The session,
+// account, scopes, batch kind and final boundary are all part of equality.
+// Inline payloads still go through the normal content comparison.
+type v2NoticeID [sha256.Size]byte
+
+func v2NoticeIdentity(d TransferChunkDescriptor) (v2NoticeID, bool) {
+	if d.URL == "" || len(d.InlineCipher) != 0 || d.ChunkIndex < 0 || d.ChunkIndex >= MaxTransferChunks {
+		return v2NoticeID{}, false
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return v2NoticeID{}, false
+	}
+	return sha256.Sum256(raw), true
+}
+
+// Queued notices may coalesce pushes, but cannot prove the bytes arrived.
+// Only a staged or committed descriptor can suppress a second download.
+func (m *PhoneTransferManager) rememberV2NoticeLocked(id v2NoticeID, downloaded bool) {
+	if m.v2Notices == nil {
+		m.v2Notices = make(map[v2NoticeID]bool)
+	}
+	if _, known := m.v2Notices[id]; known || len(m.v2Notices) < MaxTransferChunks {
+		m.v2Notices[id] = downloaded
+	}
+}
+
+func (m *PhoneTransferManager) markV2DownloadedLocked(d TransferChunkDescriptor) {
+	if id, ok := v2NoticeIdentity(d); ok {
+		m.rememberV2NoticeLocked(id, true)
+	}
+}
+
+type v2ControlTarget struct {
+	SyncID     string          `json:"syncId"`
+	FromDevice json.RawMessage `json:"fromDevice"`
+	BatchType  json.RawMessage `json:"batchType"`
+}
+
+// PC routes mobile decisions by syncId. With a second WS 590 outstanding,
+// an unbound cancel or confirmation must not inherit that new request's ID.
+// Older external adapters can still provide entirely untyped local controls.
+func (m *PhoneTransferManager) matchesV2TargetLocked(target v2ControlTarget) bool {
+	if target.SyncID == "" {
+		_, native := m.api.(*zaloTransferAPI)
+		if native || len(target.FromDevice) != 0 || len(target.BatchType) != 0 {
+			return false
+		}
+		target.SyncID = m.sessionID
+	}
+	return m.matchesV2ControlLocked(target.SyncID)
+}
+
 // Correlate before reporting a bad descriptor. A late or malformed control
 // from another session must never terminate the current transfer.
 func (m *PhoneTransferManager) handleV2Batch(data json.RawMessage) {
-	var control struct {
-		SyncID     string          `json:"syncId"`
-		FromDevice json.RawMessage `json:"fromDevice"`
-		BatchType  json.RawMessage `json:"batchType"`
-	}
+	var control v2ControlTarget
 	phoneDiagnosticEvent("batch_received", "")
 	if json.Unmarshal(data, &control) != nil {
 		phoneDiagnosticEvent("batch_invalid_envelope", "")
@@ -25,13 +75,6 @@ func (m *PhoneTransferManager) handleV2Batch(data json.RawMessage) {
 	}
 	if !isSyncFromMobileDevice(control.FromDevice) {
 		phoneDiagnosticEvent("batch_other_device", "")
-		return
-	}
-	// The shared worker routes typed upload batches to their own syncId.
-	// A descriptor from an interrupted run must not confirm a newer session.
-	// The untyped legacy envelope has no such field.
-	if len(control.BatchType) != 0 && control.SyncID == "" {
-		phoneDiagnosticEvent("batch_no_session", "")
 		return
 	}
 	var meta struct {
@@ -45,8 +88,12 @@ func (m *PhoneTransferManager) handleV2Batch(data json.RawMessage) {
 	b, err := (event.SyncState{Data: data}).DecodeUploadBatch()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.matchesV2ControlLocked(control.SyncID) {
-		phoneDiagnosticEvent("batch_wrong_session", "")
+	if !m.matchesV2TargetLocked(control) {
+		if control.SyncID == "" {
+			phoneDiagnosticEvent("batch_no_session", "")
+		} else {
+			phoneDiagnosticEvent("batch_wrong_session", "")
+		}
 		return
 	}
 	invalid := func(reason string) {

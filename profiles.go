@@ -477,6 +477,7 @@ func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbo
 		}
 		return 0
 	})
+	previews := s.NewPageReplay(100 * time.Millisecond)
 	for _, item := range items {
 		m := item.message
 		if m.MsgID == "" || m.IsE2EE {
@@ -527,7 +528,7 @@ func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbo
 			if mid == "" || mid == "0" {
 				mid = m.MsgID.String()
 			}
-			if s.Replay(ev, cursor) && (cursor == "" || compareMID(mid, cursor) > 0) {
+			if previews.Preview(ev, cursor, true) && (cursor == "" || compareMID(mid, cursor) > 0) {
 				result.added++
 			}
 			if m.IsGroup || strings.HasPrefix(id.String(), "g") {
@@ -537,9 +538,10 @@ func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbo
 				}
 			}
 		} else {
-			s.Backfill(ev)
+			previews.Preview(ev, "", false)
 		}
 	}
+	previews.Publish()
 	// The PC preloader forwards statusMap.seen and deliverProcessData along
 	// with messages (724577). Apply them after insertion so a first-login
 	// status also reaches the archive sink. Never clear our own unread here.
@@ -622,6 +624,7 @@ type avatarCache struct {
 	uploadFn         func(key, *image.NRGBA) *tex
 	imageContext     context.Context
 	savedPreview     savedPreviewBinding
+	processing       processingPreview
 	prefetch         imagePrefetchState
 	foregroundImages map[string]imagePrefetchRequest
 	previewViews     map[*sdlSubWindow]*previewView
@@ -1255,7 +1258,7 @@ func (a *avatarCache) isExhausted(link string) bool {
 		return false
 	}
 	f, ok := a.failures[link]
-	return ok && (f.permanent || f.exhausted)
+	return ok && (f.permanent || f.exhausted) && !(f.status == http.StatusNotFound && a.photoRetryDue(link))
 }
 
 // clear destroys all SDL textures belonging to this cache and resets state.
@@ -1274,6 +1277,7 @@ func (a *avatarCache) clear() {
 	a.trimWhenHidden = false
 	a.previewPressure, a.previewMiss = false, false
 	a.previewRetryAt = time.Time{}
+	a.processing = processingPreview{}
 	typ := 6
 	if a.media {
 		typ = 7
@@ -1388,7 +1392,7 @@ func (a *avatarCache) enqueueImageSized(link string, reqCtx context.Context, sid
 	}
 	now := a.clock()
 	if f, failed := a.failures[link]; failed {
-		if f.permanent || f.exhausted {
+		if (f.permanent || f.exhausted) && !(reqCtx == nil && f.status == http.StatusNotFound && a.photoRetryDue(link)) {
 			return false
 		}
 		if now.Before(f.retryAt) {
@@ -1590,13 +1594,16 @@ type peerHeaderMeta struct {
 	MutualKnown     bool
 	MutualFetchedAt time.Time
 	MutualInFlight  bool
+	MutualRequest   uint64
+	MutualIDs       []model.ID
 }
 
 var (
-	peerMetaMu       sync.RWMutex
-	peerPresenceBook = map[model.ID]peerPresenceEntry{}
-	peerHeaderBook   = map[model.ID]peerHeaderMeta{}
-	peerHeaderDirty  atomic.Bool
+	peerMetaMu        sync.RWMutex
+	peerPresenceBook  = map[model.ID]peerPresenceEntry{}
+	peerHeaderBook    = map[model.ID]peerHeaderMeta{}
+	peerHeaderDirty   atomic.Bool
+	peerHeaderRequest uint64 // guarded by peerMetaMu, never reset during an account switch
 )
 
 func pollPeerHeaderDirty() bool {
@@ -1909,6 +1916,18 @@ func strangerMutualGroupsCount(uid model.ID) (int, bool) {
 	peerMetaMu.RLock()
 	meta := peerHeaderBook[id]
 	peerMetaMu.RUnlock()
+	if meta.MutualKnown && meta.MutualIDs != nil {
+		if online != nil && online.hidden.state() != hiddenReady {
+			return 0, false
+		}
+		count := 0
+		for _, gid := range meta.MutualIDs {
+			if visiblePeerGroup(gid) {
+				count++
+			}
+		}
+		return count, true
+	}
 	return meta.MutualGroups, meta.MutualKnown
 }
 
@@ -1920,6 +1939,8 @@ func setStrangerMutualGroupsCount(uid model.ID, count int) {
 	peerMetaMu.Lock()
 	meta := peerHeaderBook[id]
 	meta.MutualGroups = max(0, count)
+	meta.MutualIDs = nil
+	meta.MutualRequest = 0
 	meta.MutualKnown = true
 	meta.MutualFetchedAt = time.Now()
 	meta.MutualInFlight = false
@@ -1931,8 +1952,8 @@ func setStrangerMutualGroupsCount(uid model.ID, count int) {
 }
 
 func requestStrangerMutualGroups(uid model.ID) {
-	id := normalizeHeaderUID(uid)
-	if id == "" || online == nil || online.c == nil || online.c.Friend == nil || online.ctx == nil {
+	id := normalizeUserID(uid)
+	if online == nil || !peerGroupsEnabled(online.c, id) || online.ctx == nil || online.ctx.Err() != nil || online.closed.Load() || online.wg == nil {
 		return
 	}
 	now := time.Now()
@@ -1942,6 +1963,9 @@ func requestStrangerMutualGroups(uid model.ID) {
 		peerMetaMu.Unlock()
 		return
 	}
+	peerHeaderRequest++
+	request := peerHeaderRequest
+	meta.MutualRequest = request
 	meta.MutualInFlight = true
 	if len(peerHeaderBook) >= peerHeaderCacheMaxSize {
 		clear(peerHeaderBook)
@@ -1949,43 +1973,40 @@ func requestStrangerMutualGroups(uid model.ID) {
 	peerHeaderBook[id] = meta
 	peerMetaMu.Unlock()
 
-	ctx := online.ctx
-	client := online.c
-	go func() {
+	n := online
+	ctx, client := n.ctx, n.c
+	n.wg.Go(func() {
 		reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		raw, err := client.Friend.GetRelatedGroups(reqCtx, []model.ID{id})
+		list, err := n.peerExtras.groups(reqCtx, client, id)
 		cancel()
-		count := 0
-		known := false
-		if err == nil && len(raw) > 0 {
-			var byID object
-			if json.Unmarshal(decodeObject(raw), &byID) == nil && byID[id.String()] != nil {
-				raw = byID[id.String()]
+		var ids []model.ID
+		if err == nil {
+			ids = make([]model.ID, 0, len(list))
+			for _, g := range list {
+				ids = append(ids, g.GroupID)
 			}
-			rows := objects(raw, "relatedGroups", "groupIds", "groups", "items", "list")
-			seen := map[model.ID]bool{}
-			for _, r := range rows {
-				gid := model.ID(model.ID(field(r, "groupId", "grid", "id")).StripGroupPrefix())
-				if validID(gid) {
-					seen[gid] = true
-				}
-			}
-			count = len(seen)
-			known = true
 		}
 		peerMetaMu.Lock()
 		cur := peerHeaderBook[id]
+		if cur.MutualRequest != request || !cur.MutualInFlight || ctx.Err() != nil || n.closed.Load() {
+			peerMetaMu.Unlock()
+			return
+		}
 		cur.MutualInFlight = false
 		cur.MutualFetchedAt = time.Now()
-		if known {
-			cur.MutualGroups = count
+		if ids == nil {
+			// A failed read is not a zero group count.
+			cur.MutualFetchedAt = time.Now().Add(30*time.Second - peerMutualGroupsTTL)
+		} else {
+			cur.MutualGroups = len(ids)
+			cur.MutualIDs = ids
 			cur.MutualKnown = true
 		}
 		peerHeaderBook[id] = cur
 		peerMetaMu.Unlock()
-		if known {
+		if ids != nil {
 			peerHeaderDirty.Store(true)
 			wakeUI()
 		}
-	}()
+	})
 }

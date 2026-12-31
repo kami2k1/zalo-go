@@ -13,6 +13,45 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func showProfileStartupError(err error) {
+	message := profileStartupMessage(err, false)
+	text, _ := windows.UTF16PtrFromString(message)
+	title, _ := windows.UTF16PtrFromString("Zalo Go")
+	if ok, _ := windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONERROR); ok == 0 {
+		_, _ = os.Stderr.WriteString(message + "\n")
+	}
+}
+
+// EvalSymlinks may leave directory junctions unresolved, or reject a
+// directory below one. Ask the kernel which directory we actually opened.
+func resolveExistingProfileDir(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	buf := make([]uint16, 512)
+	for {
+		n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], uint32(len(buf)), 0)
+		if err != nil {
+			return "", err
+		}
+		if n >= uint32(len(buf)) {
+			buf = make([]uint16, n+1)
+			continue
+		}
+		resolved := windows.UTF16ToString(buf[:n])
+		// Match the DOS/UNC form used by existing single-instance names.
+		if tail, ok := strings.CutPrefix(resolved, `\\?\UNC\`); ok {
+			return `\\` + tail, nil
+		}
+		if tail, ok := strings.CutPrefix(resolved, `\\?\`); ok && len(tail) >= 3 && tail[1] == ':' {
+			return tail, nil
+		}
+		return resolved, nil
+	}
+}
+
 func lockProfileRegistryFile(f *os.File) error {
 	return windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &windows.Overlapped{})
 }

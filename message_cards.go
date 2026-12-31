@@ -1056,6 +1056,7 @@ func (v *cardView) preparePreview() {
 			return
 		}
 		previews.bindSavedPhotoMessage(v.msg, v.card)
+		defer previews.clearPhotoBinding()
 		t, failed, hasAny := resolvePhotoPreview(v.card, 0)
 		v.preview = t
 		if v.preview != nil {
@@ -1163,6 +1164,7 @@ func (t *albumTile) preparePreviewFor(source inbox.Message) {
 		return
 	}
 	previews.bindSavedPhotoMessage(source, c)
+	defer previews.clearPhotoBinding()
 	im, failed, hasAny := resolvePhotoPreview(c, albumPreviewSide(t.w, t.h))
 	t.preview = im
 	t.failed = im == nil && (!hasAny || failed)

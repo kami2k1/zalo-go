@@ -381,6 +381,40 @@ func mediaJSONBool(m map[string]json.RawMessage, keys ...string) bool {
 // ListOneOneMedia, PreviewMediaStore, and PreviewOneOneMedia while keeping
 // all >2^53 message and user IDs strictly as strings.
 func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int) (items []inbox.Message, hasMore bool, lastID model.ID, ok bool) {
+	return parseServerMediaForRequest(raw, selfID, defaultTab, zalo.MediaStoreListReq{})
+}
+
+// A missing group can be supplied by the request. A malformed or conflicting
+// group is never interchangeable with an omitted field.
+func mediaStoreRowGroup(obj map[string]json.RawMessage) (model.ID, bool) {
+	var group model.ID
+	for _, name := range []string{"group_id", "groupId"} {
+		raw := bytes.TrimSpace(obj[name])
+		if len(raw) == 0 || bytes.Equal(raw, []byte("null")) || bytes.Equal(raw, []byte(`""`)) {
+			continue
+		}
+		id := normalizeGroupID(model.ID(mediaJSONString(obj, name)))
+		if id == "" || group != "" && group != id {
+			return "", false
+		}
+		group = id
+	}
+	return group, true
+}
+
+func parseServerMediaForRequest(raw json.RawMessage, selfID model.ID, defaultTab int, req zalo.MediaStoreListReq) (items []inbox.Message, hasMore bool, lastID model.ID, ok bool) {
+	var group model.ID
+	var cloudThread string
+	if req.IsGroup {
+		group = normalizeGroupID(req.TargetID)
+		if group == "" {
+			return nil, false, "", false
+		}
+	} else if req.TargetID != "" {
+		// Only SendToMe uses the oneone media store. PC assigns its destination
+		// independently of group_id, owner_id, and the media row's id.
+		cloudThread = "u" + strings.TrimPrefix(req.TargetID.String(), "u")
+	}
 	data := decodeObject(raw)
 	if len(data) == 0 {
 		return nil, false, "", false
@@ -422,10 +456,22 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 	}
 
 	items = make([]inbox.Message, 0, len(rawList))
+	conflictingGroup := false
 	for _, entry := range rawList {
 		var obj map[string]json.RawMessage
 		if json.Unmarshal(entry, &obj) != nil {
 			continue
+		}
+		thread := cloudThread
+		if thread == "" {
+			rowGroup, valid := mediaStoreRowGroup(obj)
+			if !valid || group != "" && rowGroup != "" && group != rowGroup {
+				conflictingGroup = true
+				continue
+			}
+			if rowGroup != "" {
+				thread = "g" + rowGroup.String()
+			}
 		}
 		msgID := mediaJSONString(obj, "global_msg_id", "globalMsgId", "msgId", "msg_id")
 		if msgID == "" {
@@ -574,6 +620,7 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 		}
 		im := inbox.Message{
 			ID:       msgID,
+			ThreadID: thread,
 			ClientID: cliID,
 			UID:      uid,
 			Sender:   sender,
@@ -589,6 +636,16 @@ func parseServerMediaItems(raw json.RawMessage, selfID model.ID, defaultTab int)
 			im.Extra = x.Encode()
 		}
 		items = append(items, im)
+	}
+	if group != "" {
+		// A legacy page may omit group_id. Only trust that fallback after
+		// checking the whole page, regardless of which row was returned first.
+		if conflictingGroup {
+			items = slices.DeleteFunc(items, func(m inbox.Message) bool { return m.ThreadID == "" })
+		}
+		for i := range items {
+			items[i].ThreadID = req.TargetID.String()
+		}
 	}
 	return items, hasMore, lastID, true
 }
@@ -861,7 +918,7 @@ func fetchServerMediaStore(ctx context.Context, c *zalo.Client, id model.ID, dir
 	if err != nil {
 		return nil, false, "", err
 	}
-	items, hasMore, nextID, ok := parseServerMediaItems(raw, c.SelfID(), tab)
+	items, hasMore, nextID, ok := parseServerMediaForRequest(raw, c.SelfID(), tab, req)
 	if !ok {
 		return nil, false, "", errors.New("invalid media store response")
 	}
@@ -883,7 +940,7 @@ func fetchServerMediaPreview(ctx context.Context, c *zalo.Client, id model.ID, d
 	if err != nil {
 		return nil, err
 	}
-	items, _, _, ok := parseServerMediaItems(raw, c.SelfID(), libraryTabMedia)
+	items, _, _, ok := parseServerMediaForRequest(raw, c.SelfID(), libraryTabMedia, req)
 	if !ok {
 		return nil, errors.New("invalid media preview response")
 	}

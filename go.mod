@@ -6,7 +6,7 @@ require (
 	github.com/ebitengine/purego v0.9.1
 	github.com/go-ole/go-ole v1.2.6
 	github.com/hajimehoshi/go-mp3 v0.3.4
-	github.com/kami2k1/zalo-api v0.0.0-20261231090426-dfc096d81d64
+	github.com/kami2k1/zalo-api v0.0.0-20261231103949-5308b6690eee
 	github.com/klauspost/compress v1.20.1
 	github.com/moutend/go-wca v0.3.0
 	github.com/rivo/uniseg v0.4.7

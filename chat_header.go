@@ -646,7 +646,7 @@ func drawChatHeaderV2(x, y, w, h int) {
 			fill(curX, subY-6, 1, 12, p.line)
 			curX += 10
 			mutCnt, mutKnown := strangerMutualGroupsCount(row.ID)
-			if mutKnown {
+			if mutKnown && rowShowsPeerGroups(row) {
 				var mutLabel string
 				if mutCnt > 0 {
 					mutLabel = fmt.Sprintf("Nhóm chung (%d)", mutCnt)

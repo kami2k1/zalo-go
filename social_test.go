@@ -90,10 +90,16 @@ func acceptSocial(t *testing.T) {
 
 func newSocialMockClient(t *testing.T, handler func(req *http.Request) (*http.Response, error)) *zalo.Client {
 	t.Helper()
+	return newSocialClientWithDisplay(t, zalo.ChatDisplayConfig{}, handler)
+}
+
+func newSocialClientWithDisplay(t *testing.T, display zalo.ChatDisplayConfig, handler func(req *http.Request) (*http.Response, error)) *zalo.Client {
+	t.Helper()
 	snap := zalo.SessionSnapshot{
-		Version:    1,
-		SelfID:     "777",
-		DecryptKey: "MDEyMzQ1Njc4OWFiY2RlZg==",
+		ChatDisplay: display,
+		Version:     1,
+		SelfID:      "777",
+		DecryptKey:  "MDEyMzQ1Njc4OWFiY2RlZg==",
 		ServiceDomains: map[string]string{
 			"friend":  "https://mock.invalid",
 			"group":   "https://mock.invalid",
@@ -890,7 +896,7 @@ func TestSocialPeerProfileAndMutualGroupsNoIDConfusion(t *testing.T) {
 	var lastAlias string
 	mismatchPeer := false
 
-	client := newSocialMockClient(t, func(req *http.Request) (*http.Response, error) {
+	client := newSocialClientWithDisplay(t, zalo.ChatDisplayConfig{CommonGroupsProfile: true}, func(req *http.Request) (*http.Response, error) {
 		mu.Lock()
 		routes = append(routes, req.Method+" "+req.URL.Path)
 		doMismatch := mismatchPeer
@@ -901,13 +907,16 @@ func TestSocialPeerProfileAndMutualGroupsNoIDConfusion(t *testing.T) {
 				return mockJSONResp(req, `{"error_code":0,"data":{"changed_profiles":{"25":{"userId":"999","displayName":"Wrong Person"}}}}`), nil
 			}
 			return mockJSONResp(req, `{"error_code":0,"data":{"changed_profiles":{"25":{"userId":"25","displayName":"An Nguyễn","zaloName":"An Nguyễn","status":"Xin chào","gender":0,"sdob":"12/05/1995","phoneNumber":"+84912345678","avatar":"https://s120-ava-talk.zadn.vn/25.jpg","cover":"https://cover-talk.zadn.vn/25.jpg","isFr":1}}}}`), nil
-		case "/api/friend/group/related":
+		case "/api/social/profile/extra":
+			if req.Method != http.MethodGet {
+				t.Error("expected profile extra GET")
+			}
 			// Deliberately include:
 			// - "g42" (matches GROUP 42, collides numerically with DIRECT u42!)
 			// - "99" (not yet in store, collides numerically with DIRECT u99!)
 			// - "u25" (invalid user-prefixed ID that must be filtered out!)
 			// - unrelated peer "88" with group "777" (must NEVER leak into peer 25!)
-			return mockJSONResp(req, `{"error_code":0,"data":{"25":{"groupIds":["g42","99","u25"]},"88":{"groupIds":["777"]}}}`), nil
+			return mockJSONResp(req, `{"error_code":0,"data":{"groupIds":["g42","99","u25"],"88":{"groupIds":["777"]},"photos":["https://photo.zadn.vn/p1","https://photo.zadn.vn/p2"]}}`), nil
 		case "/api/alias/update":
 			mu.Lock()
 			lastAlias = "updated"
@@ -968,6 +977,9 @@ func TestSocialPeerProfileAndMutualGroupsNoIDConfusion(t *testing.T) {
 	wg.Wait()
 	if !social.poll() || social.profile == nil || social.profile.bestName() != "An Nguyễn" {
 		t.Fatalf("peer profile load failed: %+v", social)
+	}
+	if len(social.sharedPhotos) != 2 || social.sharedPhotos[1].Full != "https://photo.zadn.vn/p2" {
+		t.Error("profile did not use the peer's photos returned by profile/extra")
 	}
 	if len(social.mutualGroups) != 2 {
 		t.Fatalf("expected exactly 2 mutual groups (42 and 99, never u25 or peer 88's 777), got %+v", social.mutualGroups)

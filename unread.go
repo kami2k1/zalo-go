@@ -441,20 +441,28 @@ type unreadLastSeenInfo struct {
 
 func decodeUnreadLastSeen(raw json.RawMessage) ([]unreadLastSeenInfo, error) {
 	data := decodeObject(raw)
-	if len(data) == 0 {
-		return nil, errors.New("empty last-seen payload")
+	if len(data) == 0 || data[0] != '{' {
+		return nil, errors.New("invalid last-seen payload")
 	}
-	var env struct {
-		ClearUnreadInfo []object `json:"clearUnreadInfo"`
-	}
+	var env object
 	if err := json.Unmarshal(data, &env); err != nil {
 		return nil, err
 	}
-	if env.ClearUnreadInfo == nil {
+	// Conv.GetLastSeen already checked the envelope. An empty success can
+	// omit the list or provide null. Neither implies that a chat was read.
+	if len(env) == 0 {
+		return nil, nil
+	}
+	rawItems, ok := env["clearUnreadInfo"]
+	if !ok {
 		return nil, errors.New("missing clearUnreadInfo")
 	}
-	out := make([]unreadLastSeenInfo, 0, len(env.ClearUnreadInfo))
-	for _, row := range env.ClearUnreadInfo {
+	var items []object
+	if err := json.Unmarshal(rawItems, &items); err != nil {
+		return nil, err
+	}
+	out := make([]unreadLastSeenInfo, 0, len(items))
+	for _, row := range items {
 		kind, _ := parseFlexibleInt(row["type"])
 		scope, _ := parseFlexibleInt(row["sct"])
 		if kind == 2 && scope >= 1 && scope <= 3 {
@@ -490,8 +498,16 @@ func decodeUnreadLastSeen(raw json.RawMessage) ([]unreadLastSeenInfo, error) {
 // fetchUnreadLastSeen calls ConvService.GetLastSeen (CORE-0164) in Zalo PC batches
 // of up to 50 group and 50 direct IDs to hydrate cross-device clear-unread cursors.
 func fetchUnreadLastSeen(ctx context.Context, c *zalo.Client, threadIDs []model.ID) ([]unreadLastSeenInfo, error) {
+	items, _, err := fetchUnreadBatches(ctx, c, threadIDs)
+	return items, err
+}
+
+// Keep both unconsumed lists, including the batch that failed. A successful
+// batch can legitimately return no cursors, so rows alone cannot tell us
+// which IDs have already been checked.
+func fetchUnreadBatches(ctx context.Context, c *zalo.Client, threadIDs []model.ID) ([]unreadLastSeenInfo, []model.ID, error) {
 	if c == nil {
-		return nil, errors.New("zalo client unavailable")
+		return nil, nil, errors.New("zalo client unavailable")
 	}
 	var groupIDs, userIDs []string
 	seen := make(map[model.ID]bool, len(threadIDs))
@@ -509,7 +525,7 @@ func fetchUnreadLastSeen(ctx context.Context, c *zalo.Client, threadIDs []model.
 		}
 	}
 	if len(groupIDs) == 0 && len(userIDs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	const maxBatch = 50
 	var out []unreadLastSeenInfo
@@ -528,12 +544,19 @@ func fetchUnreadLastSeen(ctx context.Context, c *zalo.Client, threadIDs []model.
 			"group":  gSlice,
 			"oneone": uSlice,
 		})
-		if err != nil {
-			return out, err
+		var batch []unreadLastSeenInfo
+		if err == nil {
+			batch, err = decodeUnreadLastSeen(raw)
 		}
-		batch, err := decodeUnreadLastSeen(raw)
 		if err != nil {
-			return out, err
+			pending := make([]model.ID, 0, len(groupIDs)-gi+len(userIDs)-ui)
+			for _, id := range groupIDs[gi:] {
+				pending = append(pending, model.ID(id))
+			}
+			for _, id := range userIDs[ui:] {
+				pending = append(pending, model.ID("u"+id))
+			}
+			return out, pending, err
 		}
 		requested := make(map[model.ID]bool, len(gSlice)+len(uSlice))
 		for _, id := range gSlice {
@@ -549,7 +572,7 @@ func fetchUnreadLastSeen(ctx context.Context, c *zalo.Client, threadIDs []model.
 		}
 		gi, ui = gEnd, uEnd
 	}
-	return out, nil
+	return out, nil, nil
 }
 
 // applyLastSeen clears real incoming unread counts for threads whose latest
@@ -760,13 +783,17 @@ func markFolderRead(other bool) int {
 	return cleared
 }
 
+func (n *network) canReconcileUnread(r inbox.Row) bool {
+	return !r.MarkOnly && !r.Left && !r.Blocked && !r.IsE2EE && !r.LastE2EE && !r.IsOA && !isCloudOfMeThread(n.c, r.ID)
+}
+
 // Check recent incoming previews as well as saved badges. A failure to load
 // read cursors must never turn into "all read" or discard a valid preview.
 func (n *network) unreadReconcileIDs(rows []inbox.Row, order []int) []model.ID {
 	var ids, previews []model.ID
 	for _, i := range order {
 		r := rows[i]
-		if r.MarkOnly || r.Left || r.Blocked || r.IsE2EE || r.LastE2EE || r.IsOA || isCloudOfMeThread(n.c, r.ID) {
+		if !n.canReconcileUnread(r) {
 			continue
 		}
 		if r.Unread > 0 {
@@ -779,17 +806,5 @@ func (n *network) unreadReconcileIDs(rows []inbox.Row, order []int) []model.ID {
 }
 
 func (n *network) reconcileStoredUnread(s *inbox.Store) error {
-	rows, order, _ := s.Snapshot(nil, nil)
-	ids := n.unreadReconcileIDs(rows, order)
-	if len(ids) == 0 {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(n.ctx, 15*time.Second)
-	defer cancel()
-	// A later batch can fail after the server acknowledged earlier batches.
-	seen, err := fetchUnreadLastSeen(ctx, n.c, ids)
-	for _, item := range seen {
-		s.ReconcileLastSeen(item.ThreadID, item.LastMsgID.String())
-	}
-	return err
+	return n.lookupUnreadCursors(s, false)
 }

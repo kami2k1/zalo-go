@@ -68,7 +68,7 @@ type rpGeneralResult struct {
 	groupInfo    *model.GroupInfo
 	linkDetail   *model.GroupLink
 	pendingCnt   int
-	mutualCnt    int
+	mutualItems  []mutualGroupItem
 	mutualKnown  bool
 	cloudUsed    int64
 	hasCloud     bool
@@ -261,6 +261,7 @@ type rightPanelState struct {
 	linkDetail    *model.GroupLink
 	pendingCnt    int
 	mutualCnt     int
+	mutualSource  []mutualGroupItem
 	mutualKnown   bool
 	cloudUsed     int64
 	cloudHasData  bool
@@ -534,6 +535,7 @@ func resetRightPanel() {
 	rightPanel.linkDetail = nil
 	rightPanel.pendingCnt = 0
 	rightPanel.mutualCnt = 0
+	rightPanel.mutualSource = nil
 	rightPanel.mutualKnown = false
 	rightPanel.cloudUsed = 0
 	rightPanel.cloudHasData = false
@@ -965,7 +967,7 @@ func rightPanelPoll() bool {
 				}
 				rp.linkDetail = res.linkDetail
 				rp.pendingCnt = res.pendingCnt
-				rp.mutualCnt = res.mutualCnt
+				rp.mutualSource = res.mutualItems
 				rp.mutualKnown = res.mutualKnown
 				rp.cloudUsed = res.cloudUsed
 				rp.cloudHasData = res.hasCloud
@@ -1173,9 +1175,10 @@ func rightPanelPoll() bool {
 			rp.mutual.loading = false
 			if res.threadID == rp.threadID {
 				rp.mutual.loaded = true
+				rp.mutualSource = res.items
 				rp.mutual.items = res.items
 				rp.mutual.err = res.err
-				rp.mutualCnt = len(res.items)
+				rp.mutualCnt = len(rp.mutual.items)
 				rp.mutualKnown = res.err == ""
 				changed = true
 			}
@@ -1390,6 +1393,7 @@ func (rp *rightPanelState) loadGeneralAsync(slot int, row inbox.Row) {
 	if groups != nil {
 		pageCopy = slices.Clone(groups.page)
 	}
+	extras, showGroups := &online.peerExtras, rowShowsPeerGroups(row)
 	c := online.c
 	a := online.archive
 	ch := make(chan rpGeneralResult, 1)
@@ -1425,14 +1429,9 @@ func (rp *rightPanelState) loadGeneralAsync(slot int, row inbox.Row) {
 			if ld, err := c.Group.GetLinkDetail(ctx, tid); err == nil {
 				res.linkDetail = ld
 			}
-		} else if direct && !cloud && c != nil && c.Friend != nil {
-			uid := socialStripUserID(tid)
-			if socialNumericID(uid) && uid != c.SelfID() {
-				if raw, err := c.Friend.GetRelatedGroups(ctx, []model.ID{uid}); err == nil {
-					res.mutualCnt = len(parseMutualGroups(raw, uid, nil, nil))
-					res.mutualKnown = true
-				}
-			}
+		} else if direct && !cloud && showGroups {
+			list, err := extras.groups(ctx, c, socialStripUserID(tid))
+			res.mutualItems, res.mutualKnown = list, err == nil
 		}
 		ch <- res
 		wakeUI()
@@ -1906,14 +1905,14 @@ func (rp *rightPanelState) loadMutualAsync(slot int, row inbox.Row) {
 		return
 	}
 	uid := socialStripUserID(tid)
-	if !socialNumericID(uid) || uid == online.c.SelfID() {
+	if !rowShowsPeerGroups(row) || !socialNumericID(uid) {
 		rp.mutual.loaded = true
 		rp.mutual.loading = false
 		return
 	}
 	rp.mutual.loading = true
 	rp.mutual.err = ""
-	c := online.c
+	c, extras := online.c, &online.peerExtras
 	var rowsCopy []inbox.Row
 	var namesCopy []thread
 	if groups != nil {
@@ -1926,13 +1925,13 @@ func (rp *rightPanelState) loadMutualAsync(slot int, row inbox.Row) {
 	online.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 12*time.Second)
 		defer cancel()
-		raw, err := c.Friend.GetRelatedGroups(ctx, []model.ID{uid})
+		list, err := extras.groups(ctx, c, uid)
 		if err != nil {
 			ch <- rpMutualResult{threadID: tid, err: "Không tải được nhóm chung"}
 			wakeUI()
 			return
 		}
-		items := hydrateMutualGroupMetadata(parseMutualGroups(raw, uid, nil, nil), rowsCopy, namesCopy)
+		items := hydrateMutualGroupMetadata(list, rowsCopy, namesCopy)
 		ch <- rpMutualResult{threadID: tid, items: items}
 		wakeUI()
 	})
@@ -2259,8 +2258,14 @@ func libraryTilePreview(m inbox.Message, thumb string, size int) *tex {
 		return previews.displayPreview(thumb, side, true)
 	}
 	previews.bindSavedPhotoMessage(m, c)
-	links := [3]string{thumb, c.URL, c.HDURL}
-	if mediaURL(c.OriginalURL) && (!mediaURL(c.HDURL) || previews.isExhausted(c.HDURL)) {
+	defer previews.clearPhotoBinding()
+	links := [4]string{thumb, c.URL, c.HDURL}
+	if c.Type == model.MsgTypePhoto {
+		// PC media-store SmallFirst uses the actual thumbnail. The generic
+		// sidebar helper may have substituted the normal URL when it's absent.
+		// Keep HD in the cache search even if a larger decode failed.
+		links = [4]string{c.Thumbnail, c.HDURL, c.URL, c.OriginalURL}
+	} else if mediaURL(c.OriginalURL) && (!mediaURL(c.HDURL) || previews.isExhausted(c.HDURL)) {
 		links[2] = c.OriginalURL
 	}
 	return previews.squarePhotoTile(links, size, c.Width, c.Height)
@@ -2741,27 +2746,19 @@ func (rp *rightPanelState) drawGeneral(x, y, w, h, slot int, row inbox.Row) {
 			curY = rp.drawSimpleActionRow(x, curY, w, bodyY, bodyH, "icon-outline-reminder", "Danh sách nhắc hẹn", p.iconPrimary, p.fg, func(int, int) {
 				openRightPanelScreen(rpReminders)
 			})
-			commonLabel := "Nhóm chung"
-			openInvite := false
-			if rp.mutualKnown {
-				if rp.mutualCnt > 0 {
-					commonLabel = fmt.Sprintf("%d nhóm chung", rp.mutualCnt)
-				} else if row.Friend {
-					commonLabel = "Thêm vào nhóm"
-					openInvite = true
-				} else {
-					commonLabel = "0 nhóm chung"
+			if label, invite := rp.mutualAction(row); label != "" {
+				icon := "icon-outline-nhom-chung"
+				if invite {
+					icon = "icon-outline-add-to-group"
 				}
-			} else if groups != nil && groups.commonLabel != "" {
-				commonLabel = groups.commonLabel
+				curY = rp.drawSimpleActionRow(x, curY, w, bodyY, bodyH, icon, label, p.iconPrimary, p.fg, func(int, int) {
+					if invite {
+						openSocial("multiInvite", slot)
+					} else {
+						openRightPanelScreen(rpMutualGroups)
+					}
+				})
 			}
-			curY = rp.drawSimpleActionRow(x, curY, w, bodyY, bodyH, "icon-outline-nhom-chung", commonLabel, p.iconPrimary, p.fg, func(int, int) {
-				if openInvite {
-					openSocial("multiInvite", slot)
-				} else {
-					openRightPanelScreen(rpMutualGroups)
-				}
-			})
 		}
 	}
 
@@ -5326,6 +5323,30 @@ func (rp *rightPanelState) drawOwnerAdmin(x, y, w, h, slot int, row inbox.Row) {
 	rp.drawHeader(x, y, w, "Trưởng & phó nhóm", true, nil)
 }
 
+// Hidden membership must not reveal the group count or show an invite
+// action for a peer who already shares a hidden group.
+func (rp *rightPanelState) mutualAction(row inbox.Row) (string, bool) {
+	if !rp.mutualKnown || !rowShowsPeerGroups(row) {
+		return "", false
+	}
+	count := rp.mutualCnt
+	if rp.mutualSource != nil {
+		count = 0
+		for _, g := range rp.mutualSource {
+			if visiblePeerGroup(g.GroupID) {
+				count++
+			}
+		}
+	}
+	if count > 0 {
+		return fmt.Sprintf("%d nhóm chung", count), false
+	}
+	if row.Friend && len(rp.mutualSource) == 0 {
+		return "Thêm vào nhóm", true
+	}
+	return "", false
+}
+
 // --- View 8: rpMutualGroups (← Nhóm chung) ---
 
 func (rp *rightPanelState) drawMutualGroups(x, y, w, h, slot int, row inbox.Row) {
@@ -5344,6 +5365,9 @@ func (rp *rightPanelState) drawMutualGroups(x, y, w, h, slot int, row inbox.Row)
 	needle := searchFold(strings.TrimSpace(rp.search.query))
 	var shown []mutualGroupItem
 	for _, g := range rp.mutual.items {
+		if local == nil && !visiblePeerGroup(g.GroupID) {
+			continue
+		}
 		if needle == "" || strings.Contains(searchFold(g.Name), needle) {
 			shown = append(shown, g)
 		}
@@ -5362,7 +5386,7 @@ func (rp *rightPanelState) drawMutualGroups(x, y, w, h, slot int, row inbox.Row)
 		}
 		rpCenter(x+w/2, curY+44, pcFontBody, msg, p.sub, 0)
 		curY += 76
-		if needle == "" && row.Friend {
+		if needle == "" && row.Friend && len(rp.mutual.items) == 0 && rowShowsPeerGroups(row) {
 			curY = rp.drawFullWidthNeutralBtn(x, curY, w, bodyY, bodyH, "Thêm vào nhóm", func(int, int) {
 				openSocial("multiInvite", slot)
 			})
@@ -5388,11 +5412,11 @@ func (rp *rightPanelState) drawMutualGroups(x, y, w, h, slot int, row inbox.Row)
 				x: x + 1, y: curY, w: w - 1, h: rpMemberRowH,
 				hoverID: rhid, cursor: true,
 				onClick: func(int, int) {
-					if g.Slot >= 0 {
+					if local != nil && g.Slot >= 0 {
 						focusConversation(g.Slot)
-					} else {
-						showConversation(g.GroupID, g.Name, g.MemberCount, g.Avatar)
+						return
 					}
+					openRelatedGroup(g.GroupID, g.Name, g.MemberCount, g.Avatar)
 				},
 			})
 			curY += rpMemberRowH

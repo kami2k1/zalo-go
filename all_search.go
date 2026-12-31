@@ -827,6 +827,10 @@ func (d *sampleDB) globalSearch(q string, before int64) ([]searchHit, error) {
 	return out, rows.Err()
 }
 func (a *archive) around(ctx context.Context, id model.ID, mid string) (historyMatch, error) {
+	return a.aroundMessage(ctx, id, mid, true)
+}
+
+func (a *archive) aroundMessage(ctx context.Context, id model.ID, mid string, allowAlias bool) (historyMatch, error) {
 	if id == "" || mid == "" {
 		return historyMatch{}, sql.ErrNoRows
 	}
@@ -837,7 +841,7 @@ func (a *archive) around(ctx context.Context, id model.ID, mid string) (historyM
 	// including its tombstone. Only use a unique alias in this same chat.
 	var hidden int
 	err := a.reader().QueryRowContext(ctx, "SELECT body,hidden FROM history WHERE thread=? AND mid=?", tag, key).Scan(&enc, &hidden)
-	alias := errors.Is(err, sql.ErrNoRows)
+	alias := allowAlias && errors.Is(err, sql.ErrNoRows)
 	if alias {
 		rows, e := a.reader().QueryContext(ctx, "SELECT mid,body,hidden FROM history WHERE thread=? AND global_mid=? LIMIT 2", tag, key)
 		if e != nil {
@@ -941,7 +945,7 @@ func allResults(q string, before int64) {
 			if i < len(people) && people[i].name != "" {
 				title = people[i].name
 			}
-			d.add("outline-search", title+" · "+time.UnixMilli(hit.at).Format("15:04 02/01/06"), hit.excerpt, func() { jumpMessage(i, hit.thread, hit.mid, "") })
+			d.add("outline-search", title+" · "+time.UnixMilli(hit.at).Format("15:04 02/01/06"), hit.excerpt, func() { jumpSearchResult(i, hit.thread, hit.mid) })
 			shown++
 		}
 		if len(list) == globalPage {
@@ -1013,7 +1017,7 @@ func applyMessageJump(d *deskSheet, i int, id model.ID, r historyMatch) {
 		d.status = "Tin nhắn không còn trên máy"
 		return
 	}
-	if !r.prepareForDisplay(groups.store, i, time.Now().UnixMilli()) {
+	if !r.prepareForDisplay(groups.store, i, id, online.archive, time.Now().UnixMilli()) {
 		d.status = "Tin nhắn đã thu hồi"
 		return
 	}
@@ -1027,6 +1031,12 @@ func applyMessageJump(d *deskSheet, i int, id model.ID, r historyMatch) {
 		return
 	}
 	groups.page = r.page
+	if online.archive == nil {
+		groups.history = mergeHistory(groups.history, r.page)
+		if len(groups.history) > 2*historyWindow {
+			groups.history = slices.Clone(groups.history[:2*historyWindow])
+		}
+	}
 	groups.pageOffset = r.index
 	groups.noOlder = false
 	groups.detached = true
@@ -1034,35 +1044,137 @@ func applyMessageJump(d *deskSheet, i int, id model.ID, r historyMatch) {
 	groups.highlight(r.page[r.index].ID)
 }
 
+// Resolve both loaded windows together. A message may be present in both
+// windows. A tombstone in either copy wins, and only distinct IDs conflict.
+// An exact server ID takes precedence even when its alias appears first.
+type jumpLocation struct {
+	index             int
+	history, rejected bool
+}
+
+func resolveJumpLocation(id model.ID, mid string, page, history []inbox.Message, allowAlias bool) jumpLocation {
+	if mid == "" {
+		return jumpLocation{index: -1, rejected: true}
+	}
+	exact, alias := jumpLocation{index: -1}, jumpLocation{index: -1}
+	var aliasID string
+	now := time.Now().UnixMilli()
+	for source, list := range [2][]inbox.Message{page, history} {
+		for i := range list {
+			m := &list[i]
+			if m.ID == "" || m.ThreadID != "" && m.ThreadID != id.String() {
+				continue
+			}
+			var hit *jumpLocation
+			switch {
+			case m.ID == mid:
+				hit = &exact
+			case allowAlias && m.GlobalID == mid:
+				hit = &alias
+				if aliasID != "" && aliasID != m.ID {
+					alias.rejected = true
+				}
+				aliasID = m.ID
+			default:
+				continue
+			}
+			if hit.index < 0 {
+				hit.index, hit.history = i, source == 1
+			}
+			if !messageSearchable(*m, now) {
+				hit.rejected = true
+			}
+		}
+	}
+	if exact.index >= 0 {
+		return exact
+	}
+	return alias
+}
+
+func jumpLoadedMessage(slot int, id model.ID, mid string, allowAlias bool) bool {
+	if slot != selected || mid == "" {
+		return false
+	}
+	g := groups
+	hit := resolveJumpLocation(id, mid, g.page, g.history, allowAlias)
+	if hit.index < 0 {
+		return false
+	}
+	if hit.rejected {
+		notice("Tin nhắn không còn trên máy")
+		return true
+	}
+	page := g.page
+	if hit.history {
+		page = g.history
+	}
+	target := page[hit.index]
+	// Store updates can arrive before the next paint of the timeline.
+	if g.store != nil {
+		probe := []inbox.Message{target}
+		g.store.ApplyChanges(slot, probe)
+		if !messageSearchable(probe[0], time.Now().UnixMilli()) {
+			notice("Tin nhắn đã bị xóa hoặc thu hồi")
+			return true
+		}
+	}
+	if online != nil && online.archive != nil {
+		if b, ok := online.archive.deletion(id); ok && b.Covers(target.At, target.ID) {
+			notice("Tin nhắn đã bị xóa hoặc thu hồi")
+			return true
+		}
+	}
+	dismissSheet()
+	if hit.history {
+		r := historyMatch{page: slices.Clone(g.history), index: hit.index}
+		var a *archive
+		if online != nil {
+			a = online.archive
+		}
+		if !r.prepareForDisplay(g.store, slot, id, a, time.Now().UnixMilli()) {
+			notice("Tin nhắn đã bị xóa hoặc thu hồi")
+			return true
+		}
+		g.page, hit.index = r.page, r.index
+		g.detached = true
+		g.noOlder = false
+		g.cursors = nil
+	}
+	g.pageOffset = hit.index
+	g.highlight(target.ID)
+	return true
+}
+
 func jumpMessage(i int, id model.ID, mid, fallback string) {
+	jumpMessageSource(i, id, mid, fallback, true)
+}
+
+// Search rows already carry the server ID. Never substitute a different
+// message with a matching global ID or replay a stale result excerpt.
+func jumpSearchResult(i int, id model.ID, mid string) {
+	jumpMessageSource(i, id, mid, "", false)
+}
+
+func jumpMessageSource(i int, id model.ID, mid, fallback string, allowAlias bool) {
 	if !jumpTargetAvailable(i, id) {
 		notice("Hội thoại đã thay đổi")
 		return
 	}
-	if !chatAccess(id) {
+	if screenLock.open() || !chatAccess(id) {
 		notice("Mở khóa hội thoại trước khi xem tin nhắn")
 		return
 	}
-	if i == selected {
-		now := time.Now().UnixMilli()
-		for j, m := range groups.page {
-			if (m.ID == mid || m.GlobalID == mid) && mid != "" && messageSearchable(m, now) {
-				dismissSheet()
-				groups.pageOffset = j
-				groups.highlight(m.ID)
-				return
-			}
+	if mid == "" {
+		if fallback != "" {
+			confirm("Tin nhắn đã ghim", fallback, nil)
+		} else {
+			notice("Không tìm được tin nhắn trên máy")
 		}
-		for j, m := range groups.history {
-			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, now) {
-				dismissSheet()
-				groups.page = slices.Clone(groups.history)
-				groups.pageOffset = j
-				groups.detached = true
-				groups.highlight(m.ID)
-				return
-			}
-		}
+		return
+	}
+	if jumpLoadedMessage(i, id, mid, allowAlias) {
+		return
 	}
 	if local != nil {
 		var n int
@@ -1075,6 +1187,9 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 		if i != selected {
 			focusConversation(i)
 		}
+		if i != selected || !jumpTargetAvailable(i, id) || !chatAccess(id) {
+			return
+		}
 		groups.dbOffset = n / 64 * 64
 		groups.pageOffset = n % 64
 		groups.cursors = make([]int64, groups.dbOffset/64)
@@ -1082,7 +1197,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 		groups.highlight(mid)
 		return
 	}
-	if online == nil || online.archive == nil || mid == "" {
+	if online == nil || online.archive == nil {
 		if fallback != "" {
 			confirm("Tin nhắn đã ghim", fallback, nil)
 		} else {
@@ -1098,11 +1213,11 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 	if hiddenChat(id) {
 		d.hidden = true
 	}
-	canFetch := (!groups.rows[i].Direct && validID(model.ID(id.StripGroupPrefix())) || isCloudOfMeThread(online.c, id)) && !groups.rows[i].Left && validID(model.ID(mid))
+	canFetch := allowAlias && (!groups.rows[i].Direct && validID(model.ID(id.StripGroupPrefix())) || isCloudOfMeThread(online.c, id)) && !groups.rows[i].Left && validID(model.ID(mid))
 	store := groups.store
 	current := messageJumpGuard(d, i, id)
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
-		r, err := a.around(ctx, id, mid)
+		r, err := a.aroundMessage(ctx, id, mid, allowAlias)
 		if errors.Is(err, sql.ErrNoRows) && canFetch && store != nil && !store.Left(id) {
 			marker := []inbox.Message{{ID: mid}}
 			if e := a.redact(ctx, id, marker); e != nil {
@@ -1128,7 +1243,7 @@ func jumpMessage(i int, id model.ID, mid, fallback string) {
 							return func() { d.status = "Tin nhắn đã thu hồi" }, nil
 						}
 					}
-					r, err = a.around(ctx, id, mid)
+					r, err = a.aroundMessage(ctx, id, mid, allowAlias)
 				}
 			}
 		}
@@ -1382,11 +1497,14 @@ type globalSearchMsg struct {
 }
 
 type globalSearchAsyncResult struct {
-	query    string
-	gen      uint64
-	messages []globalSearchMsg
-	files    []searchFileHit
-	err      error
+	view      *groupView
+	store     *inbox.Store
+	filterSig string
+	query     string
+	gen       uint64
+	messages  []globalSearchMsg
+	files     []searchFileHit
+	err       error
 }
 
 type globalSearchHit struct {
@@ -1613,10 +1731,24 @@ func (gs *globalSearchState) filterHistoryResults() {
 		b, ok := online.archive.deletion(id)
 		return ok && b.Covers(at, mid)
 	}
-	gs.messages = slices.DeleteFunc(gs.messages, func(h globalSearchMsg) bool {
+	// Keep the stable thread identity when a directory update has only
+	// changed its row. A missing or hidden conversation remains excluded.
+	messages := gs.messages[:0]
+	for _, h := range gs.messages {
 		slot, ok := allowed[h.thread]
-		return !ok || slot != h.slot || deleted(h.thread, h.at, h.mid)
-	})
+		if !ok || deleted(h.thread, h.at, h.mid) {
+			continue
+		}
+		h.slot = slot
+		if slot < len(people) && people[slot].name != "" {
+			h.title = people[slot].name
+		} else if groups.rows[slot].Name != "" {
+			h.title = groups.rows[slot].Name
+		}
+		messages = append(messages, h)
+	}
+	clear(gs.messages[len(messages):])
+	gs.messages = messages
 	gs.files = slices.DeleteFunc(gs.files, func(h searchFileHit) bool {
 		_, ok := allowed[h.thread]
 		return !ok || deleted(h.thread, h.at, h.mid)
@@ -1857,6 +1989,7 @@ func (gs *globalSearchState) recompute(force bool) {
 		}
 		gs.asyncGen++
 		gen := gs.asyncGen
+		view, store := groups, groups.store
 		a := online.archive
 		ch := make(chan globalSearchAsyncResult, 1)
 		gs.asyncCh = ch
@@ -1894,6 +2027,7 @@ func (gs *globalSearchState) recompute(force bool) {
 				})
 			}
 			ch <- globalSearchAsyncResult{
+				view: view, store: store, filterSig: sig,
 				query:    trimmed,
 				gen:      gen,
 				messages: msgs,
@@ -1944,7 +2078,8 @@ func (gs *globalSearchState) poll() bool {
 	}
 	select {
 	case res := <-gs.asyncCh:
-		valid := res.gen == gs.asyncGen && gs.asyncOwner == online && res.query == strings.TrimSpace(query)
+		valid := res.gen == gs.asyncGen && gs.asyncOwner == online && res.query == strings.TrimSpace(query) &&
+			groups != nil && res.view == groups && res.store == groups.store && res.filterSig == gs.filterSig() && !screenLock.open() && online != nil && !online.closed.Load()
 		gs.stopLookup()
 		if !valid {
 			return false
@@ -1993,15 +2128,23 @@ func (gs *globalSearchState) openContact(c globalSearchContact) {
 }
 
 func (gs *globalSearchState) openMessage(m globalSearchMsg) {
-	if groups != nil && (m.slot < 0 || m.slot >= len(groups.rows) || groups.rows[m.slot].ID != m.thread || !searchableHistory(groups.rows[m.slot])) {
+	if screenLock.open() {
 		return
+	}
+	if groups != nil {
+		if m.slot < 0 || m.slot >= len(groups.rows) || groups.rows[m.slot].ID != m.thread {
+			m.slot = slotByThreadID(m.thread)
+		}
+		if m.slot < 0 || !searchableHistory(groups.rows[m.slot]) || !jumpTargetAvailable(m.slot, m.thread) {
+			return
+		}
 	}
 	if strings.TrimSpace(query) != "" {
 		desktopOS.recentSearch.recordLocalKeyword(query)
 	}
 	closeGlobalSearch()
 	if groups != nil && m.mid != "" {
-		jumpMessage(m.slot, m.thread, m.mid, m.excerpt)
+		jumpSearchResult(m.slot, m.thread, m.mid)
 	} else if m.slot >= 0 && m.slot < len(people) {
 		choose(m.slot)
 	}
@@ -2020,12 +2163,12 @@ func (gs *globalSearchState) openFile(f searchFileHit) {
 			}
 		}
 	}
-	if slot < 0 || f.mid == "" {
+	if slot < 0 || f.mid == "" || screenLock.open() || !jumpTargetAvailable(slot, f.thread) {
 		return
 	}
 	desktopOS.recentSearch.recordLocalKeyword(query)
 	closeGlobalSearch()
-	jumpMessage(slot, f.thread, f.mid, f.name)
+	jumpSearchResult(slot, f.thread, f.mid)
 	if isCompactLayout(W) {
 		compactShowChat = true
 	}

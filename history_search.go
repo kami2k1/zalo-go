@@ -130,12 +130,15 @@ type historyMatch struct {
 	err   error
 }
 type historySearch struct {
-	id     model.ID
-	query  string
-	folded string
-	dir    int
-	cancel context.CancelFunc
-	result chan historyMatch
+	view                 *groupView
+	store                *inbox.Store
+	sequence, membership uint64
+	id                   model.ID
+	query                string
+	folded               string
+	dir                  int
+	cancel               context.CancelFunc
+	result               chan historyMatch
 }
 
 func (n *network) cancelSearch() {
@@ -151,14 +154,20 @@ func messageSearchable(m inbox.Message, now int64) bool {
 
 // A delete can arrive while an archive read is in flight. Recheck the whole
 // page before displaying it, keeping the target attached to its message.
-func (r *historyMatch) prepareForDisplay(store *inbox.Store, slot int, now int64) bool {
+func (r *historyMatch) prepareForDisplay(store *inbox.Store, slot int, id model.ID, a *archive, now int64) bool {
 	if r.index < 0 || r.index >= len(r.page) {
 		return false
 	}
 	if store != nil {
 		store.ApplyChanges(slot, r.page)
 	}
-	if !messageSearchable(r.page[r.index], now) {
+	// Clearing a conversation is tracked by a boundary, not by individual
+	// tombstones. It can race a completed SQLite read waiting on SDL.
+	boundary, cleared := a.deletion(id)
+	removed := func(m *inbox.Message) bool {
+		return m.DeletedForMe || m.ThreadID != "" && m.ThreadID != id.String() || cleared && boundary.Covers(m.At, m.ID)
+	}
+	if removed(&r.page[r.index]) || !messageSearchable(r.page[r.index], now) {
 		return false
 	}
 	target := r.index
@@ -167,7 +176,7 @@ func (r *historyMatch) prepareForDisplay(store *inbox.Store, slot int, now int64
 		if i == target {
 			r.index = len(dst)
 		}
-		if !r.page[i].DeletedForMe {
+		if !removed(&r.page[i]) {
 			r.page[i].Expire(now)
 			dst = append(dst, r.page[i])
 		}
@@ -244,6 +253,9 @@ func (n *network) searchHistory(q string, dir int) {
 		return
 	}
 	id := g.rows[selected].ID
+	if !jumpTargetAvailable(selected, id) || screenLock.open() {
+		return
+	}
 	if !chatAccess(id) {
 		notice("Mở khóa hội thoại trước khi tìm kiếm")
 		return
@@ -297,12 +309,16 @@ func (n *network) searchHistory(q string, dir int) {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithTimeout(parent, historySearchTimeout)
-	req := &historySearch{id: id, query: findText, folded: q, dir: dir, cancel: cancel, result: make(chan historyMatch, 1)}
+	req := &historySearch{
+		id: id, query: findText, folded: q, dir: dir, cancel: cancel, result: make(chan historyMatch, 1),
+		view: g, store: g.store, sequence: n.sequence, membership: n.membership.generation(id),
+	}
 	n.search = req
 	archive := n.archive
 	n.wg.Go(func() {
 		defer cancel()
 		req.result <- archive.find(ctx, id, q, edge, dir)
+		wakeUI()
 	})
 }
 
@@ -311,14 +327,20 @@ func (n *network) pollSearch(id model.ID) bool {
 	if req == nil {
 		return false
 	}
-	if !searchInChat || findText != req.query || req.id != id || !chatAccess(id) || groups == nil || selected < 0 || selected >= len(groups.rows) || groups.rows[selected].ID != id {
+	if !searchInChat || findText != req.query || req.id != id || n != online || n.closed.Load() ||
+		groups == nil || groups != req.view || groups.store != req.store || req.sequence != n.sequence ||
+		!jumpTargetAvailable(selected, id) || req.membership != n.membership.generation(id) || screenLock.open() || !chatAccess(id) {
 		n.cancelSearch()
+		if n == online && inChatSearchState == inChatSearchSearching && inChatSearchThread == req.id && inChatSearchQuery == req.query {
+			resetInChatSearchState()
+		}
 		return true
 	}
 	select {
 	case r := <-req.result:
 		n.cancelSearch()
 		if r.err != nil {
+			resetInChatSearchState()
 			if errors.Is(r.err, context.DeadlineExceeded) {
 				notice("Tìm kiếm trong lịch sử đã quá thời gian")
 			} else if !errors.Is(r.err, context.Canceled) {
@@ -365,7 +387,7 @@ func (n *network) pollSearch(id model.ID) bool {
 			notice("Không tìm thấy tin nhắn")
 			return true
 		}
-		if !r.prepareForDisplay(groups.store, selected, now) {
+		if !r.prepareForDisplay(groups.store, selected, id, n.archive, now) {
 			markInChatSearchNoResult(id, req.query)
 			notice("Tin nhắn đã thu hồi")
 			return true

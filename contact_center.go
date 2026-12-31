@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +16,8 @@ import (
 
 	zalo "github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/model"
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 	"zalo-go/internal/inbox"
 )
 
@@ -525,14 +529,37 @@ type friendRequestEntry struct {
 	IsIncoming   bool
 	IsSent       bool
 	IsSuggestion bool
+	HasGreeting  bool // Only a non-empty recommInfo.message enables accept/reject on a suggestion.
 	Expired      bool
+}
+
+// JS subtraction with an absent key returns NaN, which Array.sort treats as a
+// tie. Do not move known values across a missing key or use a non-transitive
+// Go comparator. Within a run of missing sources PC still compares the names.
+func sortFriendCenterRuns(rows []friendRequestEntry, known func(friendRequestEntry) bool, compare func(a, b friendRequestEntry) int) {
+	for len(rows) > 1 {
+		end := 1
+		present := known(rows[0])
+		for end < len(rows) && known(rows[end]) == present {
+			end++
+		}
+		slices.SortStableFunc(rows[:end], compare)
+		rows = rows[end:]
+	}
 }
 
 func decodeRecommendations(raw json.RawMessage, selfID model.ID) (incoming []friendRequestEntry, suggestions []friendRequestEntry) {
 	self := normalizeUserID(selfID)
 	rows := objects(raw, "recommItems", "requests", "friendRequests", "friendReqs", "reqs", "requestList", "items", "list")
-	seenIncoming := make(map[model.ID]bool)
-	seenSuggest := make(map[model.ID]bool)
+	// PC builds one recommFrObj per UID before splitting requests from suggestions.
+	// Keep the first invitation or explicit message, otherwise use the latest item.
+	type recommendation struct {
+		data    object
+		msg     string
+		pending bool
+	}
+	byID := make(map[model.ID]recommendation, len(rows))
+	order := make([]model.ID, 0, len(rows))
 	for _, r := range rows {
 		data, msg, pending := recommendationData(r)
 		if data == nil {
@@ -542,6 +569,19 @@ func decodeRecommendations(raw json.RawMessage, selfID model.ID) (incoming []fri
 		if uid == "" || uid == self {
 			continue
 		}
+		if prev, exists := byID[uid]; exists {
+			if prev.pending || field(boardObject(prev.data["recommInfo"]), "message") != "" {
+				continue
+			}
+		} else {
+			order = append(order, uid)
+		}
+		byID[uid] = recommendation{data, msg, pending}
+	}
+	ordered := make([]friendRequestEntry, 0, len(order))
+	for _, uid := range order {
+		rec := byID[uid]
+		data, msg, pending := rec.data, rec.msg, rec.pending
 		name := strings.TrimSpace(field(data, "displayName", "display_name", "dName", "zaloName", "zalo_name", "name"))
 		avatar := field(data, "avatar", "avt")
 		if avatar != "" && !avatarURL(avatar) {
@@ -549,27 +589,29 @@ func decodeRecommendations(raw json.RawMessage, selfID model.ID) (incoming []fri
 		}
 		_, ts := friendRequestMessage(data)
 		recommTime := boardNumber(data, "recommTime", 0)
+		if t := cmp.Or(recommTime, boardNumber(data, "friendRequestFetchTime", 0)); t != 0 {
+			ts = t
+			if ts > 0 && ts < 1e11 {
+				ts *= 1000
+			}
+		}
 		expired := pending && recommTime == -1 && msg == ""
 		if expired {
 			msg = "Lời mời đã hết hạn"
 		}
-		var srcCode int
+		srcCode := int(boardNumber(data, "recommSrc", -1))
 		var srcName string
-		if info := boardObject(data["recommInfo"]); info != nil {
-			srcCode = int(boardNumber(info, "source", 0))
+		info := boardObject(data["recommInfo"])
+		if info != nil {
+			srcCode = int(boardNumber(info, "source", -1))
 			srcName = strings.TrimSpace(field(info, "sourceName", "description"))
-		}
-		if srcCode == 0 {
-			srcCode = int(boardNumber(data, "recommSrc", 0))
 		}
 		if srcName == "" {
 			srcName = strings.TrimSpace(field(data, "sourceName", "recommSrcName"))
 		}
 		mutual := int(boardNumber(data, "commonGroupCount", boardNumber(data, "numCommonGroups", boardNumber(data, "mutualGroups", 0))))
-		if mutual == 0 {
-			if info := boardObject(data["recommInfo"]); info != nil {
-				mutual = int(boardNumber(info, "commonGroupCount", boardNumber(info, "numCommonGroups", boardNumber(info, "mutualGroups", 0))))
-			}
+		if mutual == 0 && info != nil {
+			mutual = int(boardNumber(info, "commonGroupCount", boardNumber(info, "numCommonGroups", boardNumber(info, "mutualGroups", 0))))
 		}
 		if name != "" {
 			strangerDirectory.record(uid, name, avatar)
@@ -585,25 +627,38 @@ func decodeRecommendations(raw json.RawMessage, selfID model.ID) (incoming []fri
 			MutualGroups: mutual,
 			IsIncoming:   pending,
 			IsSuggestion: !pending,
+			HasGreeting:  field(info, "message") != "",
 			Expired:      expired,
 		}
 		if entry.DisplayName == "" {
 			entry.DisplayName = "Zalo · " + uid.String()
 		}
-		if pending {
-			if seenIncoming[uid] {
-				continue
+		ordered = append(ordered, entry)
+	}
+	// getListRecommendedFriend sorts the entire set. getModelV2 then sorts
+	// only incoming cards, preserving the source/name order when times tie.
+	if len(ordered) > 1 {
+		names := collate.New(language.Vietnamese)
+		sortFriendCenterRuns(ordered, func(e friendRequestEntry) bool { return e.SourceCode >= 0 }, func(a, b friendRequestEntry) int {
+			if a.SourceCode != b.SourceCode {
+				return cmp.Compare(a.SourceCode, b.SourceCode)
 			}
-			seenIncoming[uid] = true
+			return names.CompareString(a.DisplayName, b.DisplayName)
+		})
+	}
+	for _, entry := range ordered {
+		if src := boardNumber(byID[entry.UID].data, "friendSrc", 0); src > 0 {
+			entry.SourceCode = int(src)
+		}
+		if entry.IsIncoming {
 			incoming = append(incoming, entry)
 		} else {
-			if seenSuggest[uid] {
-				continue
-			}
-			seenSuggest[uid] = true
 			suggestions = append(suggestions, entry)
 		}
 	}
+	sortFriendCenterRuns(incoming, func(e friendRequestEntry) bool { return e.TimeMS != 0 }, func(a, b friendRequestEntry) int {
+		return cmp.Compare(b.TimeMS, a.TimeMS)
+	})
 	return incoming, suggestions
 }
 
@@ -678,7 +733,7 @@ func decodeSentRequests(raw json.RawMessage, selfID model.ID) []friendRequestEnt
 	return out
 }
 
-func acceptFriendRequest(ctx context.Context, c *zalo.Client, s *inbox.Store, uid model.ID, name, avatar string) error {
+func answerFriendRequest(ctx context.Context, c *zalo.Client, uid model.ID, accept bool) error {
 	if c == nil || c.Friend == nil {
 		return errors.New("friend service unavailable")
 	}
@@ -686,12 +741,25 @@ func acceptFriendRequest(ctx context.Context, c *zalo.Client, s *inbox.Store, ui
 	if uid == "" || uid == normalizeUserID(c.SelfID()) {
 		return errors.New("invalid user id")
 	}
-	if err := c.Friend.Accept(ctx, uid); err != nil {
+	if accept {
+		return c.Friend.Accept(ctx, uid)
+	}
+	return c.Friend.Reject(ctx, uid)
+}
+
+func acceptFriendRequest(ctx context.Context, c *zalo.Client, s *inbox.Store, uid model.ID, name, avatar string) error {
+	uid = normalizeUserID(uid)
+	if err := answerFriendRequest(ctx, c, uid, true); err != nil {
 		return err
 	}
-	if online != nil && online.friendRequests != nil {
+	if online != nil && online.c == c {
 		delete(online.friendRequests, uid)
 	}
+	recordAcceptedFriend(s, uid, name, avatar)
+	return nil
+}
+
+func recordAcceptedFriend(s *inbox.Store, uid model.ID, name, avatar string) {
 	realName := strings.TrimSpace(name)
 	if realName != "" {
 		contactAliases.recordRealName(uid, realName)
@@ -699,21 +767,14 @@ func acceptFriendRequest(ctx context.Context, c *zalo.Client, s *inbox.Store, ui
 	if s != nil {
 		s.DescribeFriend(uid, contactAliases.resolveName(uid, realName), avatar)
 	}
-	return nil
 }
 
 func rejectFriendRequest(ctx context.Context, c *zalo.Client, uid model.ID) error {
-	if c == nil || c.Friend == nil {
-		return errors.New("friend service unavailable")
-	}
 	uid = normalizeUserID(uid)
-	if uid == "" || uid == normalizeUserID(c.SelfID()) {
-		return errors.New("invalid user id")
-	}
-	if err := c.Friend.Reject(ctx, uid); err != nil {
+	if err := answerFriendRequest(ctx, c, uid, false); err != nil {
 		return err
 	}
-	if online != nil && online.friendRequests != nil {
+	if online != nil && online.c == c {
 		delete(online.friendRequests, uid)
 	}
 	return nil
@@ -1521,30 +1582,42 @@ type mutualGroupEntry struct {
 	Slot    int
 }
 
-// decodeRelatedGroups parses /api/friend/group/related in exact Zalo PC format
+// relatedGroupRows parses /api/friend/group/related in exact Zalo PC format
 // (`{"groupRelateds": {"<uid>": ["gid1", ...]}}`) as well as direct map/array
 // shapes. Direct user-prefixed IDs ("u...") are strictly rejected.
-func decodeRelatedGroups(raw json.RawMessage, peerUID model.ID) ([]mutualGroupEntry, bool) {
+func relatedGroupRows(raw json.RawMessage, peerUID model.ID) ([]mutualGroupEntry, bool) {
 	data := decodeObject(raw)
 	if len(data) == 0 {
 		return nil, false
 	}
 	peer := normalizeUserID(peerUID)
+	if peer == "" {
+		return nil, false
+	}
 	target := data
 	var root object
 	if json.Unmarshal(data, &root) == nil && root != nil {
-		if rel := boardObject(decodeObject(root["groupRelateds"])); rel != nil {
-			if peer != "" {
-				if v, ok := rel[peer.String()]; ok {
-					target = decodeObject(v)
-				} else {
-					// Peer explicitly absent from groupRelateds means 0 mutual groups.
-					return nil, true
-				}
+		switch {
+		case root["groupRelateds"] != nil || root["groupIdMap"] != nil:
+			sub := root["groupRelateds"]
+			if sub == nil {
+				sub = root["groupIdMap"]
 			}
-		} else if peer != "" && root[peer.String()] != nil {
+			rel := boardObject(decodeObject(sub))
+			if rel == nil {
+				return nil, false
+			}
+			v, ok := rel[peer.String()]
+			if !ok {
+				return []mutualGroupEntry{}, true
+			}
+			target = decodeObject(v)
+		case root[peer.String()] != nil:
 			target = decodeObject(root[peer.String()])
 		}
+	}
+	if len(target) == 0 || string(target) == "null" {
+		return nil, false
 	}
 	var rawItems []json.RawMessage
 	if json.Unmarshal(target, &rawItems) != nil {
@@ -1554,25 +1627,13 @@ func decodeRelatedGroups(raw json.RawMessage, peerUID model.ID) ([]mutualGroupEn
 		}
 		found := false
 		for _, k := range []string{"relatedGroups", "groupIds", "groups", "items", "list"} {
-			if v := wrap[k]; len(v) > 0 && json.Unmarshal(decodeObject(v), &rawItems) == nil {
+			if v := wrap[k]; len(v) > 0 && json.Unmarshal(decodeObject(v), &rawItems) == nil && rawItems != nil {
 				found = true
 				break
 			}
 		}
 		if !found {
 			return nil, false
-		}
-	}
-	// Index only genuine non-direct group rows to prevent UID/GroupID collisions.
-	knownGroups := make(map[model.ID]int)
-	if groups != nil {
-		for j, t := range groups.rows {
-			if t.Direct {
-				continue
-			}
-			if gid := normalizeGroupID(t.ID); gid != "" {
-				knownGroups[gid] = j
-			}
 		}
 	}
 	seen := make(map[model.ID]bool, len(rawItems))
@@ -1595,25 +1656,10 @@ func decodeRelatedGroups(raw json.RawMessage, peerUID model.ID) ([]mutualGroupEn
 				members = int(boardNumber(obj, "totalMember", 0))
 			}
 		}
-		if gid == "" || seen[gid] || hiddenChat(gid) {
+		if gid == "" || seen[gid] {
 			continue
 		}
 		seen[gid] = true
-		slot := -1
-		if j, ok := knownGroups[gid]; ok {
-			slot = j
-			if j < len(people) && people[j].name != "" {
-				name = people[j].name
-			}
-			if j < len(groups.rows) {
-				if avatar == "" {
-					avatar = groups.rows[j].Avatar
-				}
-				if members == 0 {
-					members = groups.rows[j].Members
-				}
-			}
-		}
 		if avatar != "" && !avatarURL(avatar) {
 			avatar = ""
 		}
@@ -1622,13 +1668,74 @@ func decodeRelatedGroups(raw json.RawMessage, peerUID model.ID) ([]mutualGroupEn
 			Name:    name,
 			Avatar:  avatar,
 			Members: members,
-			Slot:    slot,
+			Slot:    -1,
 		})
 	}
 	return out, true
 }
 
+// Capture the visible directory on SDL before starting a metadata read.
+// Network workers never inspect a newly selected account's timeline.
+type relatedDirectory struct {
+	hidden map[model.ID]bool
+	locked bool
+	groups map[model.ID]mutualGroupEntry
+}
+
+func captureRelatedDirectory() relatedDirectory {
+	d := relatedDirectory{groups: make(map[model.ID]mutualGroupEntry)}
+	if online != nil {
+		d.locked = online.hidden.state() != hiddenReady
+		d.hidden = maps.Clone(online.hidden.snapshot.Threads)
+	}
+	if groups != nil {
+		for i, r := range groups.rows {
+			gid := normalizeGroupID(r.ID)
+			if gid == "" || r.Direct {
+				continue
+			}
+			name := r.Name
+			if i < len(people) && people[i].name != "" {
+				name = people[i].name
+			}
+			d.groups[gid] = mutualGroupEntry{GroupID: gid, Slot: i, Name: name, Avatar: r.Avatar, Members: r.Members}
+		}
+	}
+	return d
+}
+
+func (d relatedDirectory) decode(raw json.RawMessage, uid model.ID) ([]mutualGroupEntry, bool) {
+	rows, ok := relatedGroupRows(raw, uid)
+	if !ok || d.locked {
+		return nil, false
+	}
+	visible := rows[:0]
+	for _, g := range rows {
+		if d.hidden[g.GroupID] {
+			continue
+		}
+		if m, ok := d.groups[g.GroupID]; ok {
+			g.Slot = m.Slot
+			if m.Name != "" {
+				g.Name = m.Name
+			}
+			if g.Avatar == "" && avatarURL(m.Avatar) {
+				g.Avatar = m.Avatar
+			}
+			if g.Members == 0 {
+				g.Members = m.Members
+			}
+		}
+		visible = append(visible, g)
+	}
+	return visible, true
+}
+
 func fetchMutualGroups(ctx context.Context, c *zalo.Client, peerUID model.ID) ([]mutualGroupEntry, error) {
+	return captureRelatedDirectory().fetch(ctx, c, peerUID)
+}
+
+func (d relatedDirectory) fetch(ctx context.Context, c *zalo.Client, peerUID model.ID) ([]mutualGroupEntry, error) {
 	if c == nil || c.Friend == nil {
 		return nil, errors.New("friend service unavailable")
 	}
@@ -1640,7 +1747,7 @@ func fetchMutualGroups(ctx context.Context, c *zalo.Client, peerUID model.ID) ([
 	if err != nil {
 		return nil, err
 	}
-	list, ok := decodeRelatedGroups(raw, peer)
+	list, ok := d.decode(raw, peer)
 	if !ok {
 		return nil, errors.New("invalid related groups response")
 	}
@@ -1763,13 +1870,14 @@ func openMutualGroupsByUID(peerUID model.ID, peerName string, page int, back fun
 	}
 	d := newSheet(title, back)
 	d.hint, d.search = "Tìm nhóm chung", true
+	view := captureRelatedDirectory()
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
-		list, err := fetchMutualGroups(ctx, c, uid)
+		list, err := view.fetch(ctx, c, uid)
 		if err != nil {
 			return nil, err
 		}
 		return func() {
-			renderMutualGroupsPage(peerName, list, page, back)
+			renderMutualGroupsPage(peerName, slices.DeleteFunc(list, func(g mutualGroupEntry) bool { return hiddenChat(g.GroupID) }), page, back)
 		}, nil
 	})
 }
@@ -1800,12 +1908,7 @@ func renderMutualGroupsPage(peerName string, all []mutualGroupEntry, page int, b
 			icon:   "icon-outline-member",
 			pick: func() {
 				dismissSheet()
-				if entry.Slot >= 0 && groups != nil && entry.Slot < len(groups.rows) && !groups.rows[entry.Slot].Direct {
-					focusConversation(entry.Slot)
-					return
-				}
-				// Always open with pure group ID (never "u"-prefixed!).
-				showConversation(entry.GroupID, entry.Name, entry.Members, entry.Avatar)
+				openRelatedGroup(entry.GroupID, entry.Name, entry.Members, entry.Avatar)
 			},
 		})
 	}
@@ -1817,6 +1920,24 @@ func renderMutualGroupsPage(peerName string, all []mutualGroupEntry, page int, b
 	if len(all) == 0 {
 		d.status = "Không có nhóm chung"
 	}
+}
+
+// A directory refresh can reassign a slot while the results are open.
+func openRelatedGroup(id model.ID, name string, members int, avatar string) {
+	gid := normalizeGroupID(id)
+	if groups == nil || gid == "" || hiddenChat(gid) || online != nil && online.closed.Load() {
+		return
+	}
+	for i, r := range groups.rows {
+		if r.Direct || normalizeGroupID(r.ID) != gid {
+			continue
+		}
+		if !r.Left && !r.Removed {
+			focusConversation(i)
+		}
+		return
+	}
+	showConversation(gid, name, members, avatar)
 }
 
 // --- Alias / Tên gợi nhớ UI (F-065) ---
@@ -2584,6 +2705,7 @@ type contactCenterPanel struct {
 	incoming         []friendRequestEntry
 	sent             []friendRequestEntry
 	suggestions      []friendRequestEntry
+	related          *friendCenterGroups
 	groupInvites     []groupInviteEntry
 	groupInvsHasMore bool
 	groupInvsLastID  string
@@ -2636,22 +2758,36 @@ func friendSourceLabel(code int, raw string) string {
 		return s
 	}
 	switch code {
-	case 100:
-		return "Từ số điện thoại"
-	case 101:
-		return "Từ mã QR"
-	case 102:
-		return "Từ nhóm chung"
-	case 103:
-		return "Từ danh bạ"
-	case 104:
-		return "Có thể bạn quen"
-	case 105:
+	case 21, 31:
+		return "Từ nhóm trò chuyện"
+	case 32:
 		return "Từ danh thiếp"
-	case 106:
+	case 40, 41, 85, 91, 93, 94:
+		return "Từ số điện thoại"
+	case 42:
+		return "Từ Zing Me"
+	case 43:
+		return "Từ Facebook"
+	case 44:
+		return "Từ Google"
+	case 80:
+		return "Từ tìm quanh đây"
+	case 83:
+		return "Từ quét bạn ở gần"
+	case 84:
+		return "Từ phòng cùng Wi-Fi"
+	case 86, 92:
 		return "Từ username"
+	case 90:
+		return "Từ gợi ý kết bạn"
+	case 95:
+		return "Bạn đồng nghiệp"
+	case 96:
+		return "Có thể bạn quen"
+	case 342:
+		return "Từ Kết Đôi"
 	default:
-		return ""
+		return "Muốn kết bạn"
 	}
 }
 
@@ -2966,8 +3102,9 @@ func (p *contactCenterPanel) loadRequestsAsync(markRead bool) {
 	p.reqsLoading = true
 	p.mu.Unlock()
 
-	c := online.c
-	baseCtx := online.ctx
+	n := online
+	c, baseCtx := n.c, n.ctx
+	self := c.SelfID()
 	go func() {
 		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
 		incoming, sent, suggestions, err := fetchFriendCenterLists(ctx, c, markRead)
@@ -2976,7 +3113,7 @@ func (p *contactCenterPanel) loadRequestsAsync(markRead bool) {
 			p.mu.Lock()
 			p.reqsLoading = false
 			p.mu.Unlock()
-			if err != nil {
+			if err != nil || online != n || n.closed.Load() || baseCtx.Err() != nil || n.c != c || c.SelfID() != self {
 				return
 			}
 			p.reqsLoaded = true
@@ -2984,11 +3121,164 @@ func (p *contactCenterPanel) loadRequestsAsync(markRead bool) {
 			p.incoming = incoming
 			p.sent = sent
 			p.suggestions = suggestions
+			p.loadFriendCenterGroups(n)
 			if markRead {
 				p.lastReadTabTS.Store(time.Now().UnixMilli())
 			}
 		})
 	}()
+}
+
+// The request and suggestion cards share a single optional lookup. A missing
+// response must not look like a successful lookup with zero groups.
+type friendCenterGroups struct {
+	session context.Context
+	self    model.ID
+	cancel  context.CancelFunc
+	byUID   map[model.ID][]model.ID
+}
+
+func (p *contactCenterPanel) friendCenterIDs(self model.ID) []model.ID {
+	ids := make([]model.ID, 0, len(p.incoming)+len(p.suggestions))
+	seen := make(map[model.ID]bool, cap(ids))
+	for _, list := range [][]friendRequestEntry{p.incoming, p.suggestions} {
+		for _, item := range list {
+			uid := normalizeUserID(item.UID)
+			if uid != "" && uid != self && !seen[uid] {
+				seen[uid] = true
+				ids = append(ids, uid)
+			}
+		}
+	}
+	return ids
+}
+
+func decodeFriendCenterGroups(raw json.RawMessage, uids []model.ID) map[model.ID][]model.ID {
+	root := boardObject(decodeObject(raw))
+	related := boardObject(decodeObject(root["groupRelateds"]))
+	if related == nil {
+		return nil
+	}
+	out := make(map[model.ID][]model.ID, len(related))
+	for _, uid := range uids {
+		b, ok := related[uid.String()]
+		if !ok {
+			continue // No entry means zero on the card, without replacing a cached profile.
+		}
+		if string(b) == "null" {
+			out[uid] = []model.ID{}
+			continue
+		}
+		rows, ok := relatedGroupRows(b, uid)
+		if !ok {
+			return nil
+		}
+		ids := make([]model.ID, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.GroupID)
+		}
+		out[uid] = ids
+	}
+	return out
+}
+
+func (p *contactCenterPanel) loadFriendCenterGroups(n *network) {
+	if p.related != nil && p.related.cancel != nil {
+		p.related.cancel()
+	}
+	p.related = nil
+	if p.section != contactSectionFriendReqs || n == nil || n != online || n.ctx == nil || n.ctx.Err() != nil ||
+		n.closed.Load() || n.c == nil || n.c.Friend == nil || !n.c.ChatDisplayConfig().CommonGroupsFriendList {
+		return
+	}
+	c := n.c
+	self := c.SelfID()
+	ids := p.friendCenterIDs(self)
+	if len(ids) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(n.ctx, 10*time.Second)
+	batch := &friendCenterGroups{session: n.ctx, self: self, cancel: cancel}
+	p.related = batch
+	go func() {
+		defer cancel()
+		raw, err := c.Friend.GetRelatedGroups(ctx, ids)
+		var byUID map[model.ID][]model.ID
+		if err == nil && ctx.Err() == nil {
+			byUID = decodeFriendCenterGroups(raw, ids)
+		}
+		p.postUI(func() {
+			if p.related != batch || online != n || n.closed.Load() || batch.session.Err() != nil ||
+				n.c != c || c.SelfID() != self || !c.ChatDisplayConfig().CommonGroupsFriendList {
+				return
+			}
+			batch.cancel = nil
+			batch.byUID = byUID
+			if byUID != nil {
+				n.refreshPeerGroups(byUID)
+			}
+		})
+	}()
+}
+
+func (b *friendCenterGroups) ready() bool {
+	return b != nil && b.byUID != nil && b.session.Err() == nil && online != nil && online.ctx == b.session &&
+		!online.closed.Load() && online.c != nil && online.c.SelfID() == b.self &&
+		online.c.ChatDisplayConfig().CommonGroupsFriendList && online.hidden.state() == hiddenReady
+}
+
+func (b *friendCenterGroups) label(uid model.ID) (string, bool) {
+	count := 0
+	for _, gid := range b.byUID[uid] {
+		if !hiddenChat(gid) {
+			count++
+		}
+	}
+	if count == 0 {
+		return "Chưa có nhóm chung", false
+	}
+	return fmt.Sprintf("%d nhóm chung", count), true
+}
+
+func (p *contactCenterPanel) openFriendCenterGroups(batch *friendCenterGroups, entry friendRequestEntry) {
+	if p.related != batch || !batch.ready() || social != nil || !entry.IsSuggestion || hiddenChat("u"+entry.UID) {
+		return
+	}
+	var items []mutualGroupItem
+	for _, gid := range batch.byUID[entry.UID] {
+		if !hiddenChat(gid) {
+			items = append(items, mutualGroupItem{GroupID: gid, Name: "Nhóm " + gid.String(), Slot: -1})
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	if groups != nil {
+		items = hydrateMutualGroupMetadata(items, groups.rows, people)
+	}
+	closeMenu()
+	social = &socialDialog{
+		mode: "mutualGroups", field: "search", slot: -1, target: entry.UID, targetName: entry.DisplayName,
+		profile:      &profileRecord{UID: entry.UID, DisplayName: entry.DisplayName, Avatar: entry.Avatar},
+		mutualLoaded: true, mutualGroups: items, picked: map[model.ID]bool{}, editGender: -1, avatarSelected: -1,
+	}
+	social.syncMutualChoices()
+}
+
+// PC includes hidden peers in the metadata request but filters them out of
+// MULTI_ITEM. Keep the original list intact for later visibility changes.
+func (p *contactCenterPanel) visibleSuggestions() []friendRequestEntry {
+	if online == nil {
+		return p.suggestions
+	}
+	if online.hidden.state() != hiddenReady {
+		return nil
+	}
+	hidden := func(e friendRequestEntry) bool { return hiddenChat("u" + e.UID) }
+	if len(online.hidden.snapshot.Threads) > 0 && slices.ContainsFunc(p.suggestions, hidden) {
+		return slices.DeleteFunc(slices.Clone(p.suggestions), hidden)
+	}
+	return p.suggestions
 }
 
 // PC starts at page zero. The continuation uses the number of displayed
@@ -4266,60 +4556,97 @@ func (p *contactCenterPanel) removeGroupInviteID(gid model.ID) {
 }
 
 func (p *contactCenterPanel) inlineAcceptFriend(entry friendRequestEntry) {
-	if online == nil || online.c == nil || online.ctx == nil {
-		p.removeIncomingUID(entry.UID)
-		if groups != nil && groups.store != nil {
-			groups.store.DescribeFriend(entry.UID, entry.DisplayName, entry.Avatar)
-			groups.refresh()
-		}
-		notice("Đã đồng ý kết bạn với " + entry.DisplayName)
-		return
-	}
-	c, baseCtx := online.c, online.ctx
-	var st *inbox.Store
-	if groups != nil {
-		st = groups.store
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(baseCtx, 12*time.Second)
-		err := acceptFriendRequest(ctx, c, st, entry.UID, entry.DisplayName, entry.Avatar)
-		cancel()
-		p.postUI(func() {
-			if err != nil {
-				notice("Không thể đồng ý lời mời kết bạn")
-				return
-			}
-			p.removeIncomingUID(entry.UID)
-			if groups != nil {
-				groups.refresh()
-			}
-			notice("Đã trở thành bạn bè với " + entry.DisplayName)
-		})
-	}()
+	p.answerCard(entry, true)
 }
 
 func (p *contactCenterPanel) inlineRejectFriend(entry friendRequestEntry) {
+	n := online
 	confirm("Từ chối lời mời", "Bạn có chắc muốn từ chối lời mời kết bạn từ "+entry.DisplayName+"?", func() {
-		if online == nil || online.c == nil || online.ctx == nil {
-			p.removeIncomingUID(entry.UID)
+		if n == online {
+			p.answerCard(entry, false)
+		}
+	})
+}
+
+// Only a verified, visible direct conversation can replace the invitation
+// action with Chat. A stranger may also have an existing conversation.
+func friendCenterChatSlot(uid model.ID) int {
+	slot := slotByThreadID("u" + uid)
+	if slot < 0 || slot >= len(people) {
+		return -1
+	}
+	row := groups.rows[slot]
+	if !row.Direct || !row.Friend || row.Left || row.Removed || hiddenChat(row.ID) || contactRelations.isBlocked(uid) {
+		return -1
+	}
+	return slot
+}
+
+func (p *contactCenterPanel) openFriendCenterChat(uid model.ID) bool {
+	slot := friendCenterChatSlot(uid)
+	if slot < 0 {
+		return false
+	}
+	p.close()
+	focusConversation(slot)
+	if isCompactLayout(W) {
+		compactShowChat = true
+	}
+	return true
+}
+
+func (p *contactCenterPanel) answerCard(entry friendRequestEntry, accept bool) {
+	n := online
+	active := p.section == contactSectionFriendReqs && currentNavTab() == TabContacts
+	apply := func() {
+		p.removeIncomingUID(entry.UID)
+		p.removeSuggestionUID(entry.UID)
+		if n != nil {
+			delete(n.friendRequests, entry.UID)
+		}
+		if !accept {
 			notice("Đã từ chối lời mời kết bạn")
 			return
 		}
-		c, baseCtx := online.c, online.ctx
-		go func() {
-			ctx, cancel := context.WithTimeout(baseCtx, 12*time.Second)
-			err := rejectFriendRequest(ctx, c, entry.UID)
-			cancel()
-			p.postUI(func() {
-				if err != nil {
+		if groups != nil && groups.store != nil {
+			recordAcceptedFriend(groups.store, entry.UID, entry.DisplayName, entry.Avatar)
+			groups.refresh()
+		}
+		// The renderer selects the new conversation on success. Never navigate
+		// away from a different page while a delayed request is completing.
+		if active && p.section == contactSectionFriendReqs && currentNavTab() == TabContacts &&
+			sheet == nil && social == nil && modalTitle == "" && p.openFriendCenterChat(entry.UID) {
+			return
+		}
+		notice("Đã trở thành bạn bè với " + entry.DisplayName)
+	}
+	if n == nil || n.c == nil || n.ctx == nil {
+		apply()
+		return
+	}
+	c, baseCtx := n.c, n.ctx
+	if n.closed.Load() || baseCtx.Err() != nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(baseCtx, 12*time.Second)
+		err := answerFriendRequest(ctx, c, entry.UID, accept)
+		cancel()
+		p.postUI(func() {
+			if n != online || n.c != c || baseCtx.Err() != nil || n.closed.Load() {
+				return
+			}
+			if err != nil {
+				if accept {
+					notice("Không thể đồng ý lời mời kết bạn")
+				} else {
 					notice("Không thể từ chối lời mời kết bạn")
-					return
 				}
-				p.removeIncomingUID(entry.UID)
-				notice("Đã từ chối lời mời kết bạn")
-			})
-		}()
-	})
+				return
+			}
+			apply()
+		})
+	}()
 }
 
 func (p *contactCenterPanel) inlineUndoSentFriend(entry friendRequestEntry) {
@@ -4403,7 +4730,12 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 		totalH += emptyH
 	}
 
-	drawCardBase := func(cx, cy, cardW, cardH int, entry friendRequestEntry, subtitle, subHoverKey string, onSubClick func(), onChat func()) {
+	batch := p.related
+	relatedH := 0
+	if batch.ready() {
+		relatedH = 20
+	}
+	drawCardBase := func(cx, cy, cardW, cardH int, entry friendRequestEntry, subtitle string, onChat func()) {
 		cardHK := fmt.Sprintf("req-card:%s", entry.UID)
 		chatHK := fmt.Sprintf("req-chat:%s", entry.UID)
 		box(cx, cy, cardW, cardH, 6, pal.bg)
@@ -4417,24 +4749,32 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 		textMaxW := max(40, cardW-(textX-cx)-44)
 		str(textX, cy+29, pcFont16, trim(entry.DisplayName, textMaxW, pcFont16, 1), pal.fg, 1)
 		if subtitle != "" {
-			subCol := pal.sub
-			if subHoverKey != "" && p.hoverKey == subHoverKey {
-				subCol = pal.accent
-			}
-			subStr := trim(subtitle, textMaxW, pcFont13, 0)
-			str(textX, cy+51, pcFont13, subStr, subCol, 0)
-			if subHoverKey != "" && onSubClick != nil {
-				sw := width(subStr, pcFont13, 0)
-				if p.hoverKey == subHoverKey {
-					fill(textX, cy+59, sw, 1, pal.accent)
-				}
-				p.addHitClipped(textX, cy+41, sw+4, 20, y, y+h, subHoverKey, func(_ bool) { onSubClick() })
-			}
+			str(textX, cy+51, pcFont13, trim(subtitle, textMaxW, pcFont13, 0), pal.sub, 0)
 		}
 		// Click card body -> Peer Profile modal (registered before buttons/chat icon)
 		p.addHitClipped(cx, cy, cardW, cardH, y, y+h, cardHK, func(_ bool) {
 			p.openEntryProfile(entry)
 		})
+		// Only MULTI_ITEM shows this link. The entire recommendation set,
+		// including requests, is used to refresh existing profile caches.
+		// Register the link last so it wins over the card in reverse hit tests.
+		if relatedH > 0 && entry.IsSuggestion {
+			label, clickable := batch.label(entry.UID)
+			label = trim(label, max(40, cardW-(textX-cx)-12), pcFont13, 0)
+			key := "sug-mut:" + entry.UID.String()
+			col := pal.sub
+			if clickable {
+				sw := width(label, pcFont13, 0)
+				if p.hoverKey == key {
+					col = pal.accent
+					fill(textX, cy+79, sw, 1, col)
+				}
+				p.addHitClipped(textX, cy+61, sw+4, relatedH, y, y+h, key, func(_ bool) {
+					p.openFriendCenterGroups(batch, entry)
+				})
+			}
+			str(textX, cy+71, pcFont13, label, col, 0)
+		}
 		// Top-right circular go-to-chat icon (icon-outline-go-to-chat)
 		if onChat != nil {
 			chatX, chatY := cx+cardW-42, cy+12
@@ -4473,7 +4813,7 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 						sub = src
 					}
 				}
-				drawCardBase(cx, ry, cardW, contactReceivedCardH, entry, sub, "", nil, func() {
+				drawCardBase(cx, ry, cardW, contactReceivedCardH, entry, sub, func() {
 					p.close()
 					dismissSheet()
 					openDirectChat(entry.UID, entry.DisplayName, entry.Avatar, false)
@@ -4484,7 +4824,7 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 				strokeBox(msgX, msgY, msgW, msgH, 4, pal.borderSubtle)
 				if entry.Expired {
 					str(msgX+10, msgY+msgH/2, pcFont14, trim("Lời chào đã hết hạn", msgW-20, pcFont14, 3), pal.soft, 3)
-				} else {
+				} else if !hiddenChat("u" + entry.UID) {
 					msg := strings.TrimSpace(entry.Message)
 					if msg == "" {
 						msg = fmt.Sprintf("Xin chào, mình là %s. Kết bạn với mình nhé!", entry.DisplayName)
@@ -4551,7 +4891,7 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 				if entry.TimeMS > 0 {
 					sub = time.UnixMilli(entry.TimeMS).Format("02/01")
 				}
-				drawCardBase(cx, ry, cardW, contactSentCardH, entry, sub, "", nil, func() {
+				drawCardBase(cx, ry, cardW, contactSentCardH, entry, sub, func() {
 					p.close()
 					dismissSheet()
 					openDirectChat(entry.UID, entry.DisplayName, entry.Avatar, false)
@@ -4594,9 +4934,9 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 	}
 
 	// Section 3: Gợi ý kết bạn (N) — collapsible header w/ rotating chevron
-	if len(p.suggestions) > 0 {
+	if suggestions := p.visibleSuggestions(); len(suggestions) > 0 {
 		if cy+contactTitleRowH >= y && cy <= y+h {
-			title := fmt.Sprintf("Gợi ý kết bạn (%d)", len(p.suggestions))
+			title := fmt.Sprintf("Gợi ý kết bạn (%d)", len(suggestions))
 			tw := width(title, pcFontBody, 1)
 			str(innerX, cy+contactTitleRowH/2, pcFontBody, title, pal.fg, 1)
 			chev := "Chevron_Down_24_Line"
@@ -4612,31 +4952,56 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 		totalH += contactTitleRowH
 
 		if !p.suggestCollapsed {
-			rows := (len(p.suggestions) + cols - 1) / cols
-			for i, item := range p.suggestions {
-				entry := item
-				col := i % cols
-				row := i / cols
-				cx := innerX + col*(cardW+contactCardGap)
-				ry := cy + row*(contactSuggestCardH+contactCardGap)
-				if ry+contactSuggestCardH >= y && ry <= y+h {
+			for row := range slices.Chunk(suggestions, cols) {
+				cardH := contactSuggestCardH + relatedH
+				if slices.ContainsFunc(row, func(e friendRequestEntry) bool { return e.HasGreeting }) {
+					cardH += 26
+				}
+				ry := cy
+				cy += cardH + contactCardGap
+				totalH += cardH + contactCardGap
+				if ry+cardH < y || ry > y+h {
+					continue
+				}
+				for col, entry := range row {
+					cx := innerX + col*(cardW+contactCardGap)
 					sub := friendSourceLabel(entry.SourceCode, entry.SourceName)
-					subHK := ""
-					var onSub func()
-					if entry.MutualGroups > 0 {
-						sub = fmt.Sprintf("%d nhóm chung", entry.MutualGroups)
-						subHK = fmt.Sprintf("sug-mut:%s", entry.UID)
-						onSub = func() {
-							openMutualGroupsByUID(entry.UID, entry.DisplayName, 0, nil)
-						}
-					} else if sub == "" && entry.Message != "" {
-						sub = entry.Message
-					} else if sub == "" {
-						sub = "Có thể bạn quen"
-					}
-					drawCardBase(cx, ry, cardW, contactSuggestCardH, entry, sub, subHK, onSub, nil)
+					drawCardBase(cx, ry, cardW, cardH, entry, sub, nil)
 					btnW := max(60, (cardW-40)/2)
-					btnY := ry + contactSuggestCardH - 40
+					btnY := ry + cardH - 40
+					if entry.HasGreeting {
+						// PC keeps these entries in the suggestion grid but renders
+						// the invitation actions and the sender's own message.
+						center(cx+cardW/2, btnY-15, pcFont14, trim("“"+entry.Message+"”", cardW-32, pcFont14, 0), pal.sub, 0)
+						reject := "sug-rej:" + entry.UID.String()
+						rejectX, rejectY := cx+cardW-38, ry+8
+						if p.hoverKey == reject {
+							circle(rejectX, rejectY, 30, pal.hover)
+						}
+						ico("Close_24_Line", rejectX+15, rejectY+15, 16, pal.sub)
+						p.addHitClipped(rejectX, rejectY, 30, 30, y, y+h, reject, func(_ bool) { p.inlineRejectFriend(entry) })
+					}
+					if entry.HasGreeting || friendCenterChatSlot(entry.UID) >= 0 {
+						btnX := cx + (cardW-btnW)/2
+						key, label := "sug-chat:"+entry.UID.String(), "Nhắn tin"
+						if entry.HasGreeting {
+							key, label = "sug-acc:"+entry.UID.String(), "Đồng ý"
+						}
+						bg := pal.btnTonal
+						if p.hoverKey == key {
+							bg = pal.btnTonalHover
+						}
+						box(btnX, btnY, btnW, 32, 4, bg)
+						center(btnX+btnW/2, btnY+16, pcFont14, label, pal.btnTonalFG, 1)
+						p.addHitClipped(btnX, btnY, btnW, 32, y, y+h, key, func(_ bool) {
+							if entry.HasGreeting {
+								p.inlineAcceptFriend(entry)
+							} else {
+								p.openFriendCenterChat(entry.UID)
+							}
+						})
+						continue
+					}
 					disHK := fmt.Sprintf("sug-dis:%s", entry.UID)
 					addHK := fmt.Sprintf("sug-add:%s", entry.UID)
 					disBg := pal.tile
@@ -4659,9 +5024,7 @@ func (p *contactCenterPanel) drawFriendRequestsPage(x, y, w, h int) {
 					})
 				}
 			}
-			secH := rows*(contactSuggestCardH+contactCardGap) + 16
-			cy += secH
-			totalH += secH
+			totalH += 16
 		}
 	}
 

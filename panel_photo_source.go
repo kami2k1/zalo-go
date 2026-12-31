@@ -89,7 +89,7 @@ func (s *panelPhotoSource) neighbors(current photoEntry) ([]photoEntry, int) {
 		s.entries, _ = collectPhotoEntries(page, photoEntry{})
 	}
 	for i, e := range s.entries {
-		if e.message.GlobalMsgID() == current.message.GlobalMsgID() && e.itemIndex == current.itemIndex && e.primaryKey() == current.primaryKey() {
+		if current.sameSelection(e) {
 			return s.entries, i
 		}
 	}

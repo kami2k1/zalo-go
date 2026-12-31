@@ -343,6 +343,7 @@ type journalRecord struct {
 	off, prev, expires           int64
 	payload                      int
 	expired, skipUnread          bool
+	evicted                      bool
 	status                       DeliveryStatus
 }
 
@@ -350,7 +351,7 @@ func (j *journal) nextRecord(slot int, off int64) (journalRecord, error) {
 	le := binary.LittleEndian
 	for off >= 0 {
 		if off < j.end-j.limit || off >= j.end {
-			return journalRecord{}, nil
+			return journalRecord{evicted: off < j.end-j.limit}, nil
 		}
 		pos := off % j.limit
 		if pos >= int64(len(j.buf)) {
@@ -472,20 +473,25 @@ func (r journalRecord) message() Message {
 }
 
 func (j *journal) page(slot int, off int64, limit int) ([]Message, int64, error) {
+	page, next, _, err := j.pageBoundary(slot, off, limit)
+	return page, next, err
+}
+
+func (j *journal) pageBoundary(slot int, off int64, limit int) ([]Message, int64, bool, error) {
 	a := make([]Message, 0, limit)
 	for len(a) < limit && off >= 0 {
 		r, err := j.nextRecord(slot, off)
 		if err != nil {
-			return nil, -1, err
+			return nil, -1, false, err
 		}
 		if r.h == nil {
-			return a, -1, nil
+			return a, -1, r.evicted, nil
 		}
 		a = append(a, r.message())
 		off = r.prev
 	}
-	if off < j.end-j.limit {
-		off = -1
+	if off >= 0 && off < j.end-j.limit {
+		return a, -1, true, nil
 	}
-	return a, off, nil
+	return a, off, false, nil
 }

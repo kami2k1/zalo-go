@@ -23,7 +23,7 @@ func canonicalProfileDir(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	resolved, err := filepath.EvalSymlinks(parent)
+	resolved, err := resolveExistingProfileDir(parent)
 	if err != nil {
 		return "", err
 	}
@@ -46,9 +46,16 @@ func profileInstanceSuffixes() ([]string, error) {
 	var suffixes []string
 	// An instance that scheduled a move may still own the source. Keep
 	// both paths locked through startup and the subsequent registry switch.
-	for _, path := range []string{entry.MigrateFrom, dir} {
+	for i, path := range []string{entry.MigrateFrom, dir} {
 		if path == "" {
 			continue
+		}
+		if i == 1 && entry.MigrateFrom != "" {
+			// A stale target may belong to another running profile. Never
+			// forward this launch to it. Keep just the source lock instead.
+			if err := validatePendingProfileMove(entry, dir); err != nil {
+				return suffixes, err
+			}
 		}
 		key, err := canonicalProfileDir(path)
 		if err != nil {

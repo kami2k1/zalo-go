@@ -7,6 +7,20 @@ import (
 	"time"
 )
 
+func (b *mediaBridge) updateRemotePreviewFrame(rgba []byte, w, h int) {
+	if b == nil || len(rgba) < w*h*4 {
+		return
+	}
+	tmp := make([]byte, pipPreviewWidth*pipPreviewHeight*4)
+	downsampleRGBAForPiP(rgba, w, h, tmp, pipPreviewWidth, pipPreviewHeight, false)
+	b.previewMu.Lock()
+	b.remotePreviewPix = tmp
+	b.remotePreviewW = pipPreviewWidth
+	b.remotePreviewH = pipPreviewHeight
+	b.remotePreviewGen++
+	b.previewMu.Unlock()
+}
+
 // Synthetic RGBA frames only. No call session, camera or desktop capture.
 func TestCallSharingMiniPiPFramesSDL(t *testing.T) {
 	if os.Getenv("TEST_GPU") != "1" {

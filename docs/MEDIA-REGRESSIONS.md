@@ -2,6 +2,11 @@
 
 ## Lượt rà ngày 31/12/2026
 
+- [Trình xem ảnh](../photo_viewer_identity_test.go) vẫn chọn đúng mục khi URL của album thay đổi và khi hai tin dùng cùng ảnh thu nhỏ. Kiểm tra màu pixel sau khi chuyển nhanh giữa hai ảnh có vùng trong suốt, dọn texture theo thứ tự, dùng lại ảnh HD đang tải hoặc đã có.
+- [Bản xem trước](../photo_square_tile_test.go) vẽ nguồn hiện có trong lúc tải phiên bản rõ hơn. [Kiểm tra thư viện](../library_thread_test.go) không lấy nhầm ảnh của nhóm khác trong cùng kết quả.
+- [Ảnh đang xử lý](../photo_processing_test.go) chỉ thử lại trong cửa sổ thời gian được phép và khi ảnh còn trên màn hình. [Cấu hình tài khoản](../photo_processing_config_test.go) có thể thay đổi thời hạn, khoảng chờ và số lần thử. Nguồn cũ đã hết hạn vẫn có thể không xem được.
+- [Kiểm thử video cục bộ](../call_desktop_decode_test.go) dùng H.264 giả lập để kiểm tra cả hai mép khung chia sẻ và vạch rộng hai điểm ảnh. [Cửa sổ nhỏ](../call_video_frames_test.go) kiểm tra dải sáng với khung trắng, đen và ba màu cơ bản. Chưa đo chất lượng đầu nhận trên thiết bị khác.
+
 - [Ảnh HD khi đã mở ảnh thường](../photo_viewer_refresh_hd_test.go) tái hiện đường dẫn HD hết hạn. Với máy chủ thử nghiệm, lần bấm HD tiếp theo phải nâng ảnh từ 80 lên 640 pixel và giữ mức phóng 275%. Trường hợp chỉ đổi thumbnail, sai mã, khác tác giả hoặc khác hội thoại không được dùng để đổi nguồn.
 - [Duy trì nguồn ảnh](../photo_source_continuity_test.go) kiểm tra khi trang tải lại thiếu một số biến thể, khi cùng ảnh nhận được địa chỉ mới và khi dữ liệu cũ đến sau sự kiện xóa.
 - [Cuộn My Documents](../document_view_duplicates_test.go) kiểm tra bản chính nằm ở trang kế tiếp, bản tạm ở rìa danh sách và hai tệp khác nhau có cùng mã thiết bị. Kiểm thử giữ cả bản gốc trong kho.

@@ -115,6 +115,22 @@ Với `TEST_GPU=1`, bài `TestDocumentWheelAcrossArchiveWindowsSDL` tạo một 
 
 ## Kiểm tra hiệu năng F5 trên Windows
 
+### Lượt thử ngày 31/12/2026
+
+Dùng máy chủ giả, kho tạm trên Windows và core công khai 5308b66. Mỗi dòng bên dưới tóm tắt ba lượt chạy trước và ba lượt sau khi gom cập nhật của bước nạp tin cuối. Mỗi lượt vẫn kiểm tra tin còn đủ trong kho và số chưa đọc.
+
+| Kịch bản | Trước | Sau |
+| --- | --- | --- |
+| 300 nhóm, 900 tin, số lần kho tin nhắn đánh thức giao diện | 305–307 | 7 |
+| 25 nhóm, 12.500 tin, có SDL, số lần kho đánh thức giao diện | 35–36 | 10–14 |
+| 25 nhóm, 12.500 tin, có SDL, thời gian trung vị | 0,962 giây | 0,849 giây |
+
+Số lần đánh thức khác với tỷ lệ sử dụng CPU. [Kiểm tra riêng](../preview_batch_test.go) bảo đảm giữ các mốc giao nhận khi khởi động và không trì hoãn tin trực tiếp.
+
+[Thử nhập lớn](../transfer_responsiveness_test.go) ghi 1.527.008 tin giả lập cùng 1.024 tin mới, mở lại SQLite và kiểm tra số dòng cùng tin cuối của hai luồng. Hai lượt mất 183 và 190 giây. Lượt hai có 2.370 mẫu, 95% lần cập nhật và vẽ trạng thái hoàn thành trong 10,7 ms. Lần vẽ chậm nhất mất 54,5 ms. Đọc thử trang lịch sử riêng có lần mất 102,6 ms. Lượt đầu chưa tách các bước, độ trễ tổng cộng cao nhất là 351,3 ms. Đây là thử tải trên máy, không đo thời gian đóng gói và truyền từ điện thoại.
+
+### Lượt thử ngày 27/12/2026
+
 Kết quả ngày 27-12-2026 dùng `GOWORK=off`, core công khai `1229536` và Core i3-10105F. Mỗi lượt chạy trên một kho SQLite mới với 25 nhóm × 10 trang × 50 tin. Máy chủ giả lập trả thêm 25 bản xem trước trùng với lịch sử. Bài đo kiểm tra số tin duy nhất trên đĩa và số chưa đọc.
 
 | Chỉ số | Lượt 1 | Lượt 2 | Lượt 3 |
@@ -163,7 +179,7 @@ Mẫu bộ nhớ thường trú và CPU lấy mỗi 75 ms, số lần thu gom t�
 | Tin gửi sau bị báo đã xem | Thời điểm nhận biên nhận có thể muộn hơn thời điểm gửi tin tiếp theo. Thành viên nhóm có thể đọc đến các tin khác nhau. | Ưu tiên mã tin gốc, chỉ dùng thời gian khi thiếu mã tin. Lưu mốc riêng từng thành viên và loại biên nhận từ chính tài khoản. |
 | Bấm nhanh làm tách cửa sổ chat | Nhấp đúp vào dòng hội thoại từng kích hoạt cửa sổ riêng. | Nhấp đúp vẫn chọn hội thoại. Dùng **Mở cửa sổ riêng** hoặc **Ctrl+Shift+O** để tách. Cửa sổ chính hiện hai nút chuyển cửa sổ và không xác nhận đã xem khi tin nhắn nằm ở cửa sổ riêng. |
 | Camera tắt trên UI nhưng đầu nhận có thể vẫn thấy trạng thái bật | Core có thể chụp trạng thái cũ rồi gửi sau 250 ms, ghi đè thao tác trong app. Đây là một lỗi thứ tự gửi đã xác định. Chưa tái hiện hình ảnh trên thiết bị nhận thật. | App điều phối việc gửi trạng thái mic và camera ngay từ lúc kết nối. Giữ chặn gói camera tại đầu gửi, dừng nguồn hình và bỏ khung chờ. Xử lý thêm khi chủ phòng tắt camera, tạm giữ và dừng chia sẻ. |
-| Chia sẻ màn hình mờ và thiếu lựa chọn âm thanh | Màn hình dùng cùng cấu hình nén với webcam. Giao diện chưa có lựa chọn thu âm thanh đầu ra. | Mã hóa riêng cho màn hình với H.264 tối đa 1920 × 1080, 24 khung/giây, tối đa 5,5 Mb/giây, giữ tỷ lệ và không phóng lớn nguồn nhỏ. Windows cho chọn chỉ hình hoặc kèm âm thanh hệ thống. |
+| Chia sẻ màn hình mờ và thiếu lựa chọn âm thanh | Màn hình dùng cùng cấu hình nén với webcam. Giao diện chưa có lựa chọn thu âm thanh đầu ra. | Mã hóa riêng cho màn hình với H.264 tối đa 1920 × 1080, 24 khung/giây, tối đa 8 Mb/giây, giữ tỷ lệ và không phóng lớn nguồn nhỏ. Windows cho chọn chỉ hình hoặc kèm âm thanh hệ thống. |
 | Chụp màn hình bị co vào khung chat, khó chọn màn hình phụ | Bản cũ lấy màn hình chính rồi co ảnh về kích thước cửa sổ ứng dụng. | Trên Windows, cửa sổ chọn vùng phủ toàn bộ desktop. Có thể bắt đầu kéo trên màn hình bên trái, bên trên hoặc màn hình chính. Thanh công cụ theo màn hình đang chọn. Esc hoặc chuột phải để hủy. |
 
 ## Các quyết định và giới hạn

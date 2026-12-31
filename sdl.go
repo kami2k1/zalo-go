@@ -96,6 +96,7 @@ var api struct {
 	RenderReadPixels               func(uintptr, *rect, uint32, *byte, int32) int32
 	CreateTexture                  func(uintptr, uint32, int32, int32, int32) uintptr
 	UpdateTexture                  func(uintptr, *rect, *byte, int32) int32
+	UpdateYUVTexture               func(uintptr, *rect, *byte, int32, *byte, int32, *byte, int32) int32
 	SetTextureBlendMode            func(uintptr, int32) int32
 	SetTextureColorMod             func(uintptr, uint8, uint8, uint8) int32
 	SetTextureAlphaMod             func(uintptr, uint8) int32

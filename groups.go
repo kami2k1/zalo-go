@@ -42,6 +42,7 @@ type groupView struct {
 	lastOnline        bool
 	lastClockMinute   int64
 	page              []inbox.Message
+	repair            timelineRepairKey
 	lastSelected      int
 	lastReceived      uint64
 	pageOffset        int
@@ -234,20 +235,20 @@ func (g *groupView) read(cursor int64) {
 		}
 		return
 	}
-	var next int64
-	g.page, next, g.pageError = g.store.Page(selected, cursor, inbox.MaxPage)
-	g.older = next
+	var evicted bool
+	g.page, g.older, evicted, g.pageError = readTimelineWindow(g.store, selected, cursor, g.history)
 	g.cursor = cursor
 	if live && cursor < 0 {
-		g.store.ApplyChanges(selected, g.history)
-		g.page = mergeHistory(g.page, g.history)
 		r := g.rows[selected]
+		if evicted {
+			repairEvictedHead(childChatContext, r, g.page)
+		}
 		var c *zalo.Client
 		if online != nil {
 			c = online.c
 		}
 		cloudSupported, _ := isCloudHistorySupported(c, r.ID)
-		if !cloudSupported && g.older < 0 && len(g.page) < inbox.MaxPage {
+		if !evicted && !cloudSupported && g.older < 0 && len(g.page) < inbox.MaxPage {
 			g.noOlder = true
 		} else {
 			g.noOlder = false

@@ -58,22 +58,37 @@ func TestPhoneLargeImportResidentSDL(t *testing.T) {
 	bindBackgroundTransferUIListener(n, m)
 	openPhoneTransferStatusSheet(m)
 	defer dismissSheet()
+	// The setting and history probes deliberately add read contention. Keep
+	// their latency separate from the actual SDL status sheet work.
+	var phases [5][]time.Duration
 	measure := func() error {
+		started := time.Now()
 		var ok bool
 		if err := a.readSetting("sync-probe", &ok); err != nil || !ok {
 			return fmt.Errorf("read preference: %v", err)
 		}
+		setting := time.Now()
 		if _, err := a.page(ctx, "204", inbox.Message{}); err != nil {
 			return err
 		}
+		page := time.Now()
 		refreshPhoneTransferUI(n)
+		status := time.Now()
 		fill(0, 0, W, H, theme.bg)
 		sheet.draw()
+		draw := time.Now()
 		api.RenderPresent(renderer)
+		present := time.Now()
+		for i, d := range [...]time.Duration{setting.Sub(started), page.Sub(setting), status.Sub(page), draw.Sub(status), present.Sub(draw)} {
+			phases[i] = append(phases[i], d)
+		}
 		return nil
 	}
 	if err := measure(); err != nil {
 		t.Fatal(err)
+	}
+	for i := range phases {
+		phases[i] = phases[i][:0]
 	}
 	count := 435454
 	if value := os.Getenv("ZALOGO_STRESS_PHONE_COUNT"); value != "" {
@@ -171,6 +186,24 @@ func TestPhoneLargeImportResidentSDL(t *testing.T) {
 	}
 	maxFrame := latency[len(latency)-1]
 	t.Logf("imported=%d reopened=%d elapsed=%s ui_samples=%d ui_p95=%s ui_max=%s", count, total, elapsed, len(latency), latency[len(latency)*95/100], maxFrame)
+	if uiErr == nil && len(phases[0]) > 0 {
+		render := make([]time.Duration, len(phases[0]))
+		for i := range render {
+			render[i] = phases[2][i] + phases[3][i] + phases[4][i]
+		}
+		for i, sample := range append(phases[:], render) {
+			slices.Sort(sample)
+			slow := 0
+			for _, d := range sample {
+				if d > 50*time.Millisecond {
+					slow++
+				}
+			}
+			t.Logf("phase=%s p50=%s p95=%s p99=%s max=%s above50ms=%d",
+				[...]string{"setting", "history", "status", "draw", "present", "render_total"}[i],
+				sample[len(sample)/2], sample[len(sample)*95/100], sample[len(sample)*99/100], sample[len(sample)-1], slow)
+		}
+	}
 	if len(latency) < 10 || maxFrame > 2*time.Second {
 		t.Fatal("SDL UI stalled during import")
 	}

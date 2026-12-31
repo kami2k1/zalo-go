@@ -2019,6 +2019,12 @@ func parseOACard(rawArr []json.RawMessage, a, p, z map[string]json.RawMessage, m
 				}
 				return payloadText(subParams, keys...)
 			}
+			actionType := itemGet("actionType", "action")
+			// These are row layouts, not commands. Preserve other explicit
+			// type values so unknown actions cannot degrade to URL buttons.
+			if actionType == "" && !strings.HasPrefix(itemType, "l.a.") && itemType != "action" && itemType != "button" {
+				actionType = itemType
+			}
 			isHeader := strings.Contains(itemType, "header") || (idx == 0 && !strings.Contains(itemType, "child") && !strings.Contains(itemType, "action") && tc.Title == "" && tc.BannerURL == "")
 			switch {
 			case isHeader:
@@ -2043,7 +2049,7 @@ func parseOACard(rawArr []json.RawMessage, a, p, z map[string]json.RawMessage, m
 				if len(tc.Actions) < 16 {
 					tc.Actions = append(tc.Actions, TemplateAction{
 						Label:      itemGet("title", "label", "text"),
-						ActionType: itemGet("actionType", "action", "type"),
+						ActionType: actionType,
 						ActionData: itemGet("actionData", "data", "params"),
 						URL:        itemGet("url", "href"),
 					})
@@ -2055,7 +2061,7 @@ func parseOACard(rawArr []json.RawMessage, a, p, z map[string]json.RawMessage, m
 						Title:      itemGet("title", "text", "label"),
 						Subtitle:   itemGet("description", "desc", "subtitle"),
 						ThumbURL:   itemGet("thumb", "thumbUrl", "image", "icon"),
-						ActionType: itemGet("action", "actionType", "type"),
+						ActionType: actionType,
 						ActionData: itemGet("actionData", "data", "params"),
 						URL:        itemGet("href", "url"),
 					})
@@ -2186,7 +2192,9 @@ func parseTemplateCard(a, p, z map[string]json.RawMessage, msgType model.MsgType
 	if tc.BannerURL == "" {
 		tc.BannerURL = get("banner", "image", "href")
 	}
-	if rawData := a["zinstant_data"]; len(rawData) > 0 && len(rawData) <= MaxPayload {
+	if msgType == MsgTypeZinstantV2 {
+		tc.applyZinstantV2(a, z)
+	} else if rawData := a["zinstant_data"]; len(rawData) > 0 && len(rawData) <= MaxPayload {
 		tc.Data = append(json.RawMessage(nil), rawData...)
 	} else if rawData := a["data"]; len(rawData) > 0 && len(rawData) <= MaxPayload {
 		tc.Data = append(json.RawMessage(nil), rawData...)
@@ -2220,10 +2228,19 @@ func parseTemplateCard(a, p, z map[string]json.RawMessage, msgType model.MsgType
 		if obj == nil {
 			continue
 		}
+		actionData := payloadText(obj, "actionData", "data", "params")
+		if actionData == "" && (msgType == MsgTypeZinstant || msgType == MsgTypeZinstantV2) {
+			for _, key := range []string{"actionData", "data"} {
+				if raw := bytes.TrimSpace(obj[key]); len(raw) > 0 && len(raw) <= MaxPayload && raw[0] == '{' {
+					actionData = string(raw)
+					break
+				}
+			}
+		}
 		tc.Actions = append(tc.Actions, TemplateAction{
 			Label:      payloadText(obj, "title", "label", "text"),
 			ActionType: payloadText(obj, "actionType", "type", "action"),
-			ActionData: payloadText(obj, "actionData", "data", "params"),
+			ActionData: actionData,
 			URL:        payloadText(obj, "url", "href"),
 		})
 	}
@@ -2308,19 +2325,52 @@ func (tc *TemplateCard) applyZinstantV1(params map[string]json.RawMessage) {
 		if tc.Subtitle == "" {
 			tc.Subtitle = payloadText(src, "description", "desc", "subtitle", "subTitle")
 		}
-		if len(tc.Data) != 0 {
-			continue
+		tc.setStaticTemplateRows(src)
+	}
+}
+
+// PC 26.12.20 lazy/19: zinstant_msg is independent of the template body.
+// Only consume already-readable display fields. Never expose a transport
+// wrapper, tracking fields or a template program as native table rows.
+func (tc *TemplateCard) applyZinstantV2(a, z map[string]json.RawMessage) {
+	meta := payloadObject(a["zinstant_msg"])
+	for _, k := range []string{"layoutPC", "layoutType"} {
+		var layout *int
+		if json.Unmarshal(meta[k], &layout) == nil && layout != nil && *layout >= 0 && *layout <= 2 {
+			tc.LayoutType = layout
+			break
 		}
-		rows := make(map[string]json.RawMessage)
-		for _, key := range []string{"rows", "items", "fields", "elements"} {
-			if raw := bytes.TrimSpace(src[key]); len(raw) > 0 && raw[0] == '[' {
-				rows[key] = raw
-			}
+	}
+	if tc.Title == "" {
+		tc.Title = zinstantPreview(meta)
+	}
+	tc.setStaticTemplateRows(z)
+	tc.setStaticTemplateRows(a)
+}
+
+func zinstantPreview(meta map[string]json.RawMessage) string {
+	custom := payloadObject(meta["customMsg"])
+	msg := payloadObject(custom["msg"])
+	var text string
+	if json.Unmarshal(msg["vi"], &text) != nil || isRawJSONLeak(text) || isWirePlaceholderTitle(text) {
+		return ""
+	}
+	return text
+}
+
+func (tc *TemplateCard) setStaticTemplateRows(src map[string]json.RawMessage) {
+	if len(tc.Data) != 0 || len(src) == 0 {
+		return
+	}
+	rows := make(map[string]json.RawMessage)
+	for _, key := range []string{"rows", "items", "fields", "elements"} {
+		if raw := bytes.TrimSpace(src[key]); len(raw) > 0 && raw[0] == '[' {
+			rows[key] = raw
 		}
-		if len(rows) > 0 {
-			if data, err := json.Marshal(rows); err == nil && len(data) <= MaxPayload {
-				tc.Data = data
-			}
+	}
+	if len(rows) > 0 {
+		if data, err := json.Marshal(rows); err == nil && len(data) <= MaxPayload {
+			tc.Data = data
 		}
 	}
 }

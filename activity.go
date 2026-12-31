@@ -43,6 +43,7 @@ const (
 	newName
 	echoConfirmed
 	groupPermissions
+	groupPeerMembership
 )
 
 type activityState struct {
@@ -223,7 +224,10 @@ func (n *network) listenActivity() {
 				offer(activityEvent{id: id, kind: newName, name: v.GroupName})
 			}
 			return
-		case event.GroupMemberLeft, event.GroupMemberBlocked, event.GroupMemberKicked, event.GroupMemberAdded, event.GroupMemberJoined:
+		case event.GroupMemberLeft, event.GroupMemberRemoved, event.GroupMemberBlocked, event.GroupMemberKicked, event.GroupMemberAdded, event.GroupMemberJoined:
+			if len(v.UpdateMembers) == 0 {
+				return
+			}
 			for _, person := range v.UpdateMembers {
 				if person.UID == self {
 					kind = leftGroup
@@ -235,6 +239,21 @@ func (n *network) listenActivity() {
 			}
 			// sourceId is the actor, not the member who left. A group
 			// leader removing another user must keep their own conversation.
+			if kind != leftGroup && n.peerExtras.hasEntries() {
+				// A membership update to somebody else only affects existing
+				// profile cards. Never block the stream on their presentation.
+				ctrl = &event.GroupControl{GroupID: id, Type: v.Type, Version: v.Version, Timestamp: v.Timestamp}
+				for _, m := range v.UpdateMembers {
+					if m.UID != self && validID(m.UID) {
+						ctrl.UpdateMembers = append(ctrl.UpdateMembers, event.EventMember{UID: m.UID})
+					}
+				}
+				if kind == 0 && len(ctrl.UpdateMembers) > 0 {
+					offer(activityEvent{id: id, kind: groupPeerMembership, groupControl: ctrl})
+					wakeUI()
+					return
+				}
+			}
 		}
 		if kind != 0 {
 			var at int64
@@ -606,6 +625,10 @@ drain:
 				if n.applyGroupControl(v.groupControl) {
 					changed = true
 				}
+			case groupPeerMembership:
+				if n.applyPeerMembership(v.groupControl) {
+					changed = true
+				}
 			case leftGroup, rejoined:
 				if n != online || !n.membership.accept(v.id, v.kind == rejoined, v.membershipMS) {
 					continue
@@ -616,6 +639,7 @@ drain:
 				} else if groups != nil && groups.store != nil {
 					n.forgetGroupPolicy(v.id)
 					groups.store.SetLeft(v.id, false)
+					n.applyPeerMembership(v.groupControl)
 				}
 				changed = true
 			case newName:

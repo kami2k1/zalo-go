@@ -101,13 +101,11 @@ func (n *network) friendCardExtra(id model.ID, now time.Time) friendExtras {
 	n.wg.Go(func() {
 		ctx, cancel := context.WithTimeout(base, 8*time.Second)
 		defer cancel()
-		raw, err := c.Profile.GetExtraFor(ctx, uid)
-		extra := decodeFriendExtras(raw)
-		ttl := 5 * time.Minute
+		data, err := n.peerExtras.get(ctx, c, uid, now)
+		extra := data.card
 		if err != nil {
-			ttl = 30 * time.Second
+			extra = friendExtras{expires: now.Add(30 * time.Second)}
 		}
-		extra.expires = time.Now().Add(ttl)
 		select {
 		case reply <- friendCardResult{id, extra}:
 			wakeUI()

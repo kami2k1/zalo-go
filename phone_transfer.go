@@ -1715,7 +1715,8 @@ type PhoneTransferManager struct {
 	receivedBytes                 int64
 	chunkBytes, chunkSize         int64
 	previousChunks                int
-	seenChunks                    map[int]string // chunkIndex -> verified checksum
+	seenChunks                    map[int]string      // chunkIndex -> verified checksum
+	v2Notices                     map[v2NoticeID]bool // this request only, never checkpointed
 	duplicateChunks               int
 	uploadedChunks                int
 	importedMessages              int
@@ -3138,9 +3139,8 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 		switch act {
 		case "transfer_status":
 			var ev struct {
-				SyncID     string          `json:"syncId"`
-				Status     json.RawMessage `json:"status"`
-				FromDevice json.RawMessage `json:"fromDevice"`
+				v2ControlTarget
+				Status json.RawMessage `json:"status"`
 			}
 			if json.Unmarshal(data, &ev) != nil {
 				return
@@ -3153,7 +3153,7 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 				return
 			}
 			m.mu.Lock()
-			if !m.matchesV2ControlLocked(ev.SyncID) {
+			if !m.matchesV2TargetLocked(ev.v2ControlTarget) {
 				m.mu.Unlock()
 				return
 			}
@@ -3186,19 +3186,18 @@ func (m *PhoneTransferManager) HandleControlEvent(actType, act string, rawData j
 			return
 		case "transfer_error":
 			var ev struct {
-				SyncID     string          `json:"syncId"`
-				FromDevice json.RawMessage `json:"fromDevice"`
-				ErrorCode  json.RawMessage `json:"error_code"`
-				Code       json.RawMessage `json:"errorCode"`
-				Err        json.RawMessage `json:"err"`
-				Status     json.RawMessage `json:"status"`
-				Message    string          `json:"message"`
+				v2ControlTarget
+				ErrorCode json.RawMessage `json:"error_code"`
+				Code      json.RawMessage `json:"errorCode"`
+				Err       json.RawMessage `json:"err"`
+				Status    json.RawMessage `json:"status"`
+				Message   string          `json:"message"`
 			}
 			if json.Unmarshal(data, &ev) != nil || !isSyncFromMobileDevice(ev.FromDevice) {
 				return
 			}
 			m.mu.Lock()
-			if !m.matchesV2ControlLocked(ev.SyncID) {
+			if !m.matchesV2TargetLocked(ev.v2ControlTarget) {
 				m.mu.Unlock()
 				return
 			}
@@ -3389,7 +3388,7 @@ func (m *PhoneTransferManager) matchesV1ControlLocked(pcName, publicKey string, 
 
 func (m *PhoneTransferManager) matchesV2ControlLocked(syncID string) bool {
 	return m.mode == ModePhoneTransferV2 && isActiveTransferState(m.state) &&
-		m.sessionID != "" && (syncID == "" || syncID == m.sessionID)
+		m.sessionID != "" && syncID == m.sessionID
 }
 
 func (m *PhoneTransferManager) currentSessionID() string {
@@ -3419,8 +3418,20 @@ func (m *PhoneTransferManager) pushChunkLocked(desc TransferChunkDescriptor) boo
 		return false
 	}
 	desc.SessionID = m.sessionID
+	var notice v2NoticeID
+	var track bool
+	if m.mode == ModePhoneTransferV2 {
+		notice, track = v2NoticeIdentity(desc)
+		if _, exists := m.v2Notices[notice]; track && exists {
+			m.duplicateChunks++
+			return false
+		}
+	}
 	select {
 	case m.batchCh <- desc:
+		if track {
+			m.rememberV2NoticeLocked(notice, false)
+		}
 		return true
 	default:
 		m.sendBatchErrorLocked(&TransferError{Code: TransferErrSizeLimit, Message: "transfer descriptor backlog exceeds queue capacity", Err: ErrTransferSizeLimit})
@@ -5283,6 +5294,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 
 		m.mu.Lock()
 		m.seenChunks[desc.ChunkIndex] = dedupKey
+		m.markV2DownloadedLocked(desc)
 		m.importedMessages += rep.Imported
 		m.deduplicatedMsgs += rep.Deduplicated
 		m.recallsApplied += rep.RecallsApplied
@@ -5357,6 +5369,13 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 			prevKey, alreadySeen = pendingChecksums[desc.ChunkIndex]
 		}
 		err = m.acceptTransferCountLocked(desc.ChunkIndex, desc.TotalChunks, desc.IsLast)
+		if err == nil && alreadySeen {
+			if notice, ok := v2NoticeIdentity(desc); ok && m.v2Notices[notice] {
+				m.duplicateChunks++
+				m.mu.Unlock()
+				continue
+			}
+		}
 		m.mu.Unlock()
 		if err != nil {
 			return nil, err
@@ -5445,6 +5464,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 			})
 			pendingChecksums[desc.ChunkIndex] = dedupKey
 			m.mu.Lock()
+			m.markV2DownloadedLocked(desc)
 			allArrived := m.totalChunks > 0 && len(m.seenChunks)+len(pendingMsgs) >= m.totalChunks
 			m.mu.Unlock()
 			if len(queue) == 0 && allArrived {
@@ -5682,6 +5702,7 @@ func (m *PhoneTransferManager) finishTransferWorker() TransferSnapshot {
 	m.mu.Lock()
 	m.activeCancel = nil
 	m.workerActive = false
+	m.v2Notices = nil
 	if phoneResultSlot(m.mode) >= 0 {
 		m.rememberPhoneResultLocked(m.buildCheckpointLocked())
 	}

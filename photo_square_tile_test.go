@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 
 	"github.com/kami2k1/zalo-api/model"
@@ -95,7 +96,7 @@ func TestPhotoSquareTileUpgradeOnce(t *testing.T) {
 	defer func() { dpiScale = old }()
 	dpiScale = 1.25
 	const link = "https://photo.zadn.vn/normal.png"
-	m := syntheticCard(model.MsgTypePhoto, `{"href":"https://photo.zadn.vn/normal.png","hdUrl":"https://photo.zadn.vn/hd.png"}`)
+	m := syntheticCard(model.MsgTypePhoto, `{"thumb":"https://photo.zadn.vn/normal.png","href":"https://photo.zadn.vn/normal.png","hdUrl":"https://photo.zadn.vn/hd.png"}`)
 	libraryTilePreview(m, link, 98)
 	if len(a.want) != 1 {
 		t.Fatal("missing initial request")
@@ -127,7 +128,7 @@ func TestPhotoSquareTileUpgradeOnce(t *testing.T) {
 	}
 }
 
-func TestPhotoSquareTilePreferNormalAfterSmallThumbnail(t *testing.T) {
+func TestPhotoSquareTilePreferHDAfterSmallThumbnail(t *testing.T) {
 	a := photoTestCache(t)
 	old := dpiScale
 	defer func() { dpiScale = old }()
@@ -138,21 +139,154 @@ func TestPhotoSquareTilePreferNormalAfterSmallThumbnail(t *testing.T) {
 	textures[a.key(c.Thumbnail)] = thumb
 	for range 12 {
 		if libraryTilePreview(m, c.Thumbnail, 98) != thumb {
-			t.Fatal("small thumbnail disappeared before normal source")
+			t.Fatal("small thumbnail disappeared before HD source")
 		}
 	}
 	if len(a.want) != 1 {
-		t.Fatalf("normal fetches=%d", len(a.want))
+		t.Fatalf("HD fetches=%d", len(a.want))
 	}
 	req := <-a.want
-	if req.url != c.URL || req.previewSide < 522 || req.previewSide > 640 {
-		t.Fatalf("unexpected normal source or size %d", req.previewSide)
+	if req.url != c.HDURL || req.previewSide < 522 || req.previewSide > 640 {
+		t.Fatalf("unexpected HD source or size %d", req.previewSide)
 	}
 	a.done <- avatarResult{url: req.url, gen: req.gen, permanent: true}
 	a.collect()
 	libraryTilePreview(m, c.Thumbnail, 98)
-	if len(a.want) != 1 || (<-a.want).url != c.HDURL {
-		t.Fatal("unavailable normal photo did not fall back to HD")
+	if len(a.want) != 1 || (<-a.want).url != c.URL {
+		t.Fatal("unavailable HD photo did not fall back to normal")
+	}
+}
+
+func TestPhotoSquareTileSmallFirstAndOriginal(t *testing.T) {
+	const payload = `{"thumb":"https://fixture.zadn.vn/thumb","href":"https://fixture.zadn.vn/normal","hdUrl":"https://fixture.zadn.vn/hd","oriUrl":"https://fixture.zadn.vn/original","width":1024,"height":1024}`
+	for _, group := range []string{"all", "no_thumbnail", "same_thumb_and_hd"} {
+		t.Run(group, func(t *testing.T) {
+			a := photoTestCache(t)
+			body := payload
+			if group == "no_thumbnail" {
+				body = strings.Replace(body, `"thumb":"https://fixture.zadn.vn/thumb",`, "", 1)
+			}
+			if group == "same_thumb_and_hd" {
+				body = strings.Replace(body, "/thumb", "/hd", 1)
+			}
+			m := syntheticCard(model.MsgTypePhoto, body)
+			c := m.Card()
+			want := []string{c.Thumbnail, c.HDURL, c.URL, c.OriginalURL}
+			if group == "no_thumbnail" {
+				want = want[1:]
+			}
+			if group == "same_thumb_and_hd" {
+				want = []string{c.Thumbnail, c.URL, c.OriginalURL}
+			}
+			if c.OriginalURL == "" || c.HDURL == "" {
+				t.Fatal("missing photo rendition in fixture")
+			}
+			for i, link := range want {
+				for range 8 {
+					frame++
+					if libraryTilePreview(m, rpMediaThumbURL(m), 98) != nil {
+						t.Fatal("painted an uncached photo")
+					}
+				}
+				if len(a.want) != 1 {
+					t.Fatalf("stage %d queued %d requests", i, len(a.want))
+				}
+				req := <-a.want
+				if req.url != link {
+					t.Fatalf("stage %d did not follow SmallFirst order", i)
+				}
+				if i < len(want)-1 {
+					a.done <- avatarResult{url: req.url, gen: req.gen, permanent: true, status: 404}
+					a.collect()
+					continue
+				}
+				orig := finishSquareTile(t, a, req, 256, 256)
+				for range 12 {
+					frame++
+					if libraryTilePreview(m, rpMediaThumbURL(m), 98) != orig || len(a.want) != 0 {
+						t.Fatal("original did not settle after other renditions failed")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestPhotoSquareTileFailedUpgradeKeepsCachedHD(t *testing.T) {
+	a := photoTestCache(t)
+	m := syntheticCard(model.MsgTypePhoto, `{"thumb":"https://fixture.zadn.vn/thumb","href":"https://fixture.zadn.vn/normal","hdUrl":"https://fixture.zadn.vn/hd","oriUrl":"https://fixture.zadn.vn/original"}`)
+	c := m.Card()
+	for _, link := range []string{c.Thumbnail, c.URL} {
+		a.recordHTTPFailure(link, true, 404, a.clock())
+	}
+	// A cropped HD texture exists. A request for a larger decode fails.
+	libraryTilePreview(m, c.Thumbnail, 98)
+	if len(a.want) != 1 {
+		t.Fatal("missing first HD request")
+	}
+	req := <-a.want
+	if req.url != c.HDURL {
+		t.Fatal("unexpected source for the first HD decode")
+	}
+	cached := finishSquareTile(t, a, req, 1024, 200)
+	if tx := libraryTilePreview(m, c.Thumbnail, 98); tx != cached || len(a.want) != 1 {
+		t.Fatal("missing HD upgrade")
+	}
+	upgrade := <-a.want
+	if upgrade.url != c.HDURL || upgrade.previewSide <= req.previewSide {
+		t.Fatal("did not upgrade existing texture")
+	}
+	a.done <- avatarResult{url: upgrade.url, gen: upgrade.gen, status: 410, permanent: true}
+	a.collect()
+	for range 12 {
+		frame++
+		if libraryTilePreview(m, c.Thumbnail, 98) != cached {
+			t.Fatal("failed HD upgrade blanked a usable cached image")
+		}
+	}
+	if len(a.want) != 1 {
+		t.Fatal("missing original fallback after failed HD upgrade")
+	}
+	last := <-a.want
+	if last.url != c.OriginalURL {
+		t.Fatal("wrong fallback for an unavailable upgrade")
+	}
+	a.done <- avatarResult{url: last.url, gen: last.gen, status: 404, permanent: true}
+	a.collect()
+	for range 12 {
+		frame++
+		if libraryTilePreview(m, c.Thumbnail, 98) != cached || len(a.want) != 0 {
+			t.Fatal("cached texture did not survive the final failure")
+		}
+	}
+}
+
+func TestPhotoSquareTileNativeSmallHDTriesOriginal(t *testing.T) {
+	a := photoTestCache(t)
+	m := syntheticCard(model.MsgTypePhoto, `{"href":"https://fixture.zadn.vn/normal","hdUrl":"https://fixture.zadn.vn/hd","oriUrl":"https://fixture.zadn.vn/original","width":1024,"height":1024}`)
+	c := m.Card()
+	a.recordHTTPFailure(c.URL, true, 404, a.clock())
+	cached := &tex{w: 48, h: 48, nativeStill: true}
+	textures[a.key(c.HDURL)] = cached
+	for range 8 {
+		frame++
+		if libraryTilePreview(m, rpMediaThumbURL(m), 98) != cached {
+			t.Fatal("lost small HD before original was ready")
+		}
+	}
+	if len(a.want) != 1 {
+		t.Fatal("native undersized HD prevented an available original")
+	}
+	last := <-a.want
+	if last.url != c.OriginalURL {
+		t.Fatal("wrong source after undersized HD")
+	}
+	orig := finishSquareTile(t, a, last, 512, 512)
+	for range 8 {
+		frame++
+		if libraryTilePreview(m, rpMediaThumbURL(m), 98) != orig || len(a.want) != 0 {
+			t.Fatal("original did not replace the undersized HD texture")
+		}
 	}
 }
 

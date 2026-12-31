@@ -3037,10 +3037,15 @@ func buildTemplateCard(v *cardView, c inbox.Card, maxWidth int) {
 	if len(tc.Actions) > 0 {
 		v.cta = tc.Actions[0].Label
 	}
-	if v.cta == "" && len(tc.Children) == 0 {
+	if v.cta == "" && templateHasDetailFooter(tc) {
 		v.cta = "Xem chi tiết"
 	}
 	v.recomputeTemplateHeight()
+}
+
+func templateHasDetailFooter(tc *inbox.TemplateCard) bool {
+	return tc != nil && tc.Format != "zinstant" && tc.Format != "zinstant_v2" &&
+		len(tc.Children) == 0 && !tc.HeaderOnly
 }
 
 func (v *cardView) recomputeTemplateHeight() {
@@ -3105,7 +3110,7 @@ func (v *cardView) recomputeTemplateHeight() {
 	}
 	if actCount > 0 {
 		h += actCount * 36
-	} else if len(tc.Children) == 0 && !tc.HeaderOnly {
+	} else if templateHasDetailFooter(tc) {
 		h += 36
 	}
 	v.h = max(72, h)
@@ -3243,7 +3248,7 @@ func (v *cardView) drawTemplate(x, y, w int, cp cardPalette) {
 				msg: v.msg, action: "oa_cta", index: i, data: act.URL,
 			})
 		}
-	} else if tc == nil || (len(tc.Children) == 0 && !tc.HeaderOnly) {
+	} else if templateHasDetailFooter(tc) {
 		by := y + v.h - 36
 		fill(x+10, by, w-20, 1, cp.divider)
 		lbl := v.cta
@@ -3506,8 +3511,101 @@ func openUserProfileByUID(uid model.ID, name, avatar string) bool {
 	return true
 }
 
+// Only explicit clicks reach here. The PC reader passes link targets directly
+// as data, and clipboard and toast arguments as a JSON object. In particular
+// "data" inside a clipboard command is text, not a service response envelope.
+func zinstantClick(aType, raw string) bool {
+	args := boardObject(json.RawMessage(strings.TrimSpace(raw)))
+	value := func(key string) string {
+		var s string
+		if json.Unmarshal(args[key], &s) != nil || strings.ContainsRune(s, 0) {
+			return ""
+		}
+		return s
+	}
+	lang := "vi"
+	if settingsUI.prefs.Language == "EN" {
+		lang = "en"
+	}
+	switch aType {
+	case "action.zinstant.show.toast":
+		if s := value(lang); s != "" {
+			notice(s)
+			return true
+		}
+	case "action.copy.clipboard":
+		if s := value("content"); s != "" && copyText(s) {
+			if lang == "en" {
+				notice("Copied to clipboard")
+			}
+			return true
+		}
+	case "action.click.zinstant.clipboard.write":
+		if s := value("data"); s != "" && copyText(s) {
+			msg := value("toast_" + lang)
+			if msg == "" {
+				msg = value("toast_default")
+			}
+			if msg != "" {
+				notice(msg)
+			}
+			return true
+		}
+	}
+	return false
+}
+
 func dispatchOAAction(m inbox.Message, c inbox.Card, act inbox.TemplateAction) bool {
 	aType := strings.ToLower(strings.TrimSpace(act.ActionType))
+	isZinstant := c.Type == inbox.MsgTypeZinstant || c.Type == inbox.MsgTypeZinstantV2
+	if m.DeletedForMe || m.Recalled || m.Expired || m.Expire(time.Now().UnixMilli()) {
+		return false
+	}
+	if isZinstant {
+		switch aType {
+		case "action.copy.clipboard", "action.click.zinstant.clipboard.write", "action.zinstant.show.toast":
+			return zinstantClick(aType, act.ActionData)
+		case "action.group.open.rightmenu", "action.group.open.sharedmedia", "action.mediastore.open.album",
+			"action.group.open.list.member", "action.group.open.admintool", "action.group.create.poll":
+			// A detached sheet may outlive its chat selection. Never use the
+			// active group on behalf of a different or departed conversation.
+			if groups == nil || selected < 0 || selected >= len(groups.rows) || m.ThreadID == "" {
+				return false
+			}
+			row := groups.rows[selected]
+			if row.ID.String() != m.ThreadID || row.Left || row.Removed {
+				return false
+			}
+			// ChatController opens information and images for both kinds of
+			// conversation. Only members, group settings and polls need a group.
+			if row.Direct {
+				switch aType {
+				case "action.group.open.list.member", "action.group.open.admintool":
+					return false
+				case "action.group.create.poll":
+					if settingsUI.prefs.Language == "EN" {
+						notice("You do not have permission to create a poll")
+					} else {
+						notice("Bạn không đủ quyền tạo bình chọn")
+					}
+					return false
+				}
+			}
+			switch aType {
+			case "action.group.open.rightmenu":
+				openRightPanelScreen(rpGeneral)
+			case "action.group.open.sharedmedia", "action.mediastore.open.album":
+				openRightPanelMediaTab(libraryTabMedia)
+			case "action.group.open.list.member":
+				openRightPanelScreen(rpMembers)
+			case "action.group.open.admintool":
+				openRightPanelScreen(rpGroupSetting)
+			case "action.group.create.poll":
+				startCreatePoll(selected)
+			}
+			return true
+		}
+	}
 	var p object
 	if strings.TrimSpace(act.ActionData) != "" {
 		p = boardObject(decodeObject([]byte(act.ActionData)))
@@ -3564,22 +3662,22 @@ func dispatchOAAction(m inbox.Message, c inbox.Card, act inbox.TemplateAction) b
 				return true
 			}
 		}
-	case "action.open.inapp":
+	case "action.open.inapp", "action.open.outapp", "open_url", "oa.open.url":
 		target := strings.TrimSpace(act.URL)
-		if target == "" && p != nil {
+		if isZinstant && strings.TrimSpace(act.ActionData) != "" {
+			// A rejected explicit target must never fall through to a
+			// different address embedded alongside the action.
+			target = strings.TrimSpace(act.ActionData)
+			if p != nil {
+				target = field(p, "url", "href", "link")
+			}
+		} else if target == "" && p != nil {
 			target = field(p, "url", "href", "link")
 		}
-		if target != "" {
-			return routeLink(target)
-		}
-	case "action.open.outapp":
-		target := strings.TrimSpace(act.URL)
-		if target == "" && p != nil {
-			target = field(p, "url", "href", "link")
-		}
-		if target != "" {
+		if aType == "action.open.outapp" {
 			return openExternalLinkSafe(target)
 		}
+		return routeLink(target)
 	case "action.open.creategroup":
 		openSocial("create", -1)
 		return true
@@ -3632,6 +3730,16 @@ func dispatchOAAction(m inbox.Message, c inbox.Card, act inbox.TemplateAction) b
 			notice(act.Label)
 			return true
 		}
+	}
+	// An unrecognized command is not permission to follow a bundled URL.
+	// OA headers without an action type may still be explicit link buttons.
+	if aType != "" {
+		if settingsUI.prefs.Language == "EN" {
+			notice("Please try again on your mobile device.")
+		} else {
+			notice("Vui lòng mở trên thiết bị di động.")
+		}
+		return false
 	}
 	if target := strings.TrimSpace(act.URL); target != "" {
 		if isDangerousURL(target) {
@@ -3846,6 +3954,9 @@ func executeRichCardSubHit(h cardSubHit, x, y int) (handled bool, ok bool) {
 			if h.index >= 0 && h.index < len(c.Template.Actions) {
 				return true, dispatchOAAction(m, c, c.Template.Actions[h.index])
 			}
+		}
+		if c.Type == inbox.MsgTypeZinstant || c.Type == inbox.MsgTypeZinstantV2 {
+			return true, false
 		}
 		if strings.TrimSpace(h.data) != "" {
 			if isDangerousURL(h.data) {
@@ -4402,7 +4513,7 @@ func templateCardSheet(m inbox.Message, c inbox.Card) {
 		if lbl == "" {
 			lbl = "Hành động"
 		}
-		if strings.TrimSpace(a.URL) != "" {
+		if strings.TrimSpace(a.URL) != "" && strings.TrimSpace(a.ActionType) == "" {
 			d.add("icon-outline-link", lbl, a.URL, func() {
 				if isDangerousURL(a.URL) {
 					notice("Đường dẫn này không an toàn, vui lòng kiểm tra lại")
@@ -4418,7 +4529,7 @@ func templateCardSheet(m inbox.Message, c inbox.Card) {
 			d.add("outline-info", lbl, a.ActionType, func() { dispatchOAAction(m, c, a) })
 		}
 	}
-	if len(tc.Data) > 0 {
+	if len(tc.Data) > 0 && c.Type != inbox.MsgTypeZinstant && c.Type != inbox.MsgTypeZinstantV2 {
 		raw := boundedRawSnippet(tc.Data, rawFallbackSheetMax)
 		d.add("outline-copy", "Xem dữ liệu mẫu (giới hạn)", fmt.Sprintf("%d byte", len(tc.Data)), func() { confirm("Dữ liệu thẻ", raw, nil) })
 	}

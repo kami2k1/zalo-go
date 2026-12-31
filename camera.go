@@ -524,7 +524,7 @@ func (p *cameraPreviewPanel) start() {
 		p.status = ""
 		p.mu.Unlock()
 		wakeUI()
-		tap := newRGBAFrameTapReader(out, videoBytes, func(frame []byte) {
+		_ = p.surface.readRGBAFrames(ctx, out, nil, 0, func(frame []byte) bool {
 			ph, reason := detectPlaceholderCameraFrame(frame, videoWidth, videoHeight, isVirt)
 			prev := p.placeholder.Swap(ph)
 			p.mu.Lock()
@@ -534,8 +534,8 @@ func (p *cameraPreviewPanel) start() {
 			if prev != ph || prevReason != reason {
 				wakeUI()
 			}
+			return true
 		})
-		_ = p.surface.readFrames(ctx, tap, nil)
 		out.Close()
 		_ = killMediaCmd(cmd)
 		_ = finishManagedCmd(cmd)

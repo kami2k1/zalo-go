@@ -2275,6 +2275,7 @@ func removeGroupFromSidebar(gid model.ID, selectNext bool) {
 	closePopoutChat(findPopoutChatByThreadID(gid))
 	groups.store.SetLeft(gid, true)
 	if online != nil {
+		online.removePeerGroup(gid)
 		online.forgetGroupPolicy(gid)
 		delete(online.pins, gid)
 	}

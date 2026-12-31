@@ -17,6 +17,14 @@ import (
 
 const singleInstanceMaxPayload = 4096
 
+func showProfileStartupError(err error) {
+	_, _ = os.Stderr.WriteString(profileStartupMessage(err, false) + "\n")
+}
+
+func resolveExistingProfileDir(path string) (string, error) {
+	return filepath.EvalSymlinks(path)
+}
+
 func lockProfileRegistryFile(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
 }

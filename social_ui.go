@@ -701,7 +701,9 @@ func (d *socialDialog) computeProfileLayout(b dialogBounds) profileLayout {
 				})
 				curY += 44
 			}
-			addAction("icon-outline-nhom-chung", mutualLabel, mutualDisabled, false, func() { d.enterMutualGroups() })
+			if d.showPeerGroups() {
+				addAction("icon-outline-nhom-chung", mutualLabel, mutualDisabled, false, func() { d.enterMutualGroups() })
+			}
 			addAction("Namecard_24_Line", "Chia sẻ danh thiếp", !p.IsFriend, false, func() {
 				if !p.IsFriend {
 					return

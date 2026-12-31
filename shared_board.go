@@ -1569,6 +1569,7 @@ func syncMessageCardTopic(m *inbox.Message, x inbox.Extra, t boardTopic, removed
 func handleBoardUpdate(v event.BoardUpdate) bool {
 	act := strings.ToLower(strings.TrimSpace(v.Action))
 	threadID := v.GroupID
+	changed := false
 	var parsed boardTopic
 	hasTopic := false
 	if len(v.Raw) > 0 {
@@ -1578,16 +1579,19 @@ func handleBoardUpdate(v event.BoardUpdate) bool {
 				root = inner
 			}
 			if act == "pin_force_sync" {
-				// A zero-length list invalidates all direct boards. Other chats
-				// are fetched on open, so only refresh the active one here.
+				// A zero-length list invalidates every open direct board, even
+				// if the main window is showing a group or has no selection.
 				var ids []model.ID
-				if json.Unmarshal(root["conversationIds"], &ids) != nil || ids == nil || groups == nil ||
-					selected < 0 || selected >= len(groups.rows) || !groups.rows[selected].Direct {
+				if json.Unmarshal(root["conversationIds"], &ids) != nil || ids == nil || groups == nil {
 					return false
+				}
+				changed = refreshDirectPopoutPins(online, ids)
+				if selected < 0 || selected >= len(groups.rows) || !groups.rows[selected].Direct {
+					return changed
 				}
 				current := groups.rows[selected].ID
 				if len(ids) > 0 && !slices.Contains(ids, model.ID(strings.TrimPrefix(current.String(), "u"))) {
-					return false
+					return changed
 				}
 				threadID = current
 			}
@@ -1613,7 +1617,6 @@ func handleBoardUpdate(v event.BoardUpdate) bool {
 	if removed {
 		parsed.Deleted = true
 	}
-	changed := false
 	if threadID != "" && hasTopic {
 		boardUpsertCachedTopic(threadID, parsed, removed)
 		if syncReminderCardPayload(threadID, parsed, removed) > 0 {
@@ -1621,6 +1624,9 @@ func handleBoardUpdate(v event.BoardUpdate) bool {
 		}
 	}
 	if threadID != "" {
+		if act != "pin_force_sync" && refreshPopoutPins(online, threadID) {
+			changed = true
+		}
 		boardLive.mu.Lock()
 		tc := boardEnsureCacheLocked(threadID)
 		tc.Revision++
@@ -1659,6 +1665,28 @@ func handleBoardUpdate(v event.BoardUpdate) bool {
 	return changed
 }
 
+// The main timeline and detached timelines use the same full pin snapshot.
+// A generic board cache can also contain topics that were never pinned.
+func loadTimelinePins(ctx context.Context, c *zalo.Client, id model.ID, cloudSupported, useOAHistory bool) ([]inbox.Message, int64, bool) {
+	if c == nil || c.Board == nil || ctx.Err() != nil || (useOAHistory && !isCloudOfMeThread(c, id)) {
+		return nil, 0, false
+	}
+	var data json.RawMessage
+	var err error
+	if strings.HasPrefix(id.String(), "u") {
+		// My Documents uses the OA flag only for cloud history.
+		data, err = c.Board.ListFriendBoard(ctx, resolveDirectPeer(c, id), 0)
+	} else if cloudSupported {
+		data, err = c.Board.ListPins(ctx, id, 0)
+	} else {
+		return nil, 0, false
+	}
+	if err != nil {
+		return nil, 0, false
+	}
+	return decodePins(data)
+}
+
 // The group and one-on-one APIs put the version beside different list fields.
 // A missing array is not a server instruction to clear the current pins.
 func pinSnapshot(raw json.RawMessage) ([]boardTopic, int64, bool) {
@@ -1689,7 +1717,8 @@ func decodePins(raw json.RawMessage) ([]inbox.Message, int64, bool) {
 	if !ok {
 		return nil, 0, false
 	}
-	var pins []inbox.Message
+	// A valid empty response is cached too. Nil means not fetched yet.
+	pins := make([]inbox.Message, 0, min(len(topics), 50))
 	for _, t := range topics {
 		pins = append(pins, pinnedTopicItem(t))
 		if len(pins) >= 50 {
@@ -2458,40 +2487,16 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 		notice("Hội thoại đã thay đổi")
 		return
 	}
-	if !chatAccess(id) {
+	if screenLock.open() || !chatAccess(id) {
 		notice("Mở khóa hội thoại trước khi xem tin nhắn")
 		return
 	}
-	if mid != "" && i == selected {
-		for j, m := range groups.page {
-			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, time.Now().UnixMilli()) {
-				dismissSheet()
-				groups.pageOffset = j
-				groups.highlight(m.ID)
-				return
-			}
-		}
-		for j, m := range groups.history {
-			if (m.ID == mid || m.GlobalID == mid) && messageSearchable(m, time.Now().UnixMilli()) {
-				dismissSheet()
-				groups.page = slices.Clone(groups.history)
-				groups.pageOffset = j
-				groups.detached = true
-				groups.highlight(m.ID)
-				return
-			}
-		}
-	}
-	if local != nil || (online != nil && online.archive != nil) || mid == "" {
+	if local != nil || online == nil || online.archive != nil || mid == "" ||
+		online.c == nil || (groups.rows[i].Direct && !isCloudOfMeThread(online.c, id)) || !validID(model.ID(mid)) {
 		jumpMessage(i, id, mid, fallback)
 		return
 	}
-	if online == nil || online.c == nil || groups.rows[i].Direct || groups.rows[i].Left || !validID(model.ID(mid)) {
-		if fallback != "" {
-			confirm("Tin nhắn đã ghim", fallback, nil)
-		} else {
-			notice("Không tìm được tin nhắn trên máy")
-		}
+	if jumpLoadedMessage(i, id, mid, true) {
 		return
 	}
 	d := sheet
@@ -2505,7 +2510,11 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 			return nil, err
 		}
 		if recalled {
-			return func() { d.status = "Tin nhắn đã bị xóa hoặc thu hồi" }, nil
+			return func() {
+				if current() {
+					d.status = "Tin nhắn đã bị xóa hoặc thu hồi"
+				}
+			}, nil
 		}
 		if idx < 0 {
 			return func() {
@@ -2529,25 +2538,34 @@ func jumpBoardMessage(i int, id model.ID, mid, fallback string) {
 }
 
 func fetchMissingMessagePage(ctx context.Context, c *zalo.Client, id model.ID, mid string) ([]inbox.Message, int, bool, error) {
-	raw, err := c.Cloud.RangeGetV2(ctx, map[string]any{
-		"groupId":     id.StripGroupPrefix(),
-		"globalMsgId": mid,
-		"count":       50,
-		"msgJump":     1,
-	})
+	if c == nil || id == "" || mid == "" {
+		return nil, -1, false, errors.New("missing message jump identity")
+	}
+	_, direct := cloudTargetID(id)
+	if direct && !isCloudOfMeThread(c, id) {
+		return nil, -1, false, nil
+	}
+
+	// Use the same range decoder as normal cloud paging. It validates
+	// the response group and each row before constructing a timeline.
+	batch, err := fetchCloudRangeV2(ctx, c, nil, id, mid, true, nil)
 	if err == nil {
-		if batch, parseErr := parseCloudBatch(raw, id, c.SelfID(), true); parseErr == nil {
-			if slices.Contains(batch.recalls, mid) {
-				return nil, -1, true, nil
-			}
-			page := mergeHistory(batch.messages, nil)
-			for j, m := range page {
-				if m.ID == mid || m.GlobalID == mid {
-					return page, j, m.Recalled, nil
-				}
-			}
+		if slices.Contains(batch.recalls, mid) {
+			return nil, -1, true, nil
+		}
+		page := mergeHistory(batch.messages, nil)
+		hit := resolveJumpLocation(id, mid, page, nil, true)
+		if hit.rejected {
+			return nil, -1, true, nil
+		}
+		if hit.index >= 0 || direct {
+			return page, hit.index, false, nil
 		}
 	}
+	if direct || ctx.Err() != nil {
+		return nil, -1, false, err
+	}
+
 	raw, histErr := c.Group.GetHistory(ctx, id, mid, 32)
 	if histErr != nil {
 		if err != nil {
@@ -2555,17 +2573,27 @@ func fetchMissingMessagePage(ctx context.Context, c *zalo.Client, id model.ID, m
 		}
 		return nil, -1, false, histErr
 	}
+	var scope struct {
+		GroupID model.ID
+		Grid    model.ID
+	}
+	if data := decodeObject(raw); len(data) > 0 && data[0] == '{' {
+		if json.Unmarshal(data, &scope) != nil ||
+			scope.GroupID != "" && scope.GroupID.StripGroupPrefix() != id.StripGroupPrefix() ||
+			scope.Grid != "" && scope.Grid.StripGroupPrefix() != id.StripGroupPrefix() {
+			return nil, -1, false, errors.New("invalid message history scope")
+		}
+	}
 	page, ok := decodeHistory(raw, c.SelfID(), id)
 	if !ok {
 		return nil, -1, false, errors.New("invalid history page")
 	}
 	page = mergeHistory(page, nil)
-	for j, m := range page {
-		if m.ID == mid || m.GlobalID == mid {
-			return page, j, m.Recalled, nil
-		}
+	hit := resolveJumpLocation(id, mid, page, nil, true)
+	if hit.rejected {
+		return nil, -1, true, nil
 	}
-	return page, -1, false, nil
+	return page, hit.index, false, nil
 }
 
 type pinList struct {

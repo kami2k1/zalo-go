@@ -37,6 +37,8 @@ type Extra struct {
 	Styles         []model.StyleSpan `json:"styles,omitempty"`
 	Mentions       []model.Mention   `json:"mentions,omitempty"`
 	Urgency        model.Urgency     `json:"urgency,omitempty"`
+	// An undated replay can be assigned the local arrival time for ordering.
+	PhotoTimeUnknown bool `json:"photoTimeUnknown,omitempty"`
 }
 
 func (x Extra) isEmpty() bool {
@@ -46,6 +48,7 @@ func (x Extra) isEmpty() bool {
 		len(x.Styles)+len(x.Mentions) == 0 &&
 		x.Urgency == 0 &&
 		x.Type == "" &&
+		!x.PhotoTimeUnknown &&
 		x.MediaStoreID == "" &&
 		len(x.Payload) == 0 &&
 		!x.PayloadOmitted &&
@@ -143,6 +146,9 @@ func Metadata(m model.Message) string {
 			x.Type = MsgTypeInfoChat
 		}
 		x.Payload, x.PayloadOmitted = messagePayload(m)
+		if m.MsgType == model.MsgTypePhoto || m.MsgType == MsgTypePhotoGroup {
+			x.PhotoTimeUnknown = m.TimestampMS <= 0 && (m.Timestamp.IsZero() || m.Timestamp.UnixMilli() <= 0)
+		}
 		if (m.MsgType == model.MsgTypePhoto || m.MsgType == MsgTypeDoodle || m.MsgType == model.MsgTypeVideo) && len(x.Payload) > 0 && len(m.Raw) > 0 &&
 			(bytes.Contains(m.Raw, []byte("extMsgProp")) || bytes.Contains(m.Raw, []byte("groupLayoutId")) || bytes.Contains(m.Raw, []byte("group_layout_id")) ||
 				bytes.Contains(m.Raw, []byte("previewThumb")) || bytes.Contains(m.Raw, []byte("preview_thumb"))) {

@@ -32,6 +32,7 @@ type popoutArchivePageResult struct {
 
 type popoutChatTimelineState struct {
 	page               []inbox.Message
+	repair             timelineRepairKey
 	history            []inbox.Message
 	board              []inbox.Message
 	pageOffset         int
@@ -203,6 +204,7 @@ type popoutChatWindow struct {
 	dragging        bool
 	grabX, grabY    int32
 	lastLocalRev    uint64
+	pins            popoutPinState
 	tl              popoutChatTimelineState
 	hits            popoutChatHitsState
 	comp            popoutChatComposerState
@@ -308,6 +310,7 @@ func pruneClosedPopoutChats() {
 	for _, pc := range popoutChats {
 		if pc == nil || pc.sub == nil || pc.sub.closing {
 			if pc != nil {
+				pc.pins.stop()
 				pc.comp.suggestions.cancelLookup()
 			}
 			continue
@@ -525,7 +528,7 @@ func openPopoutChat(threadID model.ID) *popoutChatWindow {
 		return nil
 	}
 	slot := slotByThreadID(threadID)
-	if slot < 0 || slot >= len(groups.rows) || slot >= len(people) || groups.rows[slot].Left {
+	if slot < 0 || slot >= len(groups.rows) || slot >= len(people) || groups.rows[slot].Left || groups.rows[slot].Removed {
 		return nil
 	}
 	if online != nil && !chatAccess(threadID) {
@@ -609,8 +612,9 @@ func initPopoutChatState(pc *popoutChatWindow) {
 		})
 		return
 	}
+	pc.initPins()
 	if groups.store != nil {
-		pc.tl.page, pc.tl.older, pc.tl.pageError = groups.store.Page(pc.slot, -1, inbox.MaxPage)
+		pc.tl.page, pc.tl.older, _, pc.tl.pageError = readTimelineWindow(groups.store, pc.slot, -1, nil)
 		if online != nil && online.archive != nil && len(pc.tl.page) < inbox.MaxPage {
 			var oldest inbox.Message
 			if len(pc.tl.page) > 0 {
@@ -663,15 +667,24 @@ func (pc *popoutChatWindow) applyArchiveWindow(res popoutArchivePageResult) {
 			groups.extendPage(syncResult{newer: res.newer, history: res.msgs, historyOK: res.err == nil}, res.edge, true)
 		})
 	} else if res.err == nil && len(res.msgs) > 0 {
-		pc.tl.history = mergeHistory(pc.tl.history, res.msgs)
+		if res.edge.ID == "" {
+			pc.tl.history = res.msgs
+		} else {
+			// The initial archive page was read immediately below this
+			// exact row. Keep that overlap even after its RAM link expired.
+			pc.tl.history = mergeHistory([]inbox.Message{res.edge}, res.msgs)
+		}
 		if groups.store != nil {
-			groups.store.ApplyChanges(pc.slot, pc.tl.history)
 			if pc.atLatest() {
-				page, older, err := groups.store.Page(pc.slot, -1, inbox.MaxPage)
-				pc.tl.older, pc.tl.pageError = older, err
-				pc.tl.page = mergeHistory(page, pc.tl.history)
+				pc.readLatestWindow()
 			} else {
-				withChildChatContext(pc, func() { groups.mergeOlderHistory(res.msgs) })
+				// Continue from the frozen page, not a fresh head. Messages
+				// arriving after the reader scrolled must not move the anchor.
+				withChildChatContext(pc, func() {
+					groups.captureScrollAnchor()
+					groups.page, groups.older, _, groups.pageError = joinTimelineWindow(groups.store, pc.slot, groups.page, groups.older, false, groups.pageError, groups.history)
+					groups.reconcileScrollAnchor()
+				})
 			}
 		}
 	}
@@ -684,7 +697,7 @@ func (pc *popoutChatWindow) applyArchiveWindow(res popoutArchivePageResult) {
 // online.drafts / archive (or local SQLite) without disturbing Main Window's
 // own active draft or selection.
 func flushPopoutChatDraft(pc *popoutChatWindow) {
-	if pc == nil || pc.threadID == "" {
+	if pc == nil || pc.threadID == "" || !pc.sameSession() {
 		return
 	}
 	if online != nil {
@@ -756,8 +769,11 @@ func closePopoutChat(pc *popoutChatWindow) {
 		return
 	}
 
+	pc.pins.stop()
 	flushPopoutChatDraft(pc)
-	returnSelectedComposer(pc)
+	if pc.sameSession() {
+		returnSelectedComposer(pc)
+	}
 	pc.comp.suggestions.cancelLookup()
 
 	if timer := pc.comp.mentionPop.next.timer; timer != nil {
@@ -1553,7 +1569,7 @@ func drawPopoutChatSubWindow(sub *sdlSubWindow) {
 		return
 	}
 	pc.slot = slotByThreadID(pc.threadID)
-	if pc.slot < 0 || pc.slot >= len(people) || (online != nil && !chatAccess(pc.threadID)) {
+	if !pc.canDisplay() {
 		return
 	}
 	if name := people[pc.slot].name; name != "" && name != pc.title {
@@ -1807,7 +1823,7 @@ func stampPhotoOpenerIfDetached(openerWinID uint32) {
 func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 	evType := binary.LittleEndian.Uint32(ev[:4])
 	pc := findPopoutChatBySub(sub)
-	if pc == nil {
+	if pc == nil || !pc.sameSession() {
 		if evType == 0x1000 || evType == 0x1001 {
 			releaseDropText(&ev)
 		}
@@ -2600,10 +2616,11 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 			continue
 		}
 		pc.slot = slotByThreadID(pc.threadID)
-		if pc.slot < 0 || pc.slot >= len(people) || (online != nil && !chatAccess(pc.threadID)) {
+		if !pc.canDisplay() {
 			closePopoutChat(pc)
 			continue
 		}
+		pc.pollPins()
 		if name := people[pc.slot].name; name != "" && name != pc.title {
 			pc.title = name
 			pc.sub.setTitle("Zalo - " + name)
@@ -2635,15 +2652,8 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 					})
 				} else if groups.store != nil {
 					if pc.atLatest() {
-						page, older, err := groups.store.Page(pc.slot, -1, inbox.MaxPage)
-						pc.tl.older = older
-						pc.tl.pageError = err
+						pc.readLatestWindow()
 						pc.tl.incomingAtBottom = row.Incoming
-						if live && len(pc.tl.history) > 0 {
-							groups.store.ApplyChanges(pc.slot, pc.tl.history)
-							page = mergeHistory(page, pc.tl.history)
-						}
-						pc.tl.page = page
 					} else {
 						groups.store.ApplyChanges(pc.slot, pc.tl.page)
 						groups.store.ApplyChanges(pc.slot, pc.tl.history)

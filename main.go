@@ -164,7 +164,7 @@ func main() {
 		}
 		lock, isPrimary, lockErr := acquireSingleInstance(fwd, handleSingleInstanceIPC)
 		if lockErr != nil {
-			fmt.Fprintln(os.Stderr, "Không thể khóa thư mục dữ liệu:", lockErr)
+			showProfileStartupError(lockErr)
 			return
 		}
 		if !isPrimary {
@@ -182,7 +182,10 @@ func main() {
 	}
 	cfg, e := clientConfig(remember)
 	profileMigrationAllowed = false
-	must(e)
+	if e != nil {
+		showProfileStartupError(e)
+		return
+	}
 	sessionPath = cfg.SessionFile
 	client, e := zalo.NewClient(cfg)
 	if e != nil && remember {
@@ -199,7 +202,7 @@ func main() {
 	initSDL(opts.hidden)
 	defer shutdown()
 	if profileMigrationWarning != nil {
-		api.ShowSimpleMessageBox(0x30, "Zalo Go", "Chưa chuyển được dữ liệu. Ứng dụng vẫn dùng thư mục cũ.\n"+profileMigrationWarning.Error(), win)
+		api.ShowSimpleMessageBox(0x30, "Zalo Go", profileStartupMessage(profileMigrationWarning, true), win)
 	}
 	if live || (sampleMode && !opts.sampleSnap) {
 		desktopOS.startRuntime()

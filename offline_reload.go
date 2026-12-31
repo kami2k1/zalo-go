@@ -104,7 +104,7 @@ func (n *network) updateReloadSheet() bool {
 		d.add("Info_24_Line", "Chi tiết lượt tải", p.issue, nil)
 	}
 	if p.seenPending {
-		d.add("Info_24_Line", "Chưa đối chiếu xong dấu đã đọc", "get-last-seen chưa đủ dữ liệu · F5 để thử lại", nil)
+		d.add("Info_24_Line", "Chưa đối chiếu xong dấu đã đọc", "Sẽ tự thử lại get-last-seen khi có kết nối", nil)
 	}
 	if n.reloadQueued {
 		d.add("icon-outline-sync", "Đã nhận yêu cầu F5", "Sẽ kiểm tra lại một lần sau lượt này", nil)
@@ -341,11 +341,12 @@ func (n *network) reloadMessages(s *inbox.Store, a *archive, overflow map[string
 			stop()
 		}
 		p.pending = len(work.Groups)
-		if result.valid && n.ctx.Err() == nil {
-			p.stage = "Đang đối chiếu trạng thái đã đọc"
-			n.publishReload(p)
-			p.seenPending = n.reconcileStoredUnread(s) != nil
-		}
+	}
+	// The remote read cursor is independent of local history persistence.
+	if result.valid && n.ctx.Err() == nil {
+		p.stage = "Đang đối chiếu trạng thái đã đọc"
+		n.publishReload(p)
+		p.seenPending = n.reconcileStoredUnread(s) != nil
 	}
 	p.complete = true
 	switch {

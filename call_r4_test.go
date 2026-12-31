@@ -839,9 +839,9 @@ func TestCallR4DetachedSDL2WindowsAndProofPNGs(t *testing.T) {
 	if _, _, ok := activeCall.bridge.copySelfPreviewInto(nil, 0); ok {
 		t.Fatal("expected self preview cleared immediately after detached cam click")
 	}
-	if activeCall.bridge.selfSurface.texture != 0 || len(activeCall.bridge.selfSurface.lastRGBA) != 0 {
+	if activeCall.bridge.selfSurface.texture != 0 || len(activeCall.bridge.selfSurface.last.pixels) != 0 {
 		t.Fatalf("expected selfSurface cleared on cam OFF, got tex=%d lastRGBA=%d",
-			activeCall.bridge.selfSurface.texture, len(activeCall.bridge.selfSurface.lastRGBA))
+			activeCall.bridge.selfSurface.texture, len(activeCall.bridge.selfSurface.last.pixels))
 	}
 
 	renderAllDirtySubWindows()

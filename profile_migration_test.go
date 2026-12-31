@@ -92,12 +92,7 @@ func TestProfileMoveRejectsNestedTargetByAlias(t *testing.T) {
 		t.Fatal("accepted nested path")
 	}
 	link := filepath.Join(root, "linked")
-	if err := os.Symlink(src, link); err != nil {
-		if runtime.GOOS == "windows" {
-			t.Skip("test process cannot create directory symlinks")
-		}
-		t.Fatal(err)
-	}
+	makeProfileTestLink(t, src, link)
 	if err := saveProfileDataDir(filepath.Join(link, "inside")); err == nil {
 		t.Fatal("accepted aliased path into source")
 	}

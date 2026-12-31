@@ -352,6 +352,9 @@ func earliestVisibleMessageExpiryMS() int64 {
 // main SDL event loop sleeps deeply instead of polling at 10 Hz.
 func nextDeadline(now time.Time) time.Time {
 	var dl time.Time
+	if viewer != nil {
+		dl = earlierDeadline(dl, viewer.processing.due)
+	}
 	if viewer != nil && viewer.loadingPhoto() && !viewer.loadStarted.IsZero() {
 		if due := viewer.loadStarted.Add(viewerLoadingDelay); due.After(now) {
 			dl = earlierDeadline(dl, due)
@@ -437,6 +440,7 @@ func nextDeadline(now time.Time) time.Time {
 			if online.preloadAgain && !online.preloading && groups != nil && groups.store != nil {
 				dl = earlierDeadline(dl, online.lastPreload.Add(3*time.Second))
 			}
+			dl = earlierDeadline(dl, online.unreadRetryDeadline())
 			if len(online.senders.want) > 0 && !online.senders.due.IsZero() && online.senders.ready == nil {
 				dl = earlierDeadline(dl, online.senders.due)
 			}

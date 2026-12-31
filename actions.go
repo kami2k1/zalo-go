@@ -4032,7 +4032,7 @@ func messageMenu(m inbox.Message, x, y int) {
 			})
 		} else if online != nil {
 			owner, view := online, groups
-			op := operation{action: action, id: row.ID, direct: row.Direct, m: m, version: owner.version}
+			op := operation{action: action, id: row.ID, direct: row.Direct, m: m, version: pinVersionForWindow(owner, row.ID)}
 			caption := label + " trong cuộc trò chuyện với " + rowName + "?"
 			if !op.direct {
 				caption = label + " trong nhóm " + rowName + "? Tất cả thành viên sẽ thấy thay đổi này."
@@ -4719,6 +4719,9 @@ func mutatePinnedTopic(slot, idx int, remove bool) {
 		}
 		runOnSDLThread(func() {
 			if !pinBoardStillActive(owner, view, row.ID) {
+				if err == nil && groups == view {
+					refreshPopoutPins(owner, row.ID)
+				}
 				return
 			}
 			if err != nil {

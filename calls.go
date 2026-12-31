@@ -3667,7 +3667,7 @@ func (a *callState) update() bool {
 		}
 		if a.bridge.selfSurface != nil {
 			if a.bridge.paused.Load() {
-				if a.bridge.selfSurface.texture != 0 || len(a.bridge.selfSurface.lastRGBA) > 0 {
+				if a.bridge.selfSurface.texture != 0 || len(a.bridge.selfSurface.last.pixels) > 0 {
 					a.bridge.selfSurface.destroy()
 					frameReady = true
 				} else {

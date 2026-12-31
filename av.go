@@ -167,10 +167,12 @@ type mediaBridge struct {
 	screenSurface            *videoSurface
 	previewMu                sync.Mutex
 	selfPreviewPix           []byte
+	spareSelfPreview         []byte
 	selfPreviewW             int
 	selfPreviewH             int
 	selfPreviewGen           uint64
 	remotePreviewPix         []byte
+	spareRemotePreview       []byte
 	remotePreviewW           int
 	remotePreviewH           int
 	remotePreviewGen         uint64
@@ -295,7 +297,7 @@ func (b *mediaBridge) remoteVideoFresh(maxAge time.Duration) bool {
 	}
 	lastNS := b.lastRemoteVideoNS.Load()
 	if lastNS == 0 {
-		return true
+		return false
 	}
 	return time.Since(time.Unix(0, lastNS)) <= maxAge
 }
@@ -365,6 +367,7 @@ func (b *mediaBridge) clearSelfPreview() {
 	b.setSelfCamPlaceholder(false, "")
 	b.previewMu.Lock()
 	b.selfPreviewPix = nil
+	b.spareSelfPreview = nil
 	b.selfPreviewW = 0
 	b.selfPreviewH = 0
 	b.selfPreviewGen++
@@ -402,7 +405,13 @@ func (b *mediaBridge) updateSelfPreviewFrame(rgba []byte, w, h int) {
 	if b == nil || b.paused.Load() || len(rgba) < w*h*4 {
 		return
 	}
-	tmp := make([]byte, pipPreviewWidth*pipPreviewHeight*4)
+	b.previewMu.Lock()
+	tmp := b.spareSelfPreview
+	b.spareSelfPreview = nil
+	b.previewMu.Unlock()
+	if len(tmp) != pipPreviewWidth*pipPreviewHeight*4 {
+		tmp = make([]byte, pipPreviewWidth*pipPreviewHeight*4)
+	}
 	downsampleRGBAForPiP(rgba, w, h, tmp, pipPreviewWidth, pipPreviewHeight, true)
 	if b.paused.Load() {
 		return
@@ -412,7 +421,7 @@ func (b *mediaBridge) updateSelfPreviewFrame(rgba []byte, w, h int) {
 		b.previewMu.Unlock()
 		return
 	}
-	b.selfPreviewPix = tmp
+	b.spareSelfPreview, b.selfPreviewPix = b.selfPreviewPix, tmp
 	b.selfPreviewW = pipPreviewWidth
 	b.selfPreviewH = pipPreviewHeight
 	b.selfPreviewGen++
@@ -440,20 +449,6 @@ func (b *mediaBridge) copySelfPreviewInto(dst *image.NRGBA, lastGen uint64) (*im
 	copy(dst.Pix, b.selfPreviewPix)
 	b.previewMu.Unlock()
 	return dst, gen, true
-}
-
-func (b *mediaBridge) updateRemotePreviewFrame(rgba []byte, w, h int) {
-	if b == nil || len(rgba) < w*h*4 {
-		return
-	}
-	tmp := make([]byte, pipPreviewWidth*pipPreviewHeight*4)
-	downsampleRGBAForPiP(rgba, w, h, tmp, pipPreviewWidth, pipPreviewHeight, false)
-	b.previewMu.Lock()
-	b.remotePreviewPix = tmp
-	b.remotePreviewW = pipPreviewWidth
-	b.remotePreviewH = pipPreviewHeight
-	b.remotePreviewGen++
-	b.previewMu.Unlock()
 }
 
 func (b *mediaBridge) copyRemotePreviewInto(dst *image.NRGBA, lastGen uint64) (*image.NRGBA, uint64, bool) {
@@ -698,6 +693,17 @@ type h264SyncGate struct {
 	pps    []byte
 }
 
+// The YUV pipe declares its dimensions only once. Preserve the first
+// packet with a changed sequence header so the next decoder gets the
+// new SPS, including when SPS and PPS/IDR arrive in separate packets.
+func (g *h264SyncGate) changesSequence(p []byte) bool {
+	if !g.synced {
+		return false
+	}
+	has, _, _, sps, _ := h264InspectAU(p)
+	return has && !bytes.Equal(g.sps, sps)
+}
+
 func (g *h264SyncGate) reset() {
 	g.synced = false
 	g.sps = nil
@@ -876,41 +882,11 @@ drain:
 	}
 }
 
-type rgbaFrameTapReader struct {
-	src       io.Reader
-	frameSize int
-	acc       []byte
-	onFrame   func([]byte)
-}
-
-func newRGBAFrameTapReader(src io.Reader, frameSize int, onFrame func([]byte)) *rgbaFrameTapReader {
-	return &rgbaFrameTapReader{
-		src:       src,
-		frameSize: frameSize,
-		acc:       make([]byte, 0, frameSize),
-		onFrame:   onFrame,
-	}
-}
-
-func (r *rgbaFrameTapReader) Read(p []byte) (int, error) {
-	n, err := r.src.Read(p)
-	if n > 0 && r.onFrame != nil && r.frameSize > 0 {
-		rem := p[:n]
-		for len(rem) > 0 {
-			need := r.frameSize - len(r.acc)
-			take := min(need, len(rem))
-			r.acc = append(r.acc, rem[:take]...)
-			rem = rem[take:]
-			if len(r.acc) == r.frameSize {
-				r.onFrame(r.acc)
-				r.acc = r.acc[:0]
-			}
-		}
-	}
-	return n, err
-}
-
 func h264DecoderArgs(vf string) []string {
+	return h264OutputArgs(vf, "rgba", "rawvideo")
+}
+
+func h264OutputArgs(vf, format, mux string) []string {
 	return []string{
 		"-nostdin", "-hide_banner", "-loglevel", "error",
 		"-protocol_whitelist", "pipe",
@@ -921,9 +897,9 @@ func h264DecoderArgs(vf string) []string {
 		"-f", "h264", "-i", "pipe:0",
 		"-an", "-vf", vf,
 		"-fps_mode", "passthrough",
-		"-pix_fmt", "rgba",
+		"-pix_fmt", format,
 		"-flush_packets", "1",
-		"-f", "rawvideo", "pipe:1",
+		"-f", mux, "pipe:1",
 	}
 }
 
@@ -1130,13 +1106,18 @@ func (b *mediaBridge) playVideo(exe string) (func([]byte), error) {
 	vq := newVideoPacketQueue(64)
 	b.wg.Go(func() {
 		var gate h264SyncGate
+		var nextSequence []byte
 		const stallAUThreshold = 22
 		for b.ctx.Err() == nil {
 			// Phase 1: Gate FFmpeg startup on the first complete SPS+PPS+IDR
 			// keyframe so initial P-frames never crash or stall stream probing.
 			var firstAU []byte
 			for b.ctx.Err() == nil {
-				p, ok := vq.pop(b.ctx)
+				p, ok := nextSequence, true
+				nextSequence = nil
+				if len(p) == 0 {
+					p, ok = vq.pop(b.ctx)
+				}
 				if !ok {
 					return
 				}
@@ -1153,7 +1134,7 @@ func (b *mediaBridge) playVideo(exe string) (func([]byte), error) {
 			}
 
 			decCtx, decCancel := context.WithCancel(b.ctx)
-			cmd := mediaCommand(decCtx, exe, h264DecoderArgs(videoFilter)...)
+			cmd := mediaCommand(decCtx, exe, callVideoDecoderArgs()...)
 			stderr := &limitedBuffer{limit: 4096}
 			cmd.Stderr = stderr
 			pipe, err := cmd.StdinPipe()
@@ -1191,16 +1172,14 @@ func (b *mediaBridge) playVideo(exe string) (func([]byte), error) {
 			go func() {
 				defer close(readerDone)
 				defer decCancel()
-				tap := newRGBAFrameTapReader(out, videoBytes, func(frame []byte) {
+				err := b.surface.readCallFrames(decCtx, out, func(frame surfaceFrame) {
 					decodedInEpoch.Add(1)
 					b.remoteFramesDecoded.Add(1)
+					b.updateCallPreview(frame)
 					b.lastRemoteVideoNS.Store(time.Now().UnixNano())
-					b.updateRemotePreviewFrame(frame, videoWidth, videoHeight)
 				})
-				if b.surface != nil {
-					_ = b.surface.readFrames(decCtx, tap, nil)
-				} else {
-					_, _ = io.Copy(io.Discard, tap)
+				if err != nil && decCtx.Err() == nil {
+					b.setLastVideoErr(err.Error())
 				}
 			}()
 
@@ -1214,6 +1193,10 @@ func (b *mediaBridge) playVideo(exe string) (func([]byte), error) {
 			for !writeFailed && decCtx.Err() == nil {
 				p, ok := vq.pop(decCtx)
 				if !ok {
+					break
+				}
+				if gate.changesSequence(p) {
+					nextSequence = p
 					break
 				}
 				formatted, acceptOK := gate.accept(p)
@@ -1245,6 +1228,12 @@ func (b *mediaBridge) playVideo(exe string) (func([]byte), error) {
 
 			if b.ctx.Err() != nil {
 				return
+			}
+			if len(nextSequence) > 0 {
+				gate.reset()
+				b.lastRemoteVideoNS.Store(0)
+				b.surface.clearPending()
+				continue
 			}
 			// Transient video decode failure or stall: NEVER call b.fail()!
 			// Recover cleanly on next SPS+PPS+IDR and ask the peer for a keyframe.
@@ -1690,7 +1679,7 @@ func (b *mediaBridge) hotSwapAudio(isInput bool) bool {
 	return false
 }
 
-// startLocalPreviewDecoder runs a lightweight H.264 -> RGBA decoder scoped strictly
+// startLocalPreviewDecoder runs an H.264 preview decoder scoped strictly
 // to `ctx` so the local self-camera or screen-share preview surface updates live
 // without ever opening the camera device twice, and exits immediately when `ctx`
 // is cancelled (zero leaked FFmpeg processes on pause/stop!).
@@ -1702,10 +1691,15 @@ func (b *mediaBridge) startLocalPreviewDecoder(ctx context.Context, exe string, 
 	vq := newVideoPacketQueue(16)
 	b.wg.Go(func() {
 		var gate h264SyncGate
+		var nextSequence []byte
 		for ctx.Err() == nil {
 			var firstAU []byte
 			for ctx.Err() == nil {
-				p, ok := vq.pop(ctx)
+				p, ok := nextSequence, true
+				nextSequence = nil
+				if len(p) == 0 {
+					p, ok = vq.pop(ctx)
+				}
 				if !ok {
 					return
 				}
@@ -1720,7 +1714,11 @@ func (b *mediaBridge) startLocalPreviewDecoder(ctx context.Context, exe string, 
 			}
 
 			decCtx, decCancel := context.WithCancel(ctx)
-			cmd := mediaCommand(decCtx, exe, h264DecoderArgs(videoFilter)...)
+			args := callVideoDecoderArgs()
+			if isSelfCam {
+				args = h264DecoderArgs(videoFilter)
+			}
+			cmd := mediaCommand(decCtx, exe, args...)
 			stderr := &limitedBuffer{limit: 4096}
 			cmd.Stderr = stderr
 			pipe, err := cmd.StdinPipe()
@@ -1755,24 +1753,27 @@ func (b *mediaBridge) startLocalPreviewDecoder(ctx context.Context, exe string, 
 			go func() {
 				defer close(readerDone)
 				defer decCancel()
-				var reader io.Reader = out
-				if isSelfCam {
-					reader = newRGBAFrameTapReader(out, videoBytes, func(frame []byte) {
-						if b.paused.Load() {
-							return
-						}
-						ph, reason := detectPlaceholderCameraFrame(frame, videoWidth, videoHeight, b.activeCameraVirtual.Load())
-						if b.paused.Load() {
-							return
-						}
-						b.setSelfCamPlaceholder(ph, reason)
-						if !ph {
-							b.updateSelfPreviewFrame(frame, videoWidth, videoHeight)
-						}
-					})
+				if !isSelfCam {
+					if err := dst.readCallFrames(decCtx, out, nil); err != nil && decCtx.Err() == nil {
+						b.setLastVideoErr(err.Error())
+					}
+					return
 				}
-				_ = dst.readFrames(decCtx, reader, nil)
-				if isSelfCam && b.paused.Load() {
+				_ = dst.readRGBAFrames(decCtx, out, nil, 0, func(frame []byte) bool {
+					if b.paused.Load() {
+						return false
+					}
+					ph, reason := detectPlaceholderCameraFrame(frame, videoWidth, videoHeight, b.activeCameraVirtual.Load())
+					if b.paused.Load() || decCtx.Err() != nil {
+						return false
+					}
+					b.setSelfCamPlaceholder(ph, reason)
+					if !ph {
+						b.updateSelfPreviewFrame(frame, videoWidth, videoHeight)
+					}
+					return !b.paused.Load()
+				})
+				if b.paused.Load() {
 					dst.clearPending()
 				}
 			}()
@@ -1792,6 +1793,10 @@ func (b *mediaBridge) startLocalPreviewDecoder(ctx context.Context, exe string, 
 					break
 				}
 				if isSelfCam && b.paused.Load() {
+					break
+				}
+				if !isSelfCam && gate.changesSequence(p) {
+					nextSequence = p
 					break
 				}
 				formatted, acceptOK := gate.accept(p)
@@ -1818,6 +1823,10 @@ func (b *mediaBridge) startLocalPreviewDecoder(ctx context.Context, exe string, 
 				return
 			}
 			gate.reset()
+			if len(nextSequence) > 0 {
+				dst.clearPending()
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return

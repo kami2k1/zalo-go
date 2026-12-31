@@ -252,6 +252,7 @@ type network struct {
 	recentChecked     sync.Map // group ID -> last server check in this login
 	preloading        bool
 	preloadAgain      bool
+	unreadRetry       unreadRetryState
 	reloaded          chan bool
 	lastPreload       time.Time
 	markResults       chan markSnapshot
@@ -278,6 +279,7 @@ type network struct {
 	e2eeSignals     chan event.E2EESignal
 	syncStates      chan event.SyncState
 	friendCards     friendCardCache
+	peerExtras      peerExtraCache
 	aiControlPushes chan aiControlPush
 	netErrors       chan error
 	echoUpdates     chan echoNotice
@@ -1551,6 +1553,8 @@ func (n *network) fetch() {
 	n.stop = stop
 	n.bindMu.Unlock()
 	id, seq, before, cache, newer := n.current, n.sequence, n.before, n.currentArchive(), n.newer
+	// Resolve OA status while the SDL thread owns the directory and header.
+	cloudSupported, useOAHistory := isCloudHistorySupported(n.c, id)
 	if before.ID == "" && !newer {
 		n.hydrateThreadStatus(id)
 		n.probePeerType(id)
@@ -1590,25 +1594,9 @@ func (n *network) fetch() {
 				}
 			}
 		}
-		cloudSupported, useOAHistory := isCloudHistorySupported(n.c, id)
-		// My Documents uses the OA flag only on cloud history requests.
-		// Its pins are a friend board, just like a regular direct chat.
 		loadPins := func() {
-			if older || n.c == nil || n.c.Board == nil || ctx.Err() != nil ||
-				(useOAHistory && !isCloudOfMeThread(n.c, id)) {
-				return
-			}
-			var data json.RawMessage
-			var err error
-			if strings.HasPrefix(id.String(), "u") {
-				data, err = n.c.Board.ListFriendBoard(ctx, resolveDirectPeer(n.c, id), 0)
-			} else if cloudSupported {
-				data, err = n.c.Board.ListPins(ctx, id, 0)
-			} else {
-				return
-			}
-			if err == nil {
-				r.board, r.version, r.pinsOK = decodePins(data)
+			if !older {
+				r.board, r.version, r.pinsOK = loadTimelinePins(ctx, n.c, id, cloudSupported, useOAHistory)
 			}
 		}
 		if !cloudSupported {
@@ -1826,6 +1814,11 @@ func (n *network) refreshPreviews() {
 		return
 	}
 	n.preloadAgain = false
+	// A queued or immediate F5 can advance a failed cursor lookup. The
+	// separate reconnect deadline still coalesces socket bursts.
+	if (n.reloadQueued || n.lastPreload.IsZero()) && len(n.unreadRetry.pending) > 0 {
+		n.unreadRetry.due = time.Now()
+	}
 	n.reloadQueued = false
 	n.preloading = true
 	n.publishReload(reloadProgress{stage: "Đang tải tin mới từ máy chủ"})
@@ -2067,6 +2060,10 @@ drain:
 					// reconnectSync is lossless even when connEvents overflows.
 					// Scheduling here as well would queue a second full reload.
 					n.sharing.keepAliveNext = now.Add(keepAliveInterval)
+				} else {
+					// The first HTTP lookup can fail before the initial socket
+					// connects. Recheck that queue without another full reload.
+					n.unreadRetry.reconnected(now)
 				}
 				if !screenLock.open() {
 					n.sharing.activePingNext = now.Add(activePingInterval)
@@ -2396,6 +2393,9 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 		}
 	case "keepalive", "typing", "status":
 	default:
+		if op.action == "pin" || op.action == "unpin" {
+			refreshPopoutPins(n, op.id)
+		}
 		if hasRow && op.id == row.ID {
 			n.schedule(row.ID)
 			notice("Đã cập nhật tin ghim")
@@ -2493,7 +2493,7 @@ func (n *network) tick() bool {
 		changed = true
 		if p := n.reloadProgress.Load(); p != nil {
 			n.reloadBannerUntil = now.Add(10 * time.Second)
-			if !ok {
+			if !ok && (!p.seenPending || p.failed > 0 || p.pending > 0) {
 				notice(p.stage + " · Nhấn F5 để thử lại")
 			}
 		} else if !ok {
@@ -2510,7 +2510,9 @@ func (n *network) tick() bool {
 	needGlobal := n.globalRefresh.Swap(false)
 	needReschedule := false
 	if n.reconnectSync.Swap(false) {
+		n.unreadRetry.reconnected(now)
 		n.sendTabMarks()
+		refreshPopoutPins(n, "")
 		n.recentChecked.Clear()
 		n.lastPreload = time.Time{}
 		needGlobal = true
@@ -2536,6 +2538,9 @@ drainUpdates:
 		if needGlobal && hasRow {
 			needReschedule = true
 		}
+		changed = true
+	}
+	if n.tickUnreadRetry(now) {
 		changed = true
 	}
 	if n.updateReloadSheet() {
@@ -2617,9 +2622,7 @@ drainReady:
 					}
 				}
 				if r.pinsOK {
-					groups.board = r.board
-					boardIndex = 0
-					n.version = r.version
+					applyTimelinePins(n, r.id, r.board, r.version)
 				}
 				if groups.atLatest() {
 					groups.read(-1)

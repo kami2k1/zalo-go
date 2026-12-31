@@ -314,7 +314,6 @@ func openPeerProfile(slot int) {
 			d.incomingReqMsg = strings.TrimSpace(msg)
 		}
 	}
-	d.loadSharedPhotos(slot, r.ID)
 	social = d
 	if isOA {
 		if local != nil {
@@ -415,39 +414,6 @@ func (d *socialDialog) toggleBlockOA() {
 	})
 }
 
-func (d *socialDialog) loadSharedPhotos(slot int, threadID model.ID) {
-	d.sharedPhotos = nil
-	add := func(m inbox.Message) {
-		if len(d.sharedPhotos) >= 4 || m.Recalled {
-			return
-		}
-		thumb := strings.TrimSpace(m.Thumb)
-		if thumb == "" {
-			return
-		}
-		d.sharedPhotos = append(d.sharedPhotos, sharedPhotoThumb{
-			Thumb:   thumb,
-			Full:    thumb,
-			Caption: m.Text,
-		})
-	}
-	if groups != nil && slot >= 0 && slot == selected {
-		for i := len(groups.page) - 1; i >= 0 && len(d.sharedPhotos) < 4; i-- {
-			add(groups.page[i])
-		}
-	}
-	if len(d.sharedPhotos) < 4 && online != nil && online.archive != nil && !threadID.IsEmpty() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		list, err := online.archive.page(ctx, threadID, inbox.Message{})
-		cancel()
-		if err == nil {
-			for i := len(list) - 1; i >= 0 && len(d.sharedPhotos) < 4; i-- {
-				add(list[i])
-			}
-		}
-	}
-}
-
 func openProfileByUser(u *model.UserProfile, backMode string) {
 	if u == nil || u.UID.IsEmpty() || u.UID == "0" {
 		return
@@ -491,13 +457,7 @@ func openProfileByUser(u *model.UserProfile, backMode string) {
 			d.incomingReqMsg = strings.TrimSpace(msg)
 		}
 	}
-	var threadID model.ID
-	if slot >= 0 && groups != nil && slot < len(groups.rows) {
-		threadID = groups.rows[slot].ID
-	} else if !isSelf && socialNumericID(uid) {
-		threadID = "u" + uid
-	}
-	d.loadSharedPhotos(slot, threadID)
+	d.sharedPhotos = nil
 	if online != nil && online.c != nil && !isSelf && socialNumericID(uid) {
 		d.run(socialTask{action: "peerProfile", target: uid})
 	}
@@ -534,7 +494,7 @@ func openMutualGroupsModal(slot int) {
 	}
 	r := groups.rows[slot]
 	uid := socialStripUserID(r.ID)
-	if live && (!socialNumericID(uid) || online != nil && online.c != nil && uid == online.c.SelfID()) {
+	if !rowShowsPeerGroups(r) || live && !socialNumericID(uid) {
 		return
 	}
 	closeMenu()
@@ -924,6 +884,11 @@ func (d *socialDialog) confirmAvatarCropUpload() {
 	d.run(socialTask{action: "uploadAvatar", fileName: name, uploadBytes: raw})
 }
 
+// Apply current visibility on SDL, after a response has arrived.
+func visibleMutualItems(items []mutualGroupItem) []mutualGroupItem {
+	return slices.DeleteFunc(items, func(g mutualGroupItem) bool { return !visiblePeerGroup(g.GroupID) })
+}
+
 func (d *socialDialog) syncMutualChoices() {
 	d.choices = d.choices[:0]
 	for _, g := range d.mutualGroups {
@@ -942,7 +907,29 @@ func (d *socialDialog) syncMutualChoices() {
 	d.filter()
 }
 
+func (d *socialDialog) showPeerGroups() bool {
+	if d.profileSelf || d.profileIsOA {
+		return false
+	}
+	if local != nil || online == nil || online.c == nil {
+		return true
+	}
+	uid := socialStripUserID(d.target)
+	if d.profile != nil && !d.profile.UID.IsEmpty() {
+		uid = socialStripUserID(d.profile.UID)
+	}
+	if groups != nil && d.slot >= 0 && d.slot < len(groups.rows) {
+		if r := groups.rows[d.slot]; r.Direct && normalizeUserID(r.ID) == uid {
+			return rowShowsPeerGroups(r)
+		}
+	}
+	return peerGroupsEnabled(online.c, uid)
+}
+
 func (d *socialDialog) enterMutualGroups() {
+	if !d.showPeerGroups() {
+		return
+	}
 	if d.mode == "profile" {
 		d.backMode = "profile"
 	}
@@ -956,7 +943,10 @@ func (d *socialDialog) enterMutualGroups() {
 		return
 	}
 	if d.mutualLoaded && d.mutualErr == "" {
-		d.mutualGroups = hydrateMutualGroupMetadata(d.mutualGroups, groups.rows, people)
+		d.mutualGroups = visibleMutualItems(d.mutualGroups)
+		if groups != nil {
+			d.mutualGroups = hydrateMutualGroupMetadata(d.mutualGroups, groups.rows, people)
+		}
 		d.syncMutualChoices()
 		return
 	}
@@ -987,16 +977,7 @@ func (d *socialDialog) openMutualGroup(item mutualGroupItem) {
 		return
 	}
 	d.close()
-	for i, r := range groups.rows {
-		if r.Direct {
-			continue // Strictly skip direct conversations to avoid UID/groupId confusion.
-		}
-		if rowGID, ok := socialStripGroupID(r.ID.String()); ok && rowGID == gid {
-			focusConversation(i)
-			return
-		}
-	}
-	showConversation(gid, item.Name, item.MemberCount, item.Avatar)
+	openRelatedGroup(gid, item.Name, item.MemberCount, item.Avatar)
 }
 
 func (d *socialDialog) enterMultiInvite() {
@@ -1156,6 +1137,13 @@ func (d *socialDialog) filter() {
 func (d *socialDialog) run(job socialTask) {
 	if d.done != nil || online == nil || online.c == nil {
 		return
+	}
+	if job.action == "peerProfile" || job.action == "mutualGroups" {
+		job.extra = &online.peerExtras
+		if groups != nil && d.slot >= 0 && d.slot < len(groups.rows) {
+			r := groups.rows[d.slot]
+			job.skipPeerExtra = r.Direct && normalizeUserID(r.ID) == socialStripUserID(job.target) && (isThreadOARow(r) || isThreadBotRow(r))
+		}
 	}
 	d.job = job
 	if job.action == "lookup" {
@@ -1428,11 +1416,12 @@ func (d *socialDialog) handleSuccess(res socialResult) {
 			if d.profile != nil && res.profile.Alias == "" && d.profile.Alias != "" {
 				res.profile.Alias = d.profile.Alias
 			}
-			if d.slot >= 0 && d.slot < len(groups.rows) && groups.rows[d.slot].Friend {
+			if groups != nil && d.slot >= 0 && d.slot < len(groups.rows) && groups.rows[d.slot].Direct && normalizeUserID(groups.rows[d.slot].ID) == res.profile.UID && groups.rows[d.slot].Friend {
 				res.profile.IsFriend = true
 			}
 			d.profile = res.profile
 		}
+		d.sharedPhotos = res.peerPhotos
 		if res.mutualErr != nil {
 			d.mutualLoaded = true
 			d.mutualErr = "Không tải được danh sách nhóm chung."
@@ -1440,9 +1429,9 @@ func (d *socialDialog) handleSuccess(res socialResult) {
 			d.mutualLoaded = true
 			d.mutualErr = ""
 			if groups != nil {
-				d.mutualGroups = hydrateMutualGroupMetadata(res.mutualGroups, groups.rows, people)
+				d.mutualGroups = hydrateMutualGroupMetadata(visibleMutualItems(res.mutualGroups), groups.rows, people)
 			} else {
-				d.mutualGroups = res.mutualGroups
+				d.mutualGroups = visibleMutualItems(res.mutualGroups)
 			}
 		}
 	case "updateProfile":
@@ -1537,9 +1526,9 @@ func (d *socialDialog) handleSuccess(res socialResult) {
 		d.mutualLoaded = true
 		d.mutualErr = ""
 		if groups != nil {
-			d.mutualGroups = hydrateMutualGroupMetadata(res.mutualGroups, groups.rows, people)
+			d.mutualGroups = hydrateMutualGroupMetadata(visibleMutualItems(res.mutualGroups), groups.rows, people)
 		} else {
-			d.mutualGroups = res.mutualGroups
+			d.mutualGroups = visibleMutualItems(res.mutualGroups)
 		}
 		if d.mode == "mutualGroups" {
 			d.syncMutualChoices()
