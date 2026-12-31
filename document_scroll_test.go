@@ -48,6 +48,7 @@ func TestDocumentWheelAcrossArchiveWindowsSDL(t *testing.T) {
 func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) {
 	t.Helper()
 	var expected []string
+	var candidates []inbox.Message
 	var edge inbox.Message
 	for {
 		page, e := a.page(t.Context(), id, edge)
@@ -59,8 +60,23 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) 
 		}
 		for _, m := range page {
 			expected = append(expected, m.ID)
+			if m.Details().Type.IsHistoryControl() || m.DeletedForMe {
+				t.Fatal("control instruction or hidden row in document view")
+			}
+			if a.isCloudThread(id) && m.Self && m.Extra != "" && m.ClientID != "" {
+				candidates = append(candidates, m)
+			}
 		}
 		edge = page[len(page)-1]
+	}
+	aliases := documentViewAliases(candidates, id, a.owner)
+	// A missing ID is allowed only when it is a provisional attachment
+	// with an unambiguous server copy. The server ID itself must be painted
+	// in each direction. Never subtract an expected count in advance.
+	for alias, canonical := range aliases {
+		if alias == canonical || canonical == "" {
+			t.Fatal("invalid document alias")
+		}
 	}
 	if len(expected) == 0 {
 		t.Fatal("no visible documents")
@@ -172,15 +188,26 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) 
 			groups.scrollWheel(direction)
 			pump()
 		}
-		var missing int
+		var missing, replaced, duplicates int
 		for _, key := range expected {
+			if canonical, ok := aliases[key]; ok && drawn[canonical] {
+				if drawn[key] {
+					duplicates++
+				} else {
+					replaced++
+				}
+				continue
+			}
 			if !drawn[key] {
 				missing++
 			}
 		}
-		t.Logf("wheel direction=%d frames=%d expected=%d not_rendered=%d", direction, frames, len(expected), missing)
+		t.Logf("wheel direction=%d frames=%d expected=%d drawn=%d merged_aliases=%d repeated_aliases=%d not_rendered=%d", direction, frames, len(expected), len(drawn), replaced, duplicates, missing)
 		if missing > 0 {
 			t.Error("wheel skipped messages")
+		}
+		if duplicates > 0 {
+			t.Error("temporary and canonical attachment both rendered")
 		}
 	}
 	if !groups.atLatest() || groups.page[0].ID != expected[0] {

@@ -21,9 +21,9 @@ func sameViewerPhotoRecord(old, fresh inbox.Message) bool {
 		sameLibraryMedia(old, fresh, x, y, x.Card(old), y.Card(fresh))
 }
 
-// Reuse only metadata already delivered for this conversation. A retry
-// must not open another conversation, change its filters, or launch a sync.
-func (v *photoViewer) refreshFailedPhoto() {
+// A retry or an explicit HD upgrade may reuse metadata already delivered
+// for this conversation without changing filters or launching a sync.
+func (v *photoViewer) refreshPhotoSources() {
 	if v.entry.kind != model.MsgTypePhoto || v.entry.itemIndex >= 0 || v.message.ThreadID == "" ||
 		groups == nil || screenLock.open() {
 		return
@@ -67,6 +67,11 @@ func (v *photoViewer) refreshFailedPhoto() {
 		entry, ok := buildPhotoEntry(m, -1)
 		if !ok || entry.hdURL == v.entry.hdURL && entry.stdURL == v.entry.stdURL &&
 			entry.originalURL == v.entry.originalURL && entry.thumb == v.entry.thumb {
+			continue
+		}
+		// A newer thumbnail in the timeline must not stop an HD upgrade
+		// from reaching a renewed HD link in the media panel.
+		if v.full != nil && v.hdMode && photoCompatibilityURL(entry.hdURL) == photoCompatibilityURL(v.entry.hdURL) {
 			continue
 		}
 		if s := v.panelSource; s != nil {

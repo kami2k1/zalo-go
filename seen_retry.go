@@ -144,7 +144,7 @@ func (r savedSeenRetry) valid(owner model.ID) bool {
 	m := r.Message
 	if r.Attempts > maxSeenAttempts || r.Expires < 0 || r.RetryAtMS < 0 || !validID(m.Global) ||
 		!validID(m.Sender) || m.Sender == owner || m.Client == "" || len(m.Client) > 128 ||
-		m.Type == "" || len(m.Type) > 128 || m.Type == model.MsgTypeUndo || m.Timestamp <= 0 {
+		m.Type == "" || len(m.Type) > 128 || m.Type.IsHistoryControl() || m.Timestamp <= 0 {
 		return false
 	}
 	if strings.HasPrefix(r.Thread.String(), "u") {

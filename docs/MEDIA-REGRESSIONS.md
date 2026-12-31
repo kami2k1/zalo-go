@@ -1,5 +1,12 @@
 # Ảnh trong chat và cửa sổ xem ảnh
 
+## Lượt rà ngày 31/12/2026
+
+- [Ảnh HD khi đã mở ảnh thường](../photo_viewer_refresh_hd_test.go) tái hiện đường dẫn HD hết hạn. Với máy chủ thử nghiệm, lần bấm HD tiếp theo phải nâng ảnh từ 80 lên 640 pixel và giữ mức phóng 275%. Trường hợp chỉ đổi thumbnail, sai mã, khác tác giả hoặc khác hội thoại không được dùng để đổi nguồn.
+- [Duy trì nguồn ảnh](../photo_source_continuity_test.go) kiểm tra khi trang tải lại thiếu một số biến thể, khi cùng ảnh nhận được địa chỉ mới và khi dữ liệu cũ đến sau sự kiện xóa.
+- [Cuộn My Documents](../document_view_duplicates_test.go) kiểm tra bản chính nằm ở trang kế tiếp, bản tạm ở rìa danh sách và hai tệp khác nhau có cùng mã thiết bị. Kiểm thử giữ cả bản gốc trong kho.
+- [Gợi ý sticker](../sticker_suggestion_recovery_test.go) kiểm tra thiếu dữ liệu chuyển động khi dùng bộ đệm từ khóa và tải lại ảnh xem trước. Dữ liệu thực tế phụ thuộc bộ sticker được máy chủ trả về.
+
 ## Lượt rà ngày 30/12/2026
 
 - [Tin đơn và album](../internal/inbox/photo_sources_regression_test.go) giữ riêng nguồn thường, HD và gốc nếu máy chủ cung cấp đủ. [Kho ảnh](../library_refresh_test.go) cũng giữ nguồn gốc khi làm mới. Nguồn thiếu hoặc trùng không tạo thêm một mức ảnh.

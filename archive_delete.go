@@ -216,8 +216,9 @@ func (a *archive) ClearHistoryThrough(id model.ID, b inbox.DeletionBoundary) err
 // A response already in flight when the deletion committed must not get
 // merged into the visible timeline, even when the write path rejected it.
 func (a *archive) afterDeletion(id model.ID, list []inbox.Message) []inbox.Message {
-	if b, ok := a.deletion(id); ok {
-		return slices.DeleteFunc(list, func(m inbox.Message) bool { return b.Covers(m.At, m.ID) })
+	b, ok := a.deletion(id)
+	if v := a.documents.index.Load(); !ok && (v == nil || v.Thread != id) {
+		return list
 	}
-	return list
+	return slices.DeleteFunc(list, func(m inbox.Message) bool { return ok && b.Covers(m.At, m.ID) || a.hiddenDocumentRow(id, m) })
 }

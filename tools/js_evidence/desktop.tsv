@@ -1,100 +1,100 @@
 source	line	feature	go	core	test	note
-study/main/compact-app/3dTn.js	208	Đặt cửa sổ chat rời nối tiếp	popout_chat.go:20,popout_chat.go:402		multiwin_test.go:309	Bước xếp lệch 18 theo ngang và 32 theo dọc có trong cả hai.
-study/main/compact-app/3dTn.js	550	Ẩn các cửa sổ con đang hiện	desktop_picker.go:100,multiwin.go:489		desktop_media_regression_test.go:19	JS ghi nhớ trạng thái phóng to và toàn màn hình. Go lưu các cửa sổ cần hiện lại.
+study/main/compact-app/3dTn.js	208	Đặt cửa sổ chat rời nối tiếp	popout_chat.go:20,popout_chat.go:401		multiwin_test.go:309	Bước xếp lệch 18 theo ngang và 32 theo dọc có trong cả hai.
+study/main/compact-app/3dTn.js	550	Ẩn các cửa sổ con đang hiện	desktop_picker.go:100,multiwin.go:490		desktop_media_regression_test.go:19	JS ghi nhớ trạng thái phóng to và toàn màn hình. Go lưu các cửa sổ cần hiện lại.
 study/main/compact-app/3dTn.js	578	Phục hồi cửa sổ chính từ cửa sổ phụ	desktop.go:1308		desktop_test.go:399	Điểm chung là kiểm tra thu nhỏ trước khi hiển thị.
-study/main/compact-app/3t1t.js	58	Giới hạn kích thước MediaViewer v2	multiwin.go:46,multiwin.go:1679		window_caption_test.go:313	Bình thường tối thiểu 760×480, tối đa lúc mở mới 1920×1080. Go giới hạn thêm theo vùng làm việc khi màn nhỏ.
-study/main/compact-app/3t1t.js	77	Căn giữa cửa sổ ảnh trên màn hình	multiwin.go:1623,runtime_perf.go:884		window_caption_test.go:313	Tính khung trong hệ tọa độ cửa sổ mở ảnh, kể cả màn hình ở bên trái màn hình chính.
-study/main/compact-app/3t1t.js	85	Tính kích thước ban đầu và khôi phục khung ảnh	multiwin.go:1623,multiwin.go:1644		window_caption_test.go:313	Mở lần đầu theo 80% chiều rộng và tỷ lệ 16:9. Khung lưu được giới hạn theo vùng làm việc.
+study/main/compact-app/3t1t.js	58	Giới hạn kích thước MediaViewer v2	multiwin.go:46,multiwin.go:1701		window_caption_test.go:319	Bình thường tối thiểu 760×480, tối đa lúc mở mới 1920×1080. Go giới hạn thêm theo vùng làm việc khi màn nhỏ.
+study/main/compact-app/3t1t.js	77	Căn giữa cửa sổ ảnh trên màn hình	multiwin.go:1645,runtime_perf.go:885		window_caption_test.go:319	Tính khung trong hệ tọa độ cửa sổ mở ảnh, kể cả màn hình ở bên trái màn hình chính.
+study/main/compact-app/3t1t.js	85	Tính kích thước ban đầu và khôi phục khung ảnh	multiwin.go:1645,multiwin.go:1666		window_caption_test.go:319	Mở lần đầu theo 80% chiều rộng và tỷ lệ 16:9. Khung lưu được giới hạn theo vùng làm việc.
 study/main/compact-app/9iYi.js	219	Hẹn giờ cập nhật lúc cửa sổ thu nhỏ				JS bắt đầu đếm ngược sau khi thu nhỏ và dừng khi phục hồi. Chưa thấy cơ chế cùng mục đích trong Go.
-study/main/compact-app/A3j4.js	3	Lệnh điều khiển cửa sổ	desktop.go:765,events.go:1001,multiwin.go:528,multiwin.go:567		window_caption_test.go:130,window_caption_test.go:170	JS khai báo kênh IPC. Go xử lý nút trong sự kiện SDL.
-study/main/compact-app/A6RG.js	222	Thu nhỏ cửa sổ ứng dụng rút gọn	desktop.go:765		window_caption_test.go:130	Mới đối chiếu hành vi thu nhỏ với cửa sổ chính của Go.
+study/main/compact-app/A3j4.js	3	Lệnh điều khiển cửa sổ	desktop.go:765,events.go:1004,multiwin.go:529,multiwin.go:568		window_caption_test.go:136,window_caption_test.go:176	JS khai báo kênh IPC. Go xử lý nút trong sự kiện SDL.
+study/main/compact-app/A6RG.js	222	Thu nhỏ cửa sổ ứng dụng rút gọn	desktop.go:765		window_caption_test.go:136	Mới đối chiếu hành vi thu nhỏ với cửa sổ chính của Go.
 study/main/compact-app/A6RG.js	1528	Đóng cửa sổ ứng dụng rút gọn	desktop.go:1262		desktop_test.go:399	Nhánh giữ cửa sổ lại trong module JS này chỉ chạy trên macOS.
 study/main/compact-app/A6RG.js	1546	Định danh ứng dụng rút gọn Windows	tray_windows.go:44		taskbar_identity_windows_test.go:12	Go dùng định danh ứng dụng riêng.
-study/main/compact-app/FEqq.js	12	Thu nhỏ đúng cửa sổ	desktop.go:765,multiwin.go:528		window_caption_test.go:130,window_caption_test.go:170	Go dùng lệnh thu nhỏ riêng cho cửa sổ chính và phụ.
-study/main/compact-app/FEqq.js	20	Đổi giữa phóng to và phục hồi	events.go:1001,multiwin.go:567		window_caption_test.go:130,window_caption_test.go:170	JS cho phép đặt trạng thái cụ thể hoặc đảo trạng thái.
+study/main/compact-app/FEqq.js	12	Thu nhỏ đúng cửa sổ	desktop.go:765,multiwin.go:529		window_caption_test.go:136,window_caption_test.go:176	Go dùng lệnh thu nhỏ riêng cho cửa sổ chính và phụ.
+study/main/compact-app/FEqq.js	20	Đổi giữa phóng to và phục hồi	events.go:1004,multiwin.go:568		window_caption_test.go:136,window_caption_test.go:176	JS cho phép đặt trạng thái cụ thể hoặc đảo trạng thái.
 study/main/compact-app/FEqq.js	61	Toàn màn hình cấp hệ điều hành				Chưa thấy lệnh tương ứng cho cửa sổ chính trong SDL. Phóng to cửa sổ là thao tác khác.
 study/main/compact-app/FEqq.js	72	Nháy biểu tượng thanh tác vụ	desktop.go:788,desktop.go:1127		desktop_test.go:475	Go dùng hàm nháy cửa sổ SDL.
 study/main/compact-app/FEqq.js	147	Bảo vệ nội dung khi chụp màn hình	desktop_picker.go:100		screenshot_actions_test.go:234	JS đặt bảo vệ cấp cửa sổ. Go ẩn cửa sổ khi tự chụp, chưa thấy phần ngăn ứng dụng khác chụp trên Windows.
 study/main/compact-app/FEqq.js	947	Thoát ứng dụng	desktop.go:1338,desktop.go:807		desktop_test.go:399	Go gửi yêu cầu thoát qua hàng đợi SDL.
 study/main/compact-app/FEqq.js	3863	Kiểm tra khả năng hiển thị thông báo	notif_popup_windows.go:784,desktop.go:2026		desktop_test.go:532	Go chọn bộ hiển thị theo hệ điều hành.
-study/main/compact-app/Hfa6.js	9	Quản lý các cửa sổ phụ theo ID	multiwin.go:262,multiwin.go:306,multiwin.go:450,multiwin.go:1024		multiwin_test.go:309	JS đóng đối tượng cũ khi đặt lại cùng ID. Go quản lý riêng ID SDL và hội thoại.
-study/main/compact-app/Hfa6.js	50	Đưa cửa sổ ảnh có sẵn ra trước	multiwin.go:1664,multiwin.go:500		multiwin_test.go:704	Hiển thị lại và lấy tiêu điểm. Go phục hồi trước nếu đã thu nhỏ.
-study/main/compact-app/Hfa6.js	146	Lưu kích thước và vị trí popup	multiwin.go:1586,runtime_perf.go:950		perf_p3_test.go:541	Đã thấy lưu khung chính và ảnh trong Go. Chưa xác nhận mọi loại popup.
-study/main/compact-app/Hfa6.js	179	Áp dụng ngưỡng tối thiểu của MediaViewer v2	multiwin.go:46,multiwin.go:1679		window_caption_test.go:313	Tùy chọn cửa sổ v2 lấy giới hạn từ hằng số trong 3t1t.js.
-study/main/compact-app/IeyM.js	3	Chọn cửa sổ nhận lệnh	multiwin.go:306,multiwin.go:412,multiwin.go:1331		multiwin_test.go:125,window_caption_test.go:170	JS tra ID rồi mới dùng bên gửi. Go phân luồng theo ID cửa sổ SDL.
+study/main/compact-app/Hfa6.js	9	Quản lý các cửa sổ phụ theo ID	multiwin.go:263,multiwin.go:307,multiwin.go:451,multiwin.go:1033		multiwin_test.go:309	JS đóng đối tượng cũ khi đặt lại cùng ID. Go quản lý riêng ID SDL và hội thoại.
+study/main/compact-app/Hfa6.js	50	Đưa cửa sổ ảnh có sẵn ra trước	multiwin.go:1686,multiwin.go:501		multiwin_test.go:704	Hiển thị lại và lấy tiêu điểm. Go phục hồi trước nếu đã thu nhỏ.
+study/main/compact-app/Hfa6.js	146	Lưu kích thước và vị trí popup	multiwin.go:1608,runtime_perf.go:951		perf_p3_test.go:541	Đã thấy lưu khung chính và ảnh trong Go. Chưa xác nhận mọi loại popup.
+study/main/compact-app/Hfa6.js	179	Áp dụng ngưỡng tối thiểu của MediaViewer v2	multiwin.go:46,multiwin.go:1701		window_caption_test.go:319	Tùy chọn cửa sổ v2 lấy giới hạn từ hằng số trong 3t1t.js.
+study/main/compact-app/IeyM.js	3	Chọn cửa sổ nhận lệnh	multiwin.go:307,multiwin.go:413,multiwin.go:1340		multiwin_test.go:125,window_caption_test.go:176	JS tra ID rồi mới dùng bên gửi. Go phân luồng theo ID cửa sổ SDL.
 study/main/compact-app/j6F3.js	2006	Menu khay hệ thống	desktop.go:990,tray_windows.go:263		desktop_test.go:399	Khi đã đăng nhập, JS có mục đổi trạng thái online hoặc bận. Menu Go thiếu mục này và có thêm thao tác ẩn.
-study/main/compact-app/NPVW.js	3	Chọn màn hình đặt cửa sổ	multiwin.go:1623,runtime_perf.go:816		perf_p3_test.go:541	Hàm JS chọn màn hình gần con trỏ. Trình xem ảnh Go chọn theo cửa sổ mở ảnh.
-study/main/compact-app/NPVW.js	9	Kiểm tra khung cửa sổ trong vùng làm việc	runtime_perf.go:816,multiwin.go:1644		perf_p3_test.go:541	Go giới hạn lại khung đã lưu theo màn hình hiện tại.
+study/main/compact-app/NPVW.js	3	Chọn màn hình đặt cửa sổ	multiwin.go:1645,runtime_perf.go:817		perf_p3_test.go:541	Hàm JS chọn màn hình gần con trỏ. Trình xem ảnh Go chọn theo cửa sổ mở ảnh.
+study/main/compact-app/NPVW.js	9	Kiểm tra khung cửa sổ trong vùng làm việc	runtime_perf.go:817,multiwin.go:1666		perf_p3_test.go:541	Go giới hạn lại khung đã lưu theo màn hình hiện tại.
 study/main/compact-app/pnQV.js	13	Ghi nhận sự kiện trạng thái cửa sổ				Cấu hình JS theo dõi cả treo và hồi đáp. Chưa tìm thấy bộ ghi tương đương trong Go.
 study/main/compact-app/pRPw.js	156	Khởi động lại ngầm khi cửa sổ ẩn				JS kiểm tra trạng thái ẩn hoặc thu nhỏ trước khi khởi động lại. Chưa ghép được đường tương đương trong Go.
 study/main/compact-app/sF7.js	53	Đo thời gian cửa sổ bị thu nhỏ				JS đo khoảng rảnh đến khi lấy lại tiêu điểm. Chưa ghép với bộ đo tương đương trong Go.
-study/main/compact-app/XDOQ.js	12	Theo dõi cửa sổ đang hiện và có tiêu điểm	events.go:943,events.go:961,runtime_perf.go:513		multiwin_test.go:595,perf_p3_test.go:243	Đối chiếu các trạng thái ẩn, thu nhỏ và mất tiêu điểm.
-study/main/compact-app/ZQzv.js	590	Hoãn ghi vị trí cửa sổ sau khi thay đổi kích thước	runtime_perf.go:950,runtime_perf.go:986		perf_p3_test.go:541	JS bỏ qua cửa sổ ẩn hoặc thu nhỏ và lưu cả thông tin màn hình.
+study/main/compact-app/XDOQ.js	12	Theo dõi cửa sổ đang hiện và có tiêu điểm	events.go:946,events.go:964,runtime_perf.go:514		multiwin_test.go:595,perf_p3_test.go:243	Đối chiếu các trạng thái ẩn, thu nhỏ và mất tiêu điểm.
+study/main/compact-app/ZQzv.js	590	Hoãn ghi vị trí cửa sổ sau khi thay đổi kích thước	runtime_perf.go:951,runtime_perf.go:987		perf_p3_test.go:541	JS bỏ qua cửa sổ ẩn hoặc thu nhỏ và lưu cả thông tin màn hình.
 study/main/compact-app/ZQzv.js	803	Tạm đưa cửa sổ lên trên	desktop.go:776		desktop_test.go:399	Go bật rồi tắt trạng thái luôn ở trên khi đưa ứng dụng ra trước.
 study/main/main/1IRP.js	91	Cửa sổ theo dõi CPU và RAM				JS cộng mức sử dụng của tiến trình rồi hiển thị bảng theo dõi. Chưa xác định màn hình Go tương đương.
 study/main/main/3dTn.js	45	Bảo vệ cửa sổ phụ ngay lúc tạo	desktop_picker.go:100		screenshot_actions_test.go:234	JS có đường bật bảo vệ nội dung lúc tạo. Go lọc theo cửa sổ trong lượt tự chụp.
-study/main/main/3dTn.js	50	Ba kích thước cửa sổ chat rời	popout_chat.go:15,popout_chat.go:402		multiwin_test.go:309	Đối chiếu ba cặp 600×650, 520×650 và 470×570.
-study/main/main/3dTn.js	208	Đặt cửa sổ chat rời nối tiếp	popout_chat.go:20,popout_chat.go:402		multiwin_test.go:309	Bước xếp lệch 18 theo ngang và 32 theo dọc có trong cả hai.
-study/main/main/3dTn.js	235	Dùng khung chat hẹp trên màn hình nhỏ	popout_chat.go:402		multiwin_test.go:309	JS dùng ngưỡng vùng làm việc rộng 1536 để chọn 520 hoặc 600.
-study/main/main/3dTn.js	325	Mở trình ảnh MediaViewer v2 từ cửa sổ chat	photo_viewer.go:569,multiwin.go:1664		multiwin_test.go:704,window_caption_test.go:313	Trình ảnh gọi bộ tạo tùy chọn v2 trong Hfa6.js.
-study/main/main/3dTn.js	354	Cập nhật trạng thái khi thu nhỏ cửa sổ con	multiwin.go:1331,multiwin.go:1430		window_caption_test.go:170,multiwin_test.go:595	Sự kiện chỉ thay đổi cửa sổ con nhận lệnh.
-study/main/main/3dTn.js	448	Theo dõi cửa sổ chat đang được chọn	popout_chat.go:363,multiwin.go:1331		multiwin_test.go:1228	Go dùng tiêu điểm từng cửa sổ và ID hội thoại.
-study/main/main/3dTn.js	550	Ẩn các cửa sổ con đang hiện	desktop_picker.go:100,multiwin.go:489		desktop_media_regression_test.go:19	JS ghi nhớ trạng thái phóng to và toàn màn hình. Go lưu các cửa sổ cần hiện lại.
+study/main/main/3dTn.js	50	Ba kích thước cửa sổ chat rời	popout_chat.go:15,popout_chat.go:401		multiwin_test.go:309	Đối chiếu ba cặp 600×650, 520×650 và 470×570.
+study/main/main/3dTn.js	208	Đặt cửa sổ chat rời nối tiếp	popout_chat.go:20,popout_chat.go:401		multiwin_test.go:309	Bước xếp lệch 18 theo ngang và 32 theo dọc có trong cả hai.
+study/main/main/3dTn.js	235	Dùng khung chat hẹp trên màn hình nhỏ	popout_chat.go:401		multiwin_test.go:309	JS dùng ngưỡng vùng làm việc rộng 1536 để chọn 520 hoặc 600.
+study/main/main/3dTn.js	325	Mở trình ảnh MediaViewer v2 từ cửa sổ chat	photo_viewer.go:569,multiwin.go:1686		multiwin_test.go:704,window_caption_test.go:319	Trình ảnh gọi bộ tạo tùy chọn v2 trong Hfa6.js.
+study/main/main/3dTn.js	354	Cập nhật trạng thái khi thu nhỏ cửa sổ con	multiwin.go:1340,multiwin.go:1452		window_caption_test.go:176,multiwin_test.go:595	Sự kiện chỉ thay đổi cửa sổ con nhận lệnh.
+study/main/main/3dTn.js	448	Theo dõi cửa sổ chat đang được chọn	popout_chat.go:364,multiwin.go:1340		multiwin_test.go:1229	Go dùng tiêu điểm từng cửa sổ và ID hội thoại.
+study/main/main/3dTn.js	550	Ẩn các cửa sổ con đang hiện	desktop_picker.go:100,multiwin.go:490		desktop_media_regression_test.go:19	JS ghi nhớ trạng thái phóng to và toàn màn hình. Go lưu các cửa sổ cần hiện lại.
 study/main/main/3dTn.js	578	Phục hồi cửa sổ chính từ cửa sổ phụ	desktop.go:1308		desktop_test.go:399	Điểm chung là kiểm tra thu nhỏ trước khi hiển thị.
-study/main/main/3t1t.js	58	Giới hạn kích thước MediaViewer v2	multiwin.go:46,multiwin.go:1679		window_caption_test.go:313	Bình thường tối thiểu 760×480, tối đa lúc mở mới 1920×1080. Go giới hạn thêm theo vùng làm việc khi màn nhỏ.
-study/main/main/3t1t.js	77	Căn giữa cửa sổ ảnh trên màn hình	multiwin.go:1623,runtime_perf.go:884		window_caption_test.go:313	Tính khung trong hệ tọa độ cửa sổ mở ảnh, kể cả màn hình ở bên trái màn hình chính.
-study/main/main/3t1t.js	85	Tính kích thước ban đầu và khôi phục khung ảnh	multiwin.go:1623,multiwin.go:1644		window_caption_test.go:313	Mở lần đầu theo 80% chiều rộng và tỷ lệ 16:9. Khung lưu được giới hạn theo vùng làm việc.
+study/main/main/3t1t.js	58	Giới hạn kích thước MediaViewer v2	multiwin.go:46,multiwin.go:1701		window_caption_test.go:319	Bình thường tối thiểu 760×480, tối đa lúc mở mới 1920×1080. Go giới hạn thêm theo vùng làm việc khi màn nhỏ.
+study/main/main/3t1t.js	77	Căn giữa cửa sổ ảnh trên màn hình	multiwin.go:1645,runtime_perf.go:885		window_caption_test.go:319	Tính khung trong hệ tọa độ cửa sổ mở ảnh, kể cả màn hình ở bên trái màn hình chính.
+study/main/main/3t1t.js	85	Tính kích thước ban đầu và khôi phục khung ảnh	multiwin.go:1645,multiwin.go:1666		window_caption_test.go:319	Mở lần đầu theo 80% chiều rộng và tỷ lệ 16:9. Khung lưu được giới hạn theo vùng làm việc.
 study/main/main/8KBr.js	31	Kích thước tối thiểu trình ảnh cũ				Nhánh cũ dùng 600×400. Trình MediaViewer v2 mở qua 3dTn.js và Hfa6.js dùng bộ thông số khác.
-study/main/main/8KBr.js	148	Phục hồi cửa sổ ảnh đã phóng to ở nhánh cũ	multiwin.go:1623,multiwin.go:1664		multiwin_test.go:704	Go lấy cờ phóng to cùng khung xem ảnh đã lưu.
-study/main/main/8KBr.js	168	Ghi trạng thái khi di chuyển và đóng cửa sổ ảnh cũ	multiwin.go:1586,multiwin.go:1574,multiwin.go:1821		multiwin_test.go:704	Đối chiếu đường lưu riêng của trình xem ảnh.
+study/main/main/8KBr.js	148	Phục hồi cửa sổ ảnh đã phóng to ở nhánh cũ	multiwin.go:1645,multiwin.go:1686		multiwin_test.go:704	Go lấy cờ phóng to cùng khung xem ảnh đã lưu.
+study/main/main/8KBr.js	168	Ghi trạng thái khi di chuyển và đóng cửa sổ ảnh cũ	multiwin.go:1608,multiwin.go:1596,multiwin.go:1843		multiwin_test.go:704	Đối chiếu đường lưu riêng của trình xem ảnh.
 study/main/main/9iYi.js	219	Hẹn giờ cập nhật lúc cửa sổ thu nhỏ				JS bắt đầu đếm ngược sau khi thu nhỏ và dừng khi phục hồi. Chưa thấy cơ chế cùng mục đích trong Go.
-study/main/main/A3j4.js	3	Lệnh điều khiển cửa sổ	desktop.go:765,events.go:1001,multiwin.go:528,multiwin.go:567		window_caption_test.go:130,window_caption_test.go:170	JS khai báo kênh IPC. Go xử lý nút trong sự kiện SDL.
+study/main/main/A3j4.js	3	Lệnh điều khiển cửa sổ	desktop.go:765,events.go:1004,multiwin.go:529,multiwin.go:568		window_caption_test.go:136,window_caption_test.go:176	JS khai báo kênh IPC. Go xử lý nút trong sự kiện SDL.
 study/main/main/F58p.js	707	Chụp màn hình không kèm Zalo	desktop_picker.go:100,crop.go:129,crop_capture_windows.go:49		desktop_media_regression_test.go:19,screenshot_actions_test.go:234	Bỏ qua cửa sổ đã thu nhỏ. Go trả hàm phục hồi cả khi đọc ảnh thất bại.
-study/main/main/FEqq.js	12	Thu nhỏ đúng cửa sổ	desktop.go:765,multiwin.go:528		window_caption_test.go:130,window_caption_test.go:170	Go dùng lệnh thu nhỏ riêng cho cửa sổ chính và phụ.
-study/main/main/FEqq.js	20	Đổi giữa phóng to và phục hồi	events.go:1001,multiwin.go:567		window_caption_test.go:130,window_caption_test.go:170	JS cho phép đặt trạng thái cụ thể hoặc đảo trạng thái.
+study/main/main/FEqq.js	12	Thu nhỏ đúng cửa sổ	desktop.go:765,multiwin.go:529		window_caption_test.go:136,window_caption_test.go:176	Go dùng lệnh thu nhỏ riêng cho cửa sổ chính và phụ.
+study/main/main/FEqq.js	20	Đổi giữa phóng to và phục hồi	events.go:1004,multiwin.go:568		window_caption_test.go:136,window_caption_test.go:176	JS cho phép đặt trạng thái cụ thể hoặc đảo trạng thái.
 study/main/main/FEqq.js	61	Toàn màn hình cấp hệ điều hành				Chưa thấy lệnh tương ứng cho cửa sổ chính trong SDL. Phóng to cửa sổ là thao tác khác.
 study/main/main/FEqq.js	72	Nháy biểu tượng thanh tác vụ	desktop.go:788,desktop.go:1127		desktop_test.go:475	Go dùng hàm nháy cửa sổ SDL.
 study/main/main/FEqq.js	147	Bảo vệ nội dung khi chụp màn hình	desktop_picker.go:100		screenshot_actions_test.go:234	JS đặt bảo vệ cấp cửa sổ. Go ẩn cửa sổ khi tự chụp, chưa thấy phần ngăn ứng dụng khác chụp trên Windows.
-study/main/main/FEqq.js	423	Mở trình xem ảnh riêng	photo_viewer.go:569,multiwin.go:1664		multiwin_test.go:704	Trình xem ảnh HTML được thay bằng cửa sổ SDL.
+study/main/main/FEqq.js	423	Mở trình xem ảnh riêng	photo_viewer.go:569,multiwin.go:1686		multiwin_test.go:704	Trình xem ảnh HTML được thay bằng cửa sổ SDL.
 study/main/main/FEqq.js	947	Thoát ứng dụng	desktop.go:1338,desktop.go:807		desktop_test.go:399	Go gửi yêu cầu thoát qua hàng đợi SDL.
 study/main/main/FEqq.js	1016	Biểu tượng số chưa đọc trên Windows	desktop.go:1127,desktop.go:1071,tray_windows.go:238		desktop_test.go:475	JS đặt biểu tượng phủ trên thanh tác vụ. Đường Go này cập nhật khay.
 study/main/main/FEqq.js	3580	Kênh tạo, đóng và bấm thông báo	desktop.go:1722,desktop.go:1826		desktop_test.go:532	Đối chiếu vòng đời và thao tác mở thông báo.
 study/main/main/FEqq.js	3863	Kiểm tra khả năng hiển thị thông báo	notif_popup_windows.go:784,desktop.go:2026		desktop_test.go:532	Go chọn bộ hiển thị theo hệ điều hành.
 study/main/main/FEqq.js	3884	Tạo thông báo hệ điều hành	notif_popup_windows.go:836,notif_render.go:778		notif_render_test.go:18	Có cả đường tạo thông báo hệ điều hành và đường popup riêng trong JS.
 study/main/main/FEqq.js	3896	Đóng thông báo	notif_popup_windows.go:870		desktop_test.go:532	Đường đóng phía Windows.
-study/main/main/Hfa6.js	9	Quản lý các cửa sổ phụ theo ID	multiwin.go:262,multiwin.go:306,multiwin.go:450,multiwin.go:1024		multiwin_test.go:309	JS đóng đối tượng cũ khi đặt lại cùng ID. Go quản lý riêng ID SDL và hội thoại.
-study/main/main/Hfa6.js	50	Đưa cửa sổ ảnh có sẵn ra trước	multiwin.go:1664,multiwin.go:500		multiwin_test.go:704	Hiển thị lại và lấy tiêu điểm. Go phục hồi trước nếu đã thu nhỏ.
-study/main/main/Hfa6.js	146	Lưu kích thước và vị trí popup	multiwin.go:1586,runtime_perf.go:950		perf_p3_test.go:541	Đã thấy lưu khung chính và ảnh trong Go. Chưa xác nhận mọi loại popup.
-study/main/main/Hfa6.js	179	Áp dụng ngưỡng tối thiểu của MediaViewer v2	multiwin.go:46,multiwin.go:1679		window_caption_test.go:313	Tùy chọn cửa sổ v2 lấy giới hạn từ hằng số trong 3t1t.js.
-study/main/main/IeyM.js	3	Chọn cửa sổ nhận lệnh	multiwin.go:306,multiwin.go:412,multiwin.go:1331		multiwin_test.go:125,window_caption_test.go:170	JS tra ID rồi mới dùng bên gửi. Go phân luồng theo ID cửa sổ SDL.
+study/main/main/Hfa6.js	9	Quản lý các cửa sổ phụ theo ID	multiwin.go:263,multiwin.go:307,multiwin.go:451,multiwin.go:1033		multiwin_test.go:309	JS đóng đối tượng cũ khi đặt lại cùng ID. Go quản lý riêng ID SDL và hội thoại.
+study/main/main/Hfa6.js	50	Đưa cửa sổ ảnh có sẵn ra trước	multiwin.go:1686,multiwin.go:501		multiwin_test.go:704	Hiển thị lại và lấy tiêu điểm. Go phục hồi trước nếu đã thu nhỏ.
+study/main/main/Hfa6.js	146	Lưu kích thước và vị trí popup	multiwin.go:1608,runtime_perf.go:951		perf_p3_test.go:541	Đã thấy lưu khung chính và ảnh trong Go. Chưa xác nhận mọi loại popup.
+study/main/main/Hfa6.js	179	Áp dụng ngưỡng tối thiểu của MediaViewer v2	multiwin.go:46,multiwin.go:1701		window_caption_test.go:319	Tùy chọn cửa sổ v2 lấy giới hạn từ hằng số trong 3t1t.js.
+study/main/main/IeyM.js	3	Chọn cửa sổ nhận lệnh	multiwin.go:307,multiwin.go:413,multiwin.go:1340		multiwin_test.go:125,window_caption_test.go:176	JS tra ID rồi mới dùng bên gửi. Go phân luồng theo ID cửa sổ SDL.
 study/main/main/j6F3.js	490	Mở lại cửa sổ thu nhỏ	desktop.go:1308		desktop_test.go:399	Khôi phục cửa sổ trước khi lấy tiêu điểm.
 study/main/main/j6F3.js	534	Mở từ khay hệ thống	desktop.go:1308,desktop.go:1353		desktop_test.go:399	Đối chiếu đường mở từ khay.
 study/main/main/j6F3.js	1075	Đóng cửa sổ chính	desktop.go:738,desktop.go:1262,desktop.go:1277		desktop_caption_windows_test.go:5,desktop_test.go:399	Windows bỏ phóng to trước khi ẩn. Go vẫn thoát nếu tắt tùy chọn xuống khay hay thiếu khay.
-study/main/main/j6F3.js	1103	Lưu khung sau khi đổi kích thước	runtime_perf.go:950,runtime_perf.go:986		perf_p3_test.go:541	Ghi trễ để gộp nhiều sự kiện thay đổi liên tiếp.
-study/main/main/j6F3.js	1127	Nhận biết cửa sổ chính đã thu nhỏ	events.go:2584,runtime_perf.go:513		perf_p3_test.go:243	Go dùng trạng thái cửa sổ để bỏ qua lượt vẽ.
+study/main/main/j6F3.js	1103	Lưu khung sau khi đổi kích thước	runtime_perf.go:951,runtime_perf.go:987		perf_p3_test.go:541	Ghi trễ để gộp nhiều sự kiện thay đổi liên tiếp.
+study/main/main/j6F3.js	1127	Nhận biết cửa sổ chính đã thu nhỏ	events.go:2587,runtime_perf.go:514		perf_p3_test.go:243	Go dùng trạng thái cửa sổ để bỏ qua lượt vẽ.
 study/main/main/j6F3.js	2006	Menu khay hệ thống	desktop.go:990,tray_windows.go:263		desktop_test.go:399	Khi đã đăng nhập, JS có mục đổi trạng thái online hoặc bận. Menu Go thiếu mục này và có thêm thao tác ẩn.
 study/main/main/j6F3.js	2287	Định danh ứng dụng trên thanh tác vụ Windows	tray_windows.go:44		taskbar_identity_windows_test.go:12	Go dùng định danh riêng để tách ứng dụng gốc.
 study/main/main/j6Qk.js	31	Cửa sổ thông báo nổi không có viền	notif_popup_windows.go:398,notif_popup_windows.go:554,notif_render.go:778		notif_render_test.go:18	JS tạo cửa sổ trong suốt nằm trên cùng và ẩn khỏi thanh tác vụ.
 study/main/main/j6Qk.js	61	Đặt thông báo góc dưới phải	notif_popup_windows.go:522,notif_popup_windows.go:548		notif_render_test.go:18	Cả hai chọn vùng làm việc màn hình chính. Test chỉ kiểm tra ảnh render.
-study/main/main/NPVW.js	3	Chọn màn hình đặt cửa sổ	multiwin.go:1623,runtime_perf.go:816		perf_p3_test.go:541	Hàm JS chọn màn hình gần con trỏ. Trình xem ảnh Go chọn theo cửa sổ mở ảnh.
-study/main/main/NPVW.js	9	Kiểm tra khung cửa sổ trong vùng làm việc	runtime_perf.go:816,multiwin.go:1644		perf_p3_test.go:541	Go giới hạn lại khung đã lưu theo màn hình hiện tại.
+study/main/main/NPVW.js	3	Chọn màn hình đặt cửa sổ	multiwin.go:1645,runtime_perf.go:817		perf_p3_test.go:541	Hàm JS chọn màn hình gần con trỏ. Trình xem ảnh Go chọn theo cửa sổ mở ảnh.
+study/main/main/NPVW.js	9	Kiểm tra khung cửa sổ trong vùng làm việc	runtime_perf.go:817,multiwin.go:1666		perf_p3_test.go:541	Go giới hạn lại khung đã lưu theo màn hình hiện tại.
 study/main/main/pRPw.js	156	Khởi động lại ngầm khi cửa sổ ẩn				JS kiểm tra trạng thái ẩn hoặc thu nhỏ trước khi khởi động lại. Chưa ghép được đường tương đương trong Go.
 study/main/main/sF7.js	53	Đo thời gian cửa sổ bị thu nhỏ				JS đo khoảng rảnh đến khi lấy lại tiêu điểm. Chưa ghép với bộ đo tương đương trong Go.
-study/main/main/tGN0.js	5282	Tạm dừng tác vụ khi thu nhỏ	runtime_perf.go:513		multiwin_test.go:595,perf_p3_test.go:243	JS hủy bộ hẹn giờ dò trạng thái rảnh. Go có đường giảm vẽ khi ẩn, chưa xác nhận điều kiện rảnh trùng nhau.
+study/main/main/tGN0.js	5282	Tạm dừng tác vụ khi thu nhỏ	runtime_perf.go:514		multiwin_test.go:595,perf_p3_test.go:243	JS hủy bộ hẹn giờ dò trạng thái rảnh. Go có đường giảm vẽ khi ẩn, chưa xác nhận điều kiện rảnh trùng nhau.
 study/main/main/tGN0.js	6156	Kích hoạt cửa sổ khi mở lần hai	main.go:127,single_instance_windows.go:34,desktop.go:1308		perf_p3_test.go:588	Đối chiếu việc chuyển yêu cầu sang tiến trình đang có.
-study/main/main/XDOQ.js	12	Theo dõi cửa sổ đang hiện và có tiêu điểm	events.go:943,events.go:961,runtime_perf.go:513		multiwin_test.go:595,perf_p3_test.go:243	Đối chiếu các trạng thái ẩn, thu nhỏ và mất tiêu điểm.
-study/main/main/ZQzv.js	590	Hoãn ghi vị trí cửa sổ sau khi thay đổi kích thước	runtime_perf.go:950,runtime_perf.go:986		perf_p3_test.go:541	JS bỏ qua cửa sổ ẩn hoặc thu nhỏ và lưu cả thông tin màn hình.
+study/main/main/XDOQ.js	12	Theo dõi cửa sổ đang hiện và có tiêu điểm	events.go:946,events.go:964,runtime_perf.go:514		multiwin_test.go:595,perf_p3_test.go:243	Đối chiếu các trạng thái ẩn, thu nhỏ và mất tiêu điểm.
+study/main/main/ZQzv.js	590	Hoãn ghi vị trí cửa sổ sau khi thay đổi kích thước	runtime_perf.go:951,runtime_perf.go:987		perf_p3_test.go:541	JS bỏ qua cửa sổ ẩn hoặc thu nhỏ và lưu cả thông tin màn hình.
 study/main/main/ZQzv.js	803	Tạm đưa cửa sổ lên trên	desktop.go:776		desktop_test.go:399	Go bật rồi tắt trạng thái luôn ở trên khi đưa ứng dụng ra trước.
 study/pc-26.12.20/compact-app-pc.pretty.js	136880	Chuyển cuộc gọi thoại sang video	calls.go:273	service_call.go:434	r2_call_cam_test.go:521	Bảng lệnh có mã 12056. Chưa thấy hàm tạo yêu cầu trong đoạn JS này.
 study/pc-26.12.20/compact-app-pc.pretty.js	251774	Quyết định phát âm báo tin đến	desktop.go:1943,desktop.go:1952		notif_render_test.go:275	JS xét bật tiếng, trạng thái cuộc trò chuyện và khóa ứng dụng.
 study/pc-26.12.20/compact-app-pc.pretty.js	251785	Ngoại lệ nhắc tên và nhắc hẹn khi tắt thông báo	desktop.go:1534,desktop.go:1625		notif_render_test.go:580	JS có nhánh ngoại lệ cho hội thoại tắt thông báo. Đường canEmitNotification của Go chặn khi hội thoại tắt thông báo.
 study/pc-26.12.20/compact-app-pc.pretty.js	291359	Vẽ huy hiệu chưa đọc và yêu cầu nháy	desktop.go:1127,desktop.go:788		desktop_test.go:475	Renderer gửi số chưa đọc và biểu tượng, Go cập nhật theo trạng thái khay.
 study/pc-26.12.20/compact-app-pc.pretty.js	360771	Chuyển sự kiện bấm thông báo đến cửa sổ	desktop.go:1807,desktop.go:1826		desktop_test.go:532	Ghép sự kiện theo ID thông báo.
-study/pc-26.12.20/compact-app-pc.pretty.js	367913	Tạm dừng lượt vẽ khi ứng dụng bị ẩn	events.go:2565,runtime_perf.go:513		perf_p3_test.go:243	Đối chiếu nhánh kiểm tra trạng thái ẩn của cửa sổ chính.
+study/pc-26.12.20/compact-app-pc.pretty.js	367913	Tạm dừng lượt vẽ khi ứng dụng bị ẩn	events.go:2568,runtime_perf.go:514		perf_p3_test.go:243	Đối chiếu nhánh kiểm tra trạng thái ẩn của cửa sổ chính.
 study/pc-26.12.20/compact-app-pc.pretty.js	385978	Gửi trạng thái camera và micro cá nhân	call_media_state.go:40,call_media_state.go:94	service_call.go:422	call_r4_test.go:110,call_review_lifecycle_test.go:116	Mã 12006 có trường isOnCam và isOnMic riêng. Chưa xác minh bên kia nhận hình trên cuộc gọi thật.
 study/pc-26.12.20/compact-app-pc.pretty.js	385983	Điều phối lệnh chia sẻ màn hình cá nhân	screen_share_transition.go:201,calls.go:276	service_call.go:466	screen_share_transition_test.go:42	Từ lệnh 12064 đến yêu cầu bật hoặc tắt chia sẻ.
 study/pc-26.12.20/compact-app-pc.pretty.js	386002	Điều phối lệnh chia sẻ màn hình nhóm	screen_share_transition.go:196,calls.go:315	service_call.go:430	screen_share_transition_test.go:42	Lệnh 12044 kèm trạng thái mic và hình.
-study/pc-26.12.20/compact-app-pc.pretty.js	386097	Nhận biết cuộc gọi đến cá nhân và nhóm	calls.go:654		calls_test.go:380,calls_p6c_test.go:288	Cùng phân biệt request và group_request.
+study/pc-26.12.20/compact-app-pc.pretty.js	386097	Nhận biết cuộc gọi đến cá nhân và nhóm	calls.go:654		calls_test.go:380,calls_p6c_test.go:291	Cùng phân biệt request và group_request.
 study/pc-26.12.20/compact-app-pc.pretty.js	386108	Bỏ tín hiệu điều khiển cuộc gọi quá 60 giây	calls.go:667,calls.go:2239		calls_test.go:1294	JS kiểm tra thời gian tại handleControl. Go có kiểm tra ở lời mời, chưa thấy bước này ở đầu handleSignal cho cuộc gọi đang diễn ra.
 study/pc-26.12.20/compact-app-pc.pretty.js	414400	Tạo tác vụ tìm tin nhắn toàn cục	all_search.go:1626,all_search.go:722		leave_review_test.go:221,history_search_test.go:357	JS dùng mã tác vụ IPC có thể hủy. Go hủy truy vấn cũ qua context.
 study/pc-26.12.20/compact-app-pc.pretty.js	414471	Giới hạn số kết quả mỗi cuộc trò chuyện	all_search.go:708,all_search.go:778		history_search_test.go:408	JS V3 mặc định một kết quả mỗi hội thoại. Vòng quét Go giới hạn 50 kết quả chung và có thể lấy nhiều tin cùng hội thoại.
@@ -121,11 +121,11 @@ study/pc-26.12.20/compact-app-pc.pretty.js	652475	Phản hồi tiếp tục cu�
 study/pc-26.12.20/compact-app-pc.pretty.js	652483	Ghi nhận kết thúc cuộc gọi	calls.go:279	service_call.go:418	calls_test.go:380	Khớp đường dẫn và mã lệnh 11311.
 study/pc-26.12.20/compact-app-pc.pretty.js	652491	Xin phiên gọi nhóm	calls.go:242	service_call.go:438,call_media.go:386	calls_test.go:720	Khớp đường dẫn và mã lệnh 12433.
 study/pc-26.12.20/compact-app-pc.pretty.js	652500	Bắt đầu cuộc gọi nhóm	calls.go:242	service_call.go:442,call_media.go:588	calls_test.go:720	Khớp đường dẫn và mã lệnh 12434.
-study/pc-26.12.20/compact-app-pc.pretty.js	652509	Mời thêm thành viên cuộc gọi	calls.go:291	service_call.go:446	calls_p6c_test.go:458	Khớp đường dẫn và mã lệnh 12435.
-study/pc-26.12.20/compact-app-pc.pretty.js	652517	Trả lời cuộc gọi nhóm	calls.go:285	service_call.go:450	calls_p6c_test.go:288	Khớp đường dẫn và mã lệnh 12436.
+study/pc-26.12.20/compact-app-pc.pretty.js	652509	Mời thêm thành viên cuộc gọi	calls.go:291	service_call.go:446	calls_p6c_test.go:461	Khớp đường dẫn và mã lệnh 12435.
+study/pc-26.12.20/compact-app-pc.pretty.js	652517	Trả lời cuộc gọi nhóm	calls.go:285	service_call.go:450	calls_p6c_test.go:291	Khớp đường dẫn và mã lệnh 12436.
 study/pc-26.12.20/compact-app-pc.pretty.js	652525	Hủy yêu cầu gọi nhóm	calls.go:294	service_call.go:454	calls_test.go:720	Khớp đường dẫn và mã lệnh 12437.
 study/pc-26.12.20/compact-app-pc.pretty.js	652533	Kết thúc cuộc gọi nhóm	calls.go:297	service_call.go:458	calls_test.go:720	Khớp đường dẫn và mã lệnh 12438.
-study/pc-26.12.20/compact-app-pc.pretty.js	652541	Báo đổ chuông cuộc gọi nhóm	calls.go:282	service_call.go:462	calls_p6c_test.go:288	Khớp đường dẫn và mã lệnh 12439.
+study/pc-26.12.20/compact-app-pc.pretty.js	652541	Báo đổ chuông cuộc gọi nhóm	calls.go:282	service_call.go:462	calls_p6c_test.go:291	Khớp đường dẫn và mã lệnh 12439.
 study/pc-26.12.20/compact-app-pc.pretty.js	652549	Lấy trạng thái cuộc gọi nhóm	calls.go:306	service_call.go:478	calls_test.go:720	Khớp đường dẫn và mã lệnh 12445.
 study/pc-26.12.20/compact-app-pc.pretty.js	652557	Báo hoàn tất phiên gọi nhóm	calls.go:300	service_call.go:482	calls_test.go:720	Khớp đường dẫn và mã lệnh 12446.
 study/pc-26.12.20/compact-app-pc.pretty.js	652565	Thông báo cuộc gọi nhóm	calls.go:309	service_call.go:486	calls_test.go:720	Khớp đường dẫn và mã lệnh 12447.
@@ -133,7 +133,7 @@ study/pc-26.12.20/compact-app-pc.pretty.js	652573	Duy trì phiên gọi nhóm	ca
 study/pc-26.12.20/compact-app-pc.pretty.js	652581	Phát tín hiệu đến nhóm đang gọi	calls.go:303	service_call.go:474	calls_test.go:720	Khớp đường dẫn và mã lệnh 12098.
 study/pc-26.12.20/compact-app-pc.pretty.js	652589	Báo trạng thái camera và mic	calls.go:258	service_call.go:422	calls_test.go:618	Khớp đường dẫn và mã lệnh 12006.
 study/pc-26.12.20/compact-app-pc.pretty.js	652597	Bật hoặc tắt chia sẻ màn hình cá nhân	screen_share_transition.go:201,calls.go:276	service_call.go:466	screen_share_transition_test.go:42,screen_share_transition_test.go:155	Khớp đường dẫn và mã lệnh 12064. Cả hai dùng uidTo, callId và status.
-study/pc-26.12.20/compact-app-pc.pretty.js	652615	Tham gia cuộc gọi nhóm	calls.go:288	service_call.go:426	calls_p6c_test.go:288	Khớp đường dẫn và mã lệnh 12043.
+study/pc-26.12.20/compact-app-pc.pretty.js	652615	Tham gia cuộc gọi nhóm	calls.go:288	service_call.go:426	calls_p6c_test.go:291	Khớp đường dẫn và mã lệnh 12043.
 study/pc-26.12.20/compact-app-pc.pretty.js	652623	Chia sẻ màn hình trong cuộc gọi nhóm	screen_share_transition.go:196,calls.go:315	service_call.go:430	screen_share_transition_test.go:42,screen_share_transition_test.go:155	Khớp đường dẫn và mã lệnh 12044. Hai bên gửi cả trạng thái âm thanh và video.
 study/pc-26.12.20/compact-app-pc.pretty.js	654337	Đọc lịch sử tìm kiếm theo phiên bản	all_search_sync.go:38	service_cloud.go:1142	all_search_pc_test.go:78,history_search_test.go:581	Khớp GET và mã 12125.
 study/pc-26.12.20/compact-app-pc.pretty.js	654345	Gửi cập nhật lịch sử tìm kiếm	all_search.go:571,all_search.go:649,all_search_sync.go:157	service_cloud.go:1162	all_search_pc_test.go:78,history_search_test.go:581	Khớp POST và mã 12126. Tách danh sách liên hệ và từ khóa.

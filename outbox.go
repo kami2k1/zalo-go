@@ -745,7 +745,25 @@ func (n *network) finishPending(r result) {
 }
 
 func hasHistoryAck(m *inbox.Message) bool {
-	return m.ID != "" && m.ID != "0" && m.LocalID == "" && !m.HasProvisionalID()
+	return m.ID != "" && m.ID != "0" && m.LocalID == "" && !m.HasProvisionalID() && !historyControlEnvelope(m)
+}
+
+func historyControlEnvelope(m *inbox.Message) bool {
+	// Extra.Encode writes a literal type. Most rows, even media, never
+	// require parsing their metadata on the delivery path.
+	if m.Extra == "" {
+		return false
+	}
+	const v1 = `{"v":1,"type":`
+	const plain = `{"type":`
+	if typ, ok := strings.CutPrefix(m.Extra, v1); ok {
+		return strings.HasPrefix(typ, `"chat.delete"`) || strings.HasPrefix(typ, `"chat.undo"`)
+	}
+	if typ, ok := strings.CutPrefix(m.Extra, plain); ok {
+		return strings.HasPrefix(typ, `"chat.delete"`) || strings.HasPrefix(typ, `"chat.undo"`)
+	}
+	return (strings.Contains(m.Extra, `"chat.delete"`) || strings.Contains(m.Extra, `"chat.undo"`)) &&
+		m.Details().Type.IsHistoryControl()
 }
 
 // The empty ID denotes an unconfirmed local row. Zero is never a valid
@@ -776,7 +794,17 @@ func historyAcks(history []inbox.Message) map[string]model.ID {
 }
 
 func dedupHistory(history []inbox.Message) []inbox.Message {
+	return dedupViewHistory(history, false)
+}
+
+func dedupViewHistory(history []inbox.Message, documents bool) []inbox.Message {
+	if len(history) == 1 && !history[0].Recalled && historyControlEnvelope(&history[0]) {
+		return nil
+	}
 	if len(history) < 2 {
+		if documents {
+			return slices.Clone(history)
+		}
 		return history
 	}
 	byID := make(map[string]int, len(history))
@@ -818,9 +846,12 @@ func dedupHistory(history []inbox.Message) []inbox.Message {
 	}
 	for _, m := range history {
 		var key string
+		if !m.Recalled && historyControlEnvelope(&m) {
+			continue
+		}
 		if hasHistoryAck(&m) {
 			key = m.ID
-		} else if m.Self && m.ClientID != "" && m.ClientID != "0" {
+		} else if m.Self && m.ClientID != "" && m.ClientID != "0" && !(documents && m.LocalID == "" && m.HasProvisionalID()) {
 			// A local copy can use the unique official ID in this page.
 			// Never guess from the order of unrelated or ambiguous ACKs.
 			if acks == nil {
@@ -843,9 +874,15 @@ func dedupHistory(history []inbox.Message) []inbox.Message {
 }
 
 func (n *network) pendingPage(id model.ID, history []inbox.Message) []inbox.Message {
+	var view documentView
+	owner := n.documentViewOwner(id)
+	return n.pendingViewPage(id, view.prepare(history, id, owner), owner != "")
+}
+
+func (n *network) pendingViewPage(id model.ID, history []inbox.Message, documents bool) []inbox.Message {
 	n.ensureOutboxLoaded()
 	tid := normalizeOutboxThread(id)
-	clean := dedupHistory(history)
+	clean := dedupViewHistory(history, documents)
 	seenID := make(map[string]bool, len(clean))
 	seenClient := historyAcks(clean)
 	// Scrolling can expose just one of two messages with a reused client
@@ -1148,7 +1185,7 @@ func (n *network) restoreOutbox() error {
 	}
 	for _, rec := range recs {
 		tid := normalizeOutboxThread(rec.Thread)
-		if tid == "" || rec.ServerID == "" || rec.State < deliverySent || rec.State > deliverySeen {
+		if tid == "" || rec.ServerID == "" || rec.State < deliverySent || rec.State > deliverySeen || n.archive.documentEnvelope(tid, rec.ServerID) {
 			continue
 		}
 		rec.Thread = tid

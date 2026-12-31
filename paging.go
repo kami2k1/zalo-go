@@ -79,7 +79,12 @@ func (g *groupView) extendPage(r syncResult, edge inbox.Message, archived bool) 
 	if keepAnchor {
 		timelineState.olderEdge = ""
 	}
-	if (!keepAnchor && g.pageOffset != pos) || g.page[pos].ID != edge.ID {
+	atEdge := g.pageOffset == pos
+	if !atEdge && timelineState.documents.projected(g.page, g.pageOffset) {
+		first, after := g.timelineRow(g.pageOffset)
+		atEdge = pos >= first && pos < after
+	}
+	if (!keepAnchor && !atEdge) || g.page[pos].ID != edge.ID {
 		return
 	}
 	if !r.historyOK && len(r.history) == 0 {

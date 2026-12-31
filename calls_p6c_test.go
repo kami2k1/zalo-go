@@ -149,6 +149,9 @@ func TestCallsP6CDarkFloatingIncomingPopupOverAllOverlaysWireRejectAndRingtone(t
 
 func TestCallsP6CDraggableFloatingMinimizedMiniBarAndVideoPiP(t *testing.T) {
 	testSampleSocial(t)
+	previous := floatingCallUI
+	t.Cleanup(func() { floatingCallUI = previous })
+	floatingCallUI.miniCustomPos = false
 	W, H = 1000, 720
 	resetFloatingCallDragState()
 	t.Cleanup(func() {

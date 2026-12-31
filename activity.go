@@ -161,7 +161,7 @@ func (n *network) listenActivity() {
 		})
 	}))
 	a.unbind = append(a.unbind, n.c.Handle.OnMessage(func(_ context.Context, v event.Message) {
-		if v.MsgType == model.MsgTypeUndo {
+		if v.MsgType.IsHistoryControl() {
 			return
 		}
 		send2Me := cloudOfMeUID(n.c)
@@ -186,7 +186,7 @@ func (n *network) listenActivity() {
 		}
 	}))
 	a.unbind = append(a.unbind, n.c.Handle.OnGroupMessage(func(_ context.Context, v event.GroupMessage) {
-		if v.MsgType == model.MsgTypeUndo {
+		if v.MsgType.IsHistoryControl() {
 			return
 		}
 		tid := activityID(v.GroupID, true)

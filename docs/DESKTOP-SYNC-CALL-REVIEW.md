@@ -4,6 +4,22 @@
 
 ## Tải bù khi mở lại và theo dõi đồng bộ
 
+### Mốc tải, xác nhận và tin đã đọc
+
+Ba loại dữ liệu được xử lý riêng. `get-last-msgs` lấy thông tin mới theo mã tin của mỗi hội thoại. Trang lịch sử dùng `globalMsgId`. Xác nhận đã xem phải dựa trên dữ liệu người đọc hoặc trên tin đã thật sự hiện trong cửa sổ đang nhận thao tác. Mã tạm do nhập từ điện thoại không được dùng làm giới hạn đã đọc.
+
+- Mã trạng thái 4 trong lịch sử PC biểu thị trạng thái đọc trên thiết bị. Mã của giao thức điện thoại còn có bảng giá trị riêng. Bản nhập lại không tự biến tin gửi đi thành đã xem. Xem [kiểm thử trạng thái](../read_status_sources_test.go) và [kiểm thử khởi động lại](../receipt_restore_guard_test.go).
+- Tin đã được người dùng nhìn thấy có thể cần gửi lại xác nhận khi mất mạng. Hàng đợi lưu theo tài khoản, xét thời hạn và mã lỗi, kiểm tra lại quyền trước mỗi lần gửi. Đóng cửa sổ và đăng xuất được xử lý riêng. Xem [điều kiện thử lại](../seen_retry_guard_test.go).
+- V2 lưu riêng phần đã ghi vào kho và phần máy chủ đã xác nhận. Sau sự cố, ứng dụng chỉ gửi lại phần còn thiếu nếu mốc lưu đủ tin cậy. Nếu cả hai lần ghi trạng thái sau xác nhận cùng thất bại, lần mở lại vẫn có thể thấy mốc cũ. Xem [kiểm thử gián đoạn](../phone_transfer_restart_ack_test.go).
+
+### Tin bị xóa và bản tạm trong My Documents
+
+Một dòng lệnh `chat.delete` có thể mang cùng mã thiết bị với tin đích. Nó không phải bằng chứng gửi thành công. [Bộ lọc hiển thị](../document_controls.go) đối chiếu từng phần tử lệnh với chính tài khoản, hội thoại, tác giả, mã tin và mã thiết bị. Không suy diễn từ nhãn chung của ảnh, tên tệp hay thời điểm gần nhau. Những hàng cũ bị lọc vẫn nằm trong kho.
+
+Để kiểm tra sai khác khi cuộn, [bài thử SDL](../document_scroll_test.go) yêu cầu mỗi bản chính phải xuất hiện theo cả hai chiều. Mỗi bản tạm được gộp phải khớp một bản chính đã vẽ. [Phép đối chiếu chỉ đọc](../document_identity_probe_test.go) đọc cả dòng thô và phân biệt từng loại lệnh, không cần gửi tin, xóa hội thoại hoặc phát xác nhận đã xem.
+
+### Lấy lại tin sau khi tắt ứng dụng
+
 - Khi đăng nhập lại, core yêu cầu các sự kiện tiếp theo từ mốc đã lưu trên PC. Trước đây, nếu máy chủ thông báo một mốc mới hơn, core có thể nhảy qua các sự kiện trong thời gian PC tắt. Đối chiếu hàm `doGetOffline` trong `study/renderer/compact-app-pc.pretty.js` dòng 184019–184050.
 - Khi hàng đợi bị tràn, app giữ mốc trước khi tràn và đọc danh sách nhóm trong trường `grids` của `/api/conv/cm/grOfl`. Có thể đối chiếu với `getGroupHasMessageOffline` và `getGroupsHaveMessageOffline` trong tệp `main-startup.e7df64fe0566d4b30368.js` của bản PC.
 - **F5** gọi `get-last-msgs` và tải bù các nhóm có tin mới kể cả khi chưa mở. Với kho lịch sử trên máy, mỗi nhóm được tải tối đa 4 trang mỗi vòng rồi nhường lượt cho nhóm khác. Từng trang có 10 giây để phản hồi. Đợt tải lịch sử nhóm có 10 phút, sau đó app giữ mốc đã lưu để tiếp tục khi nhấn F5 hoặc đăng nhập lại. Nếu có tin mới trong khi còn trang dở, app tải phần mới rồi quay lại trang dở. Nhóm chưa có mốc cũ chỉ lấy trang đầu có dữ liệu. Tin riêng đi qua hàng đợi và danh sách tin mới.

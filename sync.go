@@ -408,7 +408,7 @@ func decodeHistory(raw json.RawMessage, self, group model.ID) ([]inbox.Message, 
 		}
 	}
 	for _, m := range batch {
-		if m.IsE2EE || m.MsgType == model.MsgTypeUndo || m.MsgID == "" || m.IDTo != "" && m.IDTo.StripGroupPrefix() != group.StripGroupPrefix() {
+		if m.IsE2EE || m.MsgType.IsHistoryControl() || m.MsgID == "" || m.IDTo != "" && m.IDTo.StripGroupPrefix() != group.StripGroupPrefix() {
 			continue
 		}
 		isSelf := m.UIDFrom == "0" || self != "" && m.UIDFrom == self
@@ -682,7 +682,7 @@ func (n *network) listenLiveAlerts(addSub func(func())) {
 	queue := func(id model.ID, m model.Message, self, direct bool) {
 		if n.closed.Load() || self || (selfID != "" && m.UIDFrom == selfID) ||
 			m.TTL != 0 && (m.TimestampMS <= 0 || m.TTL <= 0 || m.TimestampMS <= time.Now().UnixMilli()-m.TTL) ||
-			m.MsgID.IsEmpty() || id.IsEmpty() || m.MsgType == model.MsgTypeUndo || m.UIDFrom == "0" || len(id) > 128 ||
+			m.MsgID.IsEmpty() || id.IsEmpty() || m.MsgType.IsHistoryControl() || m.UIDFrom == "0" || len(id) > 128 ||
 			isCloudOfMeThread(n.c, id) {
 			return
 		}
@@ -1018,7 +1018,7 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			}
 		}))
 		addSub(c.Handle.OnMessage(func(_ context.Context, v event.Message) {
-			if n.closed.Load() {
+			if n.closed.Load() || v.MsgType.IsHistoryControl() {
 				return
 			}
 			peer := v.UIDFrom
@@ -1039,7 +1039,7 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 					wakeUI()
 				default:
 				}
-			} else if !v.IsSelf && v.MsgType != model.MsgTypeUndo {
+			} else if !v.IsSelf {
 				select {
 				case n.echoUpdates <- echoNotice{thread: id, isSelf: false}:
 					wakeUI()
@@ -1048,7 +1048,7 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 			}
 		}))
 		addSub(c.Handle.OnGroupMessage(func(_ context.Context, v event.GroupMessage) {
-			if n.closed.Load() {
+			if n.closed.Load() || v.MsgType.IsHistoryControl() {
 				return
 			}
 			id := model.ID(v.GroupID.StripGroupPrefix())
@@ -1061,7 +1061,7 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 					wakeUI()
 				default:
 				}
-			} else if !v.IsSelf && v.MsgType != model.MsgTypeUndo {
+			} else if !v.IsSelf {
 				select {
 				case n.echoUpdates <- echoNotice{thread: id, isSelf: false}:
 					wakeUI()
@@ -1573,14 +1573,14 @@ func (n *network) fetch() {
 		}
 		r := syncResult{id: id, seq: seq, older: older, newer: newer}
 		if newer && cache != nil {
-			page, e := cache.window(ctx, id, before, true)
+			page, e := documentViewWindow(ctx, cache, id, before, true)
 			r.history, r.cacheError, r.historyOK = page, e != nil, e == nil
 			deliver(r)
 			return
 		}
 		var localPage []inbox.Message
 		if cache != nil {
-			page, e := cache.page(ctx, id, before)
+			page, e := documentViewWindow(ctx, cache, id, before, false)
 			r.cacheError = e != nil
 			if len(page) > 0 {
 				localPage = page
@@ -1639,7 +1639,9 @@ func (n *network) fetch() {
 			if cache == nil {
 				return true
 			}
+			cache.RecordDocumentDeletes(id, batch.deletes)
 			batch.messages = cache.afterDeletion(id, batch.messages)
+			r.history = cache.afterDeletion(id, r.history)
 			// The cached page may already be on screen. Revalidate a copy
 			// alongside the response in case a deletion committed in flight.
 			nCloud := len(batch.messages)

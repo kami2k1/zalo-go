@@ -34,9 +34,20 @@ func acknowledgeRestoredChatAt(x, y int) {
 	if online == nil || online.passiveRestore == "" || online.passiveRestore != online.current || !mainChatExposed() {
 		return
 	}
-	if x >= chatLeft() && x < split() && y >= top+networkBannerHeight() && y < H {
+	if x >= chatLeft() && x < split() && y >= presentedChatTop(top+networkBannerHeight(), timelineBannerStackRect) && y < H {
 		online.passiveRestore = ""
 	}
+}
+
+// drawChatBannerStack paints over the timeline after laying out the message
+// hits. Its height varies with the one or two banners in this window. Read
+// the rectangle saved alongside those hits, not the current board metadata,
+// which may already have changed while another frame is pending.
+func presentedChatTop(low int, stack rect) int {
+	if stack.W > 0 && stack.H > 0 {
+		return max(low, int(stack.Y+stack.H))
+	}
+	return low
 }
 
 // Child windows render with their own copy of the composer and pin board.
@@ -58,25 +69,19 @@ func (n *network) focusedReadView() (chatReadView, bool) {
 			continue
 		}
 		if pc.slot < 0 || pc.slot >= len(groups.rows) || groups.rows[pc.slot].ID != pc.threadID ||
-			!chatAccess(pc.threadID) || pc.timelineCovered() {
+			!chatAccess(pc.threadID) || pc.timelineCovered() || pc.sub.dirty && pc.sub.renderer != 0 {
 			return chatReadView{}, false
 		}
-		v := chatReadView{slot: pc.slot, row: groups.rows[pc.slot], hits: pc.hits.hits, reactions: pc.hits.reactionHits, low: top, bottom: pc.hits.visibleBottom, latest: pc.atLatest()}
+		v := chatReadView{slot: pc.slot, row: groups.rows[pc.slot], hits: pc.hits.hits, reactions: pc.hits.reactionHits, low: presentedChatTop(top, pc.hits.bannerStackRect), bottom: pc.hits.visibleBottom, latest: pc.atLatest()}
 		v.suggestions = pc.comp.suggestions.presented
-		if len(pc.tl.board) > 0 {
-			v.low += 58
-		}
 		return v, !v.row.Left && !v.row.Blocked && v.bottom > v.low
 	}
 	if selected < 0 || selected >= len(groups.rows) || groups.rows[selected].ID != n.current ||
 		n.passiveRestore != "" && n.passiveRestore == n.current || !mainChatExposed() {
 		return chatReadView{}, false
 	}
-	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, reactions: reactionHits, low: top + networkBannerHeight(), bottom: H - composerHeight(), latest: groups.atLatest()}
+	v := chatReadView{slot: selected, row: groups.rows[selected], hits: hits, reactions: reactionHits, low: presentedChatTop(top+networkBannerHeight(), timelineBannerStackRect), bottom: H - composerHeight(), latest: groups.atLatest()}
 	v.suggestions = stickerSuggestions.presented
-	if len(groups.board) > 0 {
-		v.low += 58
-	}
 	return v, !v.row.Left && !v.row.Blocked && v.bottom > v.low
 }
 

@@ -387,6 +387,10 @@ func TestLiveMyDocumentsReadOnly(t *testing.T) {
 		checkDocumentIdentityReadOnly(t, c, a)
 		return
 	}
+	if err := a.prepareDocumentView(t.Context(), cloudOfMeThreadID(c), false); err != nil {
+		t.Fatal("cannot build read-only document view")
+	}
+	checkDocumentProjectionReadOnly(t, a, cloudOfMeThreadID(c))
 	compareMyDocumentsHistory(t, c, a)
 	if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_WHEEL") == "1" {
 		checkDocumentWheelSDL(t, a, cloudOfMeThreadID(c), os.Getenv("LIVE_DOCS_WHEEL_VISIBLE") == "1")

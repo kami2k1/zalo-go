@@ -18,6 +18,7 @@ import (
 // includes a message, identity, timestamp, attachment, path, or remote error.
 type documentIdentityReport struct {
 	docControlCounts
+	docTupleCounts
 	Complete, LocalPages, CloudPages, LocalRows, CloudRows                                                                     int
 	ReadError, Interrupted, PageLimit, RepeatedCursor, RepeatedPage, RepeatedRows, InconsistentRows                            int
 	Redacted, RecallTargets, Controls, Ephemeral, InvalidRows                                                                  int
@@ -352,6 +353,7 @@ var errDocScope = errors.New("invalid document scope")
 // history rows and the messages referred to by events. Count them separately.
 // In particular, a chat.delete envelope is never itself the deletion target.
 type docControlProbe struct {
+	tuples        docTupleProbe
 	local, remote map[string]model.MsgType
 	targets       map[string]bool
 	clientTargets map[string]bool
@@ -400,10 +402,10 @@ func docSystemType(kind model.MsgType) bool {
 
 type docControlTarget struct {
 	GlobalDelMsgID, ClientDelMsgID, GlobalMsgID, CliMsgID model.ID
-	UIDFrom, UIDTo, Type                                  model.ID
+	UIDFrom, UIDTo, Type, ActionType                      model.ID
 }
 
-func (p *docControlProbe) event(local bool, thread, owner model.ID, mid, sender string, kind model.MsgType, raw json.RawMessage) {
+func (p *docControlProbe) event(local bool, thread, owner model.ID, mid, sender, envelopeClient string, kind model.MsgType, raw json.RawMessage) {
 	rows := p.remote
 	if local {
 		rows = p.local
@@ -451,8 +453,17 @@ func (p *docControlProbe) event(local bool, thread, owner model.ID, mid, sender 
 			targets = []docControlTarget{target}
 		}
 	}
+	var elements []json.RawMessage
+	if kind == inbox.MsgTypeDelete && json.Unmarshal(raw, &elements) != nil {
+		elements = []json.RawMessage{raw}
+	}
 	found := false
-	for _, target := range targets {
+	for i, target := range targets {
+		var element json.RawMessage
+		if i < len(elements) {
+			element = elements[i]
+		}
+		p.tuples.observe(local, thread, owner, mid, sender, envelopeClient, kind, target, element)
 		if !docProbePeerOK(target.UIDTo, thread, owner) || !docProbePeerOK(target.UIDFrom, thread, owner) {
 			stat.ControlsWrongScope++
 			continue
@@ -518,7 +529,7 @@ func (p *docControlProbe) fetch(c *zalo.Client) cloudFetch {
 		}
 		for _, m := range page.Messages {
 			if !m.IsE2EE && docProbePeerOK(m.IDTo, thread, c.SelfID()) {
-				p.event(false, thread, c.SelfID(), m.MsgID.String(), m.UIDFrom.String(), m.MsgType, m.RawContent)
+				p.event(false, thread, c.SelfID(), m.MsgID.String(), m.UIDFrom.String(), m.CliMsgID, m.MsgType, m.RawContent)
 			}
 		}
 		return b, nil
@@ -555,6 +566,7 @@ func (p *docControlProbe) finish(ctx context.Context, local, remote docProbeInde
 			if err != nil {
 				return err
 			}
+			p.tuples.noteHidden(id, recall, deleted)
 			if recall {
 				stat.TargetHiddenRecall++
 			}
@@ -579,6 +591,7 @@ func (p *docControlProbe) finish(ctx context.Context, local, remote docProbeInde
 // Residual is a diagnostic slice only. Keep every row in the archive and the
 // LocalOnly total, even when metadata agrees with a counterpart.
 func (p *docControlProbe) residual(thread model.ID, l docProbeRow, remote docProbeIndex) {
+	p.tuples.residuals = append(p.tuples.residuals, l)
 	x := &p.counters
 	x.Residual++
 	switch l.kind {
@@ -654,7 +667,7 @@ func scanDocumentIdentity(ctx context.Context, thread, owner model.ID, limit int
 		for _, m := range page {
 			if m.ThreadID == thread.String() && m.ID != "" && m.ID != "0" {
 				x := m.Details()
-				controls.event(local, thread, owner, m.ID, m.UID, x.Type, x.Payload)
+				controls.event(local, thread, owner, m.ID, m.UID, m.ClientID, x.Type, x.Payload)
 			}
 		}
 		if err := redact(ctx, thread, page); err != nil {
@@ -793,6 +806,7 @@ func scanDocumentIdentity(ctx context.Context, thread, owner model.ID, limit int
 	}
 	out.compare(local, remote, ledger, controls, thread)
 	out.docControlCounts = controls.counters
+	out.docTupleCounts = controls.tuples.counts(thread, owner, local, ledger)
 	out.Complete = 1
 	return
 }
@@ -813,7 +827,9 @@ func checkDocumentIdentityReadOnly(t *testing.T, c *zalo.Client, a *archive) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	controls := archivedDocControlProbe(a, thread)
-	r := scanDocumentIdentity(ctx, thread, c.SelfID(), 120, a.page, controls.fetch(c), a.redact, records, controls)
+	// Compare the physical source independently of the desktop's visibility
+	// filter so an accidentally suppressed original is still counted.
+	r := scanDocumentIdentity(ctx, thread, c.SelfID(), 120, a.rawDocumentProbePage, controls.fetch(c), a.redact, records, controls)
 	b, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal("cannot summarize documents")
@@ -822,6 +838,10 @@ func checkDocumentIdentityReadOnly(t *testing.T, c *zalo.Client, a *archive) {
 	if r.Complete != 1 {
 		t.Error("document pagination incomplete, no absence comparison")
 	}
+}
+
+func (a *archive) rawDocumentProbePage(ctx context.Context, id model.ID, before inbox.Message) ([]inbox.Message, error) {
+	return a.physicalWindow(ctx, id, before, false, inbox.MaxPage)
 }
 
 // Synthetic fixtures stay offline. They never open a saved profile or a socket.
@@ -997,7 +1017,7 @@ func TestDocumentIdentityProbeControlTargets(t *testing.T) {
 		],"hasMore":false}}`), nil
 	})
 	p := archivedDocControlProbe(a, thread)
-	r := scanDocumentIdentity(t.Context(), thread, "101", 8, a.page, p.fetch(c), a.redact, nil, p)
+	r := scanDocumentIdentity(t.Context(), thread, "101", 8, a.rawDocumentProbePage, p.fetch(c), a.redact, nil, p)
 	if r.Complete != 1 || calls != 1 || r.LocalDelete != 1 || r.LocalControlsInHistory != 1 || r.LocalControlAlsoCloud != 1 ||
 		r.CloudDelete != 1 || r.CloudDeleteEveryone != 1 || r.CloudUndo != 1 || r.CloudSystem != 1 ||
 		r.ControlsWrongScope != 1 || r.ControlsInvalidType != 1 || r.ControlTargets != 4 || r.TargetVisibleLocal != 1 ||
@@ -1008,6 +1028,10 @@ func TestDocumentIdentityProbeControlTargets(t *testing.T) {
 		r.ResidualInvalidClient != 1 || r.ResidualTargetID != 1 || r.ResidualTargetClient != 1 || r.ResidualTargetSenderClient != 1 ||
 		r.ResidualSenderOwner != 3 || r.ResidualSenderDocs != 1 {
 		t.Fatal("residual source or target evidence lost")
+	}
+	if r.DeleteHiddenPrivate != 1 || r.DeleteHiddenRecall != 0 || r.UndoHiddenPrivate != 0 ||
+		r.ResidualDeleteSharedExact != 1 || r.ResidualDeleteExactAlias != 1 || r.ResidualDeleteStrict != 1 {
+		t.Fatal("private tombstone, shared control and cloud alias do not agree")
 	}
 	assertDocumentProbeOnlyCounts(t, r)
 }

@@ -219,7 +219,7 @@ func (n *network) listenAlerts() {
 	}
 	selfID := n.c.SelfID()
 	queue := func(id model.ID, m model.Message, self, direct bool) {
-		if self || (selfID != "" && m.UIDFrom == selfID) || m.TTL != 0 && (m.TimestampMS <= 0 || m.TTL <= 0 || m.TimestampMS <= time.Now().UnixMilli()-m.TTL) || m.MsgID.IsEmpty() || id.IsEmpty() || m.MsgType == model.MsgTypeUndo || m.UIDFrom == "0" || len(id) > 128 {
+		if self || (selfID != "" && m.UIDFrom == selfID) || m.TTL != 0 && (m.TimestampMS <= 0 || m.TTL <= 0 || m.TimestampMS <= time.Now().UnixMilli()-m.TTL) || m.MsgID.IsEmpty() || id.IsEmpty() || m.MsgType.IsHistoryControl() || m.UIDFrom == "0" || len(id) > 128 {
 			return
 		}
 		n.queueReceipt(id, m)

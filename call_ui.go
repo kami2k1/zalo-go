@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"weak"
 
 	zalo "github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/model"
@@ -2018,6 +2019,8 @@ var (
 	callSelfPipGen  uint64
 	callMiniPipImg  *image.NRGBA
 	callMiniPipGen  uint64
+	selfPipSource   pipFrameSource
+	remotePipSource pipFrameSource
 	callPipTintImg  *image.NRGBA
 	callPipMaskImgs = map[string]*image.NRGBA{}
 
@@ -2028,6 +2031,37 @@ var (
 	}
 	callMicPopupCache []string
 )
+
+// Preview generations restart at one on every bridge. Both the CPU buffer
+// and the renderer's texture slot must change when a new call starts, even
+// if its first frame has the same generation as the last call's frame.
+// The UI cache must not retain the previous call or its media pipeline.
+type pipFrameSource struct {
+	bridge   weak.Pointer[mediaBridge]
+	revision uint64
+}
+
+func callPipFrame(b *mediaBridge, remote bool) (*image.NRGBA, uint64, bool) {
+	source, pixels, generation := &selfPipSource, &callSelfPipImg, &callSelfPipGen
+	copyFrame := b.copySelfPreviewInto
+	if remote {
+		source, pixels, generation = &remotePipSource, &callMiniPipImg, &callMiniPipGen
+		copyFrame = b.copyRemotePreviewInto
+	}
+	if source.bridge.Value() != b {
+		source.bridge = weak.Make(b)
+		*pixels, *generation = nil, 0
+	}
+	img, gen, ok := copyFrame(*pixels, *generation)
+	if !ok || img == nil {
+		return nil, 0, false
+	}
+	if *generation != gen || *pixels != img {
+		source.revision++
+	}
+	*pixels, *generation = img, gen
+	return img, source.revision, true
+}
 
 func refreshCallMicPopupList() {
 	callMicPopupCache = nil
@@ -2807,8 +2841,7 @@ func (a *callState) drawSelfPipTile(sx, sy, sw, sh int) {
 
 	drewFrame := false
 	if !paused && !placeholder && a.bridge != nil {
-		if img, gen, ok := a.bridge.copySelfPreviewInto(callSelfPipImg, callSelfPipGen); ok && img != nil {
-			callSelfPipImg, callSelfPipGen = img, gen
+		if img, gen, ok := callPipFrame(a.bridge, false); ok {
 			drawRoundedDynamicNRGBA("call:selfpip", gen, img, px+1, py+1, pipW-2, pipH-2, 0, 0, 0, 0, true)
 			drewFrame = true
 		} else if a.bridge.selfSurface != nil {
@@ -2903,8 +2936,7 @@ func (a *callState) drawSplitScreen1v1(sx, sy, sw, sh int, remoteCamOff bool) {
 	placeholder := a.bridge != nil && !paused && a.bridge.selfCamPlaceholder.Load()
 	drewSelf := false
 	if !paused && !placeholder && a.bridge != nil {
-		if img, gen, ok := a.bridge.copySelfPreviewInto(callSelfPipImg, callSelfPipGen); ok && img != nil {
-			callSelfPipImg, callSelfPipGen = img, gen
+		if img, gen, ok := callPipFrame(a.bridge, false); ok {
 			drawRoundedDynamicNRGBA("call:split:self", gen, img, rightX, tileY, tileW, tileH, 0, 0, 0, 0, true)
 			drewSelf = true
 		} else if a.bridge.selfSurface != nil {
@@ -4267,6 +4299,23 @@ type miniBarGeom struct {
 	isVideoPiP bool
 }
 
+// A group state event can update a single participant without changing
+// the direct-call flags. Only connected senders can supply a live image.
+// The caller holds a.mu.
+func (a *callState) miniRemoteMediaLocked() (camera, sharing bool) {
+	if !a.isGroup || len(a.participants) == 0 {
+		return a.video && !a.remoteCamOff, a.remoteScreenShare
+	}
+	for _, p := range a.participants {
+		if p.IsSelf || p.State != "connected" {
+			continue
+		}
+		camera = camera || a.video && !p.CamOff
+		sharing = sharing || p.SharingScreen
+	}
+	return camera, sharing
+}
+
 // minimizedCallBarGeometry computes exact ZCallMiniMainWindow geometry:
 // 300x200 anchored top-right (W-340, 64 clamped inside window), draggable,
 // with 40x40 Share/Mic, End Call, and Expand controls in the bottom fade bar.
@@ -4275,7 +4324,8 @@ func minimizedCallBarGeometry(a *callState) miniBarGeom {
 		return miniBarGeom{}
 	}
 	a.mu.Lock()
-	isVid := a.video || a.screenSharing || a.remoteScreenShare
+	_, remoteSharing := a.miniRemoteMediaLocked()
+	isVid := a.video || a.screenSharing || remoteSharing
 	a.mu.Unlock()
 
 	w, h := 300, 200
@@ -4458,7 +4508,8 @@ func drawFloatingMinimizedCallBar(a *callState) {
 	status := a.status
 	since := a.since
 	sharing := a.screenSharing
-	remoteCamOff := a.remoteCamOff
+	remoteCamera, remoteSharing := a.miniRemoteMediaLocked()
+	connected := a.phase == callConnected && !a.localHold && !a.remoteHold
 	isGroup := a.isGroup
 	video := a.video
 	sigQ := a.signalQuality
@@ -4478,22 +4529,23 @@ func drawFloatingMinimizedCallBar(a *callState) {
 	}
 
 	drewVid := false
-	if g.isVideoPiP && a.bridge != nil {
+	if g.isVideoPiP && a.bridge != nil && connected {
 		if sharing && a.bridge.screenSurface != nil {
 			drewVid = drawVideoSurface(a.bridge.screenSurface, x, y, w, h, true, false)
 		}
-		if !drewVid && !remoteCamOff && a.bridge.remoteVideoFresh(2500*time.Millisecond) {
-			if img, gen, ok := a.bridge.copyRemotePreviewInto(callMiniPipImg, callMiniPipGen); ok && img != nil {
-				callMiniPipImg, callMiniPipGen = img, gen
+		// The remote camera can be off while a screen is being sent.
+		// A stale share must not look like a live feed of our own camera.
+		if !sharing && (remoteSharing || remoteCamera) && a.bridge.lastRemoteVideoNS.Load() != 0 &&
+			a.bridge.remoteVideoFresh(2500*time.Millisecond) {
+			if img, gen, ok := callPipFrame(a.bridge, true); ok {
 				drawRoundedDynamicNRGBA("call:minipip:remote", gen, img, x, y, w, h, 0, 0, 0, 0, true)
 				drewVid = true
 			} else if a.bridge.surface != nil {
 				drewVid = drawVideoSurface(a.bridge.surface, x, y, w, h, true, false)
 			}
 		}
-		if !drewVid && !a.bridge.paused.Load() && !a.bridge.selfCamPlaceholder.Load() {
-			if img, gen, ok := a.bridge.copySelfPreviewInto(callSelfPipImg, callSelfPipGen); ok && img != nil {
-				callSelfPipImg, callSelfPipGen = img, gen
+		if !drewVid && !sharing && !remoteSharing && video && !a.bridge.paused.Load() && !a.bridge.selfCamPlaceholder.Load() {
+			if img, gen, ok := callPipFrame(a.bridge, false); ok {
 				drawRoundedDynamicNRGBA("call:minipip:self", gen, img, x, y, w, h, 0, 0, 0, 0, true)
 				drewVid = true
 			} else if a.bridge.selfSurface != nil {

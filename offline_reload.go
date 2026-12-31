@@ -428,7 +428,7 @@ func (n *network) fillOfflineGroup(ctx context.Context, s *inbox.Store, pages *i
 		}
 		originals := make(map[model.ID]model.Message, len(page.Messages))
 		for _, m := range page.Messages {
-			if !m.IsE2EE && m.IDTo.StripGroupPrefix() == id.String() && m.MsgType != model.MsgTypeUndo {
+			if !m.IsE2EE && m.IDTo.StripGroupPrefix() == id.String() && !m.MsgType.IsHistoryControl() {
 				originals[m.MsgID] = m
 			}
 		}

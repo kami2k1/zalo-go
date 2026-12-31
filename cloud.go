@@ -192,6 +192,7 @@ type cloudBatch struct {
 	maxMID    string
 	messages  []inbox.Message
 	recalls   []string
+	deletes   []model.Message
 }
 
 func cloudTargetID(id model.ID) (bare model.ID, isDirect bool) {
@@ -327,6 +328,21 @@ func convertCloudPage(page zalo.CloudHistoryPage, id, self model.ID, jump bool) 
 			if m.IDTo.StripGroupPrefix() != bare.String() {
 				continue
 			}
+		}
+		if m.MsgType.IsHistoryControl() {
+			// A controls-only page still has to advance a missing server
+			// cursor. The event ID is never the ID of a message to delete.
+			if mid := m.GlobalMsgID; mid != "" && mid != "0" {
+				trackMID(mid.String())
+			} else {
+				trackMID(m.MsgID.String())
+			}
+		}
+		if m.MsgType == model.MsgTypeDelete {
+			if isDirect && !m.IsGroup {
+				b.deletes = append(b.deletes, m)
+			}
+			continue
 		}
 		if m.MsgType == model.MsgTypeUndo {
 			var u struct{ GlobalMsgID model.ID }
@@ -529,6 +545,7 @@ func fetchCloudRangeV2(ctx context.Context, c *zalo.Client, a *archive, id model
 		return cloudBatch{}, err
 	}
 	if a != nil {
+		a.RecordDocumentDeletes(id, batch.deletes)
 		batch.messages = a.afterDeletion(id, batch.messages)
 		if err := a.redact(ctx, id, batch.messages); err != nil {
 			return cloudBatch{}, err
@@ -592,6 +609,7 @@ func syncCloud(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fe
 		if err != nil {
 			return cur, total, err
 		}
+		a.RecordDocumentDeletes(id, b.deletes)
 		b.messages = a.afterDeletion(id, b.messages)
 		if err = a.redact(ctx, id, b.messages); err != nil {
 			return cur, total, err

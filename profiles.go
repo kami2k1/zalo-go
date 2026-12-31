@@ -167,7 +167,7 @@ type preloadCursorEntry struct {
 }
 
 // The renderer's max_preload_msg limits the request, not local gap recovery
-// (compact-app-pc.pretty.js:184571-184602, 340987, 602342).
+// (PC 26.12.20 compact-app-pc.pretty.js:205589-205648, 372379, 654268).
 const maxPreloadCursors = 40
 
 type preloadSnapshot struct {
@@ -175,6 +175,29 @@ type preloadSnapshot struct {
 	store       *inbox.Store
 	archive     *archive
 	ctx         context.Context
+}
+
+// Phone history can contain a run of local placeholders. Walk at most the
+// previous half-page on the (thread, ts) index; do not page through an entire
+// archive during login. A missing anchor triggers the ordinary cold fetch.
+const maxCursorLookbehind = 16
+
+func (a *archive) serverMessageBefore(ctx context.Context, id model.ID, head inbox.Message) (inbox.Message, error) {
+	rows, err := a.windowLimit(ctx, id, head, false, maxCursorLookbehind)
+	if err != nil {
+		return inbox.Message{}, err
+	}
+	for _, m := range rows {
+		if m.ID == "" || m.ID == "0" || len(m.ID) > 128 || m.Transient || m.Expired || m.Expires != 0 || m.Recalled ||
+			m.ThreadID != id.String() || m.HasProvisionalID() || inbox.IsProvisionalID(m.GlobalID, "", "") {
+			continue
+		}
+		if m.GlobalID == "0" || len(m.GlobalID) > 128 {
+			m.GlobalID = ""
+		}
+		return m, nil
+	}
+	return inbox.Message{}, nil
 }
 
 func (p preloadSnapshot) before(id model.ID) string {
@@ -188,10 +211,19 @@ func (p preloadSnapshot) before(id model.ID) string {
 	var mid string
 	if p.store != nil {
 		mid = p.store.ReplayCursor(id)
+		if inbox.IsProvisionalID(mid, "", "") {
+			mid = ""
+		}
 	}
 	if mid == "" && p.archive != nil && p.ctx.Err() == nil {
-		if page, err := p.archive.windowLimit(p.ctx, id, inbox.Message{}, false, 1); err == nil && len(page) == 1 && !page[0].HasProvisionalID() {
-			mid = page[0].GlobalMsgID()
+		if page, err := p.archive.windowLimit(p.ctx, id, inbox.Message{}, false, 1); err == nil && len(page) == 1 {
+			m := page[0]
+			if m.HasProvisionalID() || inbox.IsProvisionalID(m.GlobalID, "", "") {
+				m, _ = p.archive.serverMessageBefore(p.ctx, id, m)
+			}
+			if !m.Transient && !m.Expired && m.Expires == 0 && !m.Recalled {
+				mid = m.GlobalMsgID()
+			}
 		}
 	}
 	p.local[key] = mid
@@ -207,7 +239,7 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) prel
 		if cloudID == "" || cloudID == "0" || len(cloudID) > 128 {
 			cloudID = msgID
 		}
-		if key == "" || msgID == "" || msgID == "0" || len(msgID) > 128 {
+		if key == "" || msgID == "" || msgID == "0" || len(msgID) > 128 || inbox.IsProvisionalID(cloudID, "", "") {
 			return
 		}
 		if cur, exists := byKey[key]; exists {
@@ -220,7 +252,9 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) prel
 	if s != nil {
 		rows, _, _ := s.Snapshot(nil, nil)
 		for _, r := range rows {
-			if r.ID != "" && r.LastID != "" && !r.LastTransient && !r.LastRecalled && !r.LastE2EE && !inbox.IsProvisionalID(r.LastID, r.LastClientID, r.LastGlobalID) {
+			if r.ID != "" && r.LastID != "" && !r.LastTransient && !r.LastRecalled && !r.LastE2EE &&
+				!inbox.IsProvisionalID(r.LastID, r.LastClientID, r.LastGlobalID) &&
+				!a.DocumentHidden(r.ID, r.LastID, r.LastClientID, r.LastSenderID.String(), r.LastSelf) {
 				record(r.ID, r.LastID, r.LastGlobalID, r.At)
 			}
 		}
@@ -231,7 +265,7 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) prel
 			maxPreloadCursors,
 		)
 		if err == nil {
-			defer rows.Close()
+			var pending []inbox.Message
 			for rows.Next() {
 				var tag, encID, mid, body []byte
 				var ts int64
@@ -257,8 +291,22 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) prel
 				if unmarshalErr != nil {
 					continue
 				}
-				if !m.Transient && !m.Expired && !m.Recalled && !m.HasProvisionalID() {
-					record(id, m.ID, m.GlobalID, max(ts, m.At))
+				if m.Transient || m.Expired || m.Expires != 0 || m.Recalled || m.ThreadID != "" && m.ThreadID != id.String() {
+					continue
+				}
+				if m.HasProvisionalID() || inbox.IsProvisionalID(m.GlobalID, "", "") || a.hiddenHistoryRow(id, m) {
+					pending = append(pending, inbox.Message{ThreadID: id.String(), ID: m.ID, At: ts})
+					continue
+				}
+				record(id, m.ID, m.GlobalID, max(ts, m.At))
+			}
+			// Release the reader before asking for preceding rows. A small
+			// read pool can be shared with the asynchronous directory scan.
+			rows.Close()
+			for _, head := range pending {
+				id := model.ID(head.ThreadID)
+				if m, e := a.serverMessageBefore(ctx, id, head); e == nil && m.ID != "" {
+					record(id, m.ID, m.GlobalID, m.At)
 				}
 			}
 		}
@@ -268,7 +316,7 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) prel
 	for _, e := range byKey {
 		entries = append(entries, e)
 		// ReceiveNewMsg caches payload.msgId for threadIdLocalMsgId
-		// (184550-184590). Cloud history alone paginates using globalMsgId.
+		// (205589-205625). Cloud history alone paginates using globalMsgId.
 		snapshot.local[e.key] = e.cloudID
 	}
 	slices.SortStableFunc(entries, func(a, b preloadCursorEntry) int {
@@ -432,6 +480,12 @@ func applyPreviewsSnapshot(raw json.RawMessage, self, sendToMe model.ID, s *inbo
 	for _, item := range items {
 		m := item.message
 		if m.MsgID == "" || m.IsE2EE {
+			continue
+		}
+		if m.MsgType == model.MsgTypeDelete {
+			if !m.IsGroup && sendToMe != "" && (m.UIDFrom == "0" || m.UIDFrom == self) && resolvePreviewDirectThread(m.IDTo, self, sendToMe, true) == "u"+sendToMe {
+				s.ApplyDocumentDelete("u"+sendToMe, m)
+			}
 			continue
 		}
 		mine := m.UIDFrom == "0" || self != "" && m.UIDFrom == self

@@ -404,7 +404,7 @@ func (n *network) tickPresence(now time.Time) bool {
 func (n *network) queueReceipt(id model.ID, m model.Message) {
 	a := &n.sharing
 	generation := a.generation.Load()
-	if !a.enabled.Load() || m.IsE2EE || m.MsgType == "" || m.MsgType == model.MsgTypeUndo || !validID(m.MsgID) || !validID(m.UIDFrom) || m.CliMsgID == "" || len(m.CliMsgID) > 128 || m.TimestampMS <= 0 {
+	if !a.enabled.Load() || m.IsE2EE || m.MsgType == "" || m.MsgType.IsHistoryControl() || !validID(m.MsgID) || !validID(m.UIDFrom) || m.CliMsgID == "" || len(m.CliMsgID) > 128 || m.TimestampMS <= 0 {
 		return
 	}
 	if isCloudOfMeThread(n.c, id) {
@@ -472,7 +472,7 @@ func (n *network) queueUnreadSeen(r inbox.Row) {
 	limit := int(min(r.Unread, inbox.MaxSeenBatch))
 	for _, ref := range refs[max(0, len(refs)-limit):] {
 		m := ref.ReceiptInfo
-		if !validID(m.Global) || !validID(m.Sender) || m.Client == "" || len(m.Client) > 128 || m.Timestamp <= 0 || m.Type == model.MsgTypeUndo || m.Type == "" {
+		if !validID(m.Global) || !validID(m.Sender) || m.Client == "" || len(m.Client) > 128 || m.Timestamp <= 0 || m.Type.IsHistoryControl() || m.Type == "" {
 			continue
 		}
 		if (!r.Direct && m.Dest != r.ID) || (r.Direct && m.Sender.String() != strings.TrimPrefix(r.ID.String(), "u")) || (n.c != nil && m.Sender == n.c.SelfID()) {

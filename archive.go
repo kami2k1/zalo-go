@@ -31,6 +31,7 @@ type archive struct {
 	membership    map[model.ID]bool
 	deletions     sync.Map                // model.ID -> inbox.DeletionBoundary, published after commit
 	deletedAtOpen map[[12]byte][][16]byte // immutable per-thread tags loaded at startup
+	documents     documentControlView
 	keepAll       atomic.Bool
 	owner         model.ID
 	db            *sql.DB
@@ -1238,6 +1239,53 @@ func (a *archive) window(ctx context.Context, id model.ID, before inbox.Message,
 }
 
 func (a *archive) windowLimit(ctx context.Context, id model.ID, before inbox.Message, newer bool, limit int) ([]inbox.Message, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	var out []inbox.Message
+	remaining := limit
+	for remaining > 0 {
+		take := remaining
+		if out != nil {
+			// A missing slot at the end of a visible page must not trigger
+			// one query per filtered row. Advance in full index ranges.
+			take = max(remaining, inbox.MaxPage)
+		}
+		page, err := a.physicalWindow(ctx, id, before, newer, take)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			break
+		}
+		// The SQL cursor must advance past *physical* rows, including a
+		// whole run of hidden command envelopes. Keep visible page size
+		// and order stable when scrolling in either direction.
+		end := page[len(page)-1]
+		shortPage := len(page) < take
+		if end.ID == "" || end.ID == before.ID && end.At == before.At {
+			return nil, errors.New("invalid history page boundary")
+		}
+		before = end
+		page = slices.DeleteFunc(page, func(m inbox.Message) bool { return a.hiddenHistoryRow(id, m) })
+		page = page[:min(remaining, len(page))]
+		if out == nil {
+			out = page
+		} else {
+			out = append(out, page...)
+		}
+		remaining = limit - len(out)
+		if shortPage {
+			break
+		}
+	}
+	if newer {
+		slices.Reverse(out)
+	}
+	return out, nil
+}
+
+func (a *archive) physicalWindow(ctx context.Context, id model.ID, before inbox.Message, newer bool, limit int) ([]inbox.Message, error) {
 	thread := a.tag(id.String())[:12:12]
 	q := "SELECT mid,body FROM history WHERE thread=? AND hidden=0"
 	args := []any{thread}
@@ -1275,9 +1323,6 @@ func (a *archive) windowLimit(ctx context.Context, id model.ID, before inbox.Mes
 			m.ThreadID = id.String()
 		}
 		out = append(out, m)
-	}
-	if newer {
-		slices.Reverse(out)
 	}
 	return out, rows.Err()
 }

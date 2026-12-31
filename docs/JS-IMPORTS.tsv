@@ -5,7 +5,7 @@ study/main/compact-app/+6XX.js	+6XX	Chưa rà	y1pI	Xi7e		1	1
 study/main/compact-app/+70+.js	+70+	Chưa rà	CzCL,/JRK,Ngr4,sJ5P	Bkv4,NFXW,Ns3O,VxEN,XvhB,db6u,eCJT,jX2W,mdsp,z+cp		4	10
 study/main/compact-app/+B3J.js	+B3J	Chưa rà	sJ5P	Bkv4,ssGk		1	2
 study/main/compact-app/+BzL.js	+BzL	Chưa rà	2Lu3,9aYe,Ng9f	7/DV		3	1
-study/main/compact-app/+ExH.js	+ExH	Chưa rà	4IGy,6Lm6,75G/,7hp0,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,xS/Y	fsN4	study/main/compact-app/oRsZ.js	15	1
+study/main/compact-app/+ExH.js	+ExH	Chưa rà	4IGy,6Lm6,75G/,7hp0,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,xS/Y	fsN4	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	15	1
 study/main/compact-app/+IkF.js	+IkF	Chưa rà		+2Bm,1ySu,2v94,F8zz,QB2e,QS11,Vxli,a7gF,lL4J,sJ5P		0	10
 study/main/compact-app/+KAc.js	+KAc	Chưa rà		FVWG		0	1
 study/main/compact-app/+U+z.js	+U+z	Chưa rà	AvWx,Bkv4,jADw	Gk2f		3	1
@@ -74,13 +74,13 @@ study/main/compact-app/1BPm.js	1BPm	Chưa rà		SGjP,zm+Q		0	2
 study/main/compact-app/1Ce+.js	1Ce+	Chưa rà	gPyz	rB4H		1	1
 study/main/compact-app/1KIl.js	1KIl	Chưa rà	/+vB,ltny,nICQ	1izf,GDkl		3	2
 study/main/compact-app/1M1j.js	1M1j	Chưa rà		JLyq		0	1
-study/main/compact-app/1UUk.js	1UUk	Chưa rà	AH6j,PmZf,jDHv	fsN4,tjgS		3	2
+study/main/compact-app/1UUk.js	1UUk	Chưa rà	AH6j,PmZf,jDHv	fsN4,tjgS	study/main/compact-app/tjgS.js	3	2
 study/main/compact-app/1bAp.js	1bAp	Chưa rà	Eisa,XdWb	PBHk,Qu/n,WKFt		2	3
 study/main/compact-app/1bwY.js	1bwY	Chưa rà	/0p4,BLcC,K0Nb,Uv7S,jgdE	gsBV,wjUw		5	2
 study/main/compact-app/1izf.js	1izf	Chưa rà	+Xmx,1KIl,GDkl,PENp,VYFn,ae89,lQuR,smYq,uDA5,vm8v,xren	M7og		11	1
 study/main/compact-app/1jOq.js	1jOq	Chưa rà		RAbO,VmuJ		0	2
 study/main/compact-app/1jhe.js	1jhe	Chưa rà	B9Yq,PDX0,YuTi	XG9t		3	1
-study/main/compact-app/1pet.js	1pet	Chưa rà	To31,VTBJ	BO5E,IpzU,To31,tdV2	study/main/compact-app/BO5E.js	2	4
+study/main/compact-app/1pet.js	1pet	Đã đọc hết JS	To31,VTBJ	BO5E,IpzU,To31,tdV2	study/main/compact-app/BO5E.js	2	4
 study/main/compact-app/1ppg.js	1ppg	Chưa rà	wd/R			1	0
 study/main/compact-app/1rYy.js	1rYy	Chưa rà	wd/R			1	0
 study/main/compact-app/1uat.js	1uat	Chưa rà	Ib8C,MlIO	NFKh,uGsb		2	2
@@ -331,7 +331,7 @@ study/main/compact-app/9bYW.js	9bYW	Chưa rà	QB2e,QS11,spuD	7ES9,sJ5P		3	2
 study/main/compact-app/9ggG.js	9ggG	Chưa rà	/9aa,Z0cm	4uTw		2	1
 study/main/compact-app/9iYi.js	9iYi	Đã đọc đoạn	3dTn,7ikU,DfAL,M9aL,Mgpg,NLsH,XDOQ,Y6nd,ZQzv,jDHv,oyvS,qkcG,rkiK	F0FE,Maab,j6F3,pRPw	study/main/compact-app/3dTn.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js,study/main/compact-app/pRPw.js	13	4
 study/main/compact-app/9ius.js	9ius	Chưa rà	mw/K,oyvS	IuqM,X7dR		2	2
-study/main/compact-app/9jfX.js	9jfX	Chưa rà	Mgpg,NFKh,PObO,Uzj0,VTBJ,h0S/,ibl3,jDHv,pXAF,wH4e,yi2h	75G/,FQ71,IpiK,oRsZ	study/main/compact-app/oRsZ.js	11	4
+study/main/compact-app/9jfX.js	9jfX	Chưa rà	Mgpg,NFKh,PObO,Uzj0,VTBJ,h0S/,ibl3,jDHv,pXAF,wH4e,yi2h	75G/,FQ71,IpiK,oRsZ	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js	11	4
 study/main/compact-app/9mFM.js	9mFM	Chưa rà	jK02	3BRs		1	1
 study/main/compact-app/9opm.js	9opm	Chưa rà	AvWx,BPsy,Bkv4,P0bS,X7dR,sJ5P	ybvB		6	1
 study/main/compact-app/9rRi.js	9rRi	Chưa rà	wd/R			1	0
@@ -377,7 +377,7 @@ study/main/compact-app/B9Yq.js	B9Yq	Chưa rà		1jhe,7FfU,HChc,/XUC,Y+1P,shrj		0	
 study/main/compact-app/BEa3.js	BEa3	Chưa rà	7ngN,ZC5O,uY9E	2PnI,2WTX,2ocd,KA1r,NF1D,OGfk,TMdL,TNMF,TdXX,dPec,gR4b,rpyf		3	12
 study/main/compact-app/BG/A.js	BG/A	Chưa rà	7/eu,Fjri	O7dg,THEV		2	2
 study/main/compact-app/BLcC.js	BLcC	Chưa rà	g2K1	1bwY		1	1
-study/main/compact-app/BO5E.js	BO5E	Đã đọc đoạn	1pet,VTBJ	18td,1zRc,21kQ,8Unz,EnOv,FEqq,JLyq,Kn1R,SCdA,bCTL,d4tf,jVS+,lXYu,lXb1,m6FW,pGKS,rw62,suu3,tdV2,uPFD,wwNE,yiHG,yn/z	study/main/compact-app/FEqq.js,study/main/compact-app/Kn1R.js	2	23
+study/main/compact-app/BO5E.js	BO5E	Đã đọc đoạn	1pet,VTBJ	18td,1zRc,21kQ,8Unz,EnOv,FEqq,JLyq,Kn1R,SCdA,bCTL,d4tf,jVS+,lXYu,lXb1,m6FW,pGKS,rw62,suu3,tdV2,uPFD,wwNE,yiHG,yn/z	study/main/compact-app/1pet.js,study/main/compact-app/FEqq.js,study/main/compact-app/Kn1R.js	2	23
 study/main/compact-app/BPsy.js	BPsy	Chưa rà	P0bS	9opm		1	1
 study/main/compact-app/BQH.js	/BQH	Chưa rà	PLj1,UfRf,jDHv	SnjC,zm+Q		3	2
 study/main/compact-app/BUsq.js	BUsq	Chưa rà	5wAm,DfAL,Mgpg,NLsH,Y6nd,fc/q,jDHv,jK02,mw/K,oyvS,y2c/	FEqq	study/main/compact-app/FEqq.js	11	1
@@ -395,14 +395,14 @@ study/main/compact-app/BxQE.js	BxQE	Chưa rà	2KZ/,nL6q,oPp/,rJzB	A6RG	study/mai
 study/main/compact-app/ByF4.js	ByF4	Chưa rà	wd/R			1	0
 study/main/compact-app/C/Cv.js	C/Cv	Chưa rà		8rBd,WUfm		0	2
 study/main/compact-app/C1yD.js	C1yD	Chưa rà	G5d0,HR1f,M55t,OfGl,OnFH,Qswa,cdVy,fMdM,inJM,pAZ0,z0W2	9IBd,M0qH,PaKp,nL81		11	4
-study/main/compact-app/C9Dv.js	C9Dv	Chưa rà		4IGy,6Lm6,75G/,7hp0,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,teaq,xS/Y	study/main/compact-app/oRsZ.js	0	16
+study/main/compact-app/C9Dv.js	C9Dv	Chưa rà		4IGy,6Lm6,75G/,7hp0,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,teaq,xS/Y	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	0	16
 study/main/compact-app/CAh.js	/CAh	Chưa rà	Xk0L,sgrp	rY0A		2	1
 study/main/compact-app/CCLH.js	CCLH	Chưa rà	Fjri	O7dg		1	1
 study/main/compact-app/CCM8.js	CCM8	Chưa rà	Y6nd,ce7i,iqN/	8Unz,IpzU,JLyq,Kn1R,MbQE,SCdA,jVS+,m6FW	study/main/compact-app/Kn1R.js	3	8
 study/main/compact-app/CDI/.js	CDI/	Chưa rà	+xF/,4xfT,75pU,DI/x,YEoC,eaBs,teaq	X34b		7	1
 study/main/compact-app/CDcE.js	CDcE	Chưa rà	Y58e,fsQs,jDHv	/aOH,ebA4		3	2
 study/main/compact-app/CFXL.js	CFXL	Chưa rà	IpzU,gq9c,jDHv,mw/K,oyvS	A6RG,FEqq	study/main/compact-app/A6RG.js,study/main/compact-app/FEqq.js	5	2
-study/main/compact-app/CGkH.js	CGkH	Chưa rà	eaBs	IpiK,oRsZ,pRxM,teaq,xS/Y	study/main/compact-app/oRsZ.js	1	5
+study/main/compact-app/CGkH.js	CGkH	Chưa rà	eaBs	IpiK,oRsZ,pRxM,teaq,xS/Y	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	1	5
 study/main/compact-app/CHYU.js	CHYU	Chưa rà		GhaG,KBA3,N1xz,f1TF,gpS1,hnKe,pRPw,zFSh	study/main/compact-app/pRPw.js	0	8
 study/main/compact-app/CMMN.js	CMMN	Chưa rà	DadK,ZC5O,cIbA,oyvS,tB16,xQB0,zyBB	g+8e		7	1
 study/main/compact-app/CNzg.js	CNzg	Chưa rà	4aTI,9IBd,OfGl,Qswa	nL81		4	1
@@ -513,7 +513,7 @@ study/main/compact-app/F7zN.js	F7zN	Chưa rà	ooQL	fEax,gzrF		1	2
 study/main/compact-app/F8zz.js	F8zz	Chưa rà	+IkF,spuD	QS11,sJ5P		2	2
 study/main/compact-app/FAFm.js	FAFm	Chưa rà	21+H,XnP8,jMmK	woLD		3	1
 study/main/compact-app/FAml.js	FAml	Chưa rà		AM7I,fEax		0	2
-study/main/compact-app/FEqq.js	FEqq	Đã đọc đoạn	+iTJ,+zQT,05Su,0B28,/0p4,274U,2K8J,3dTn,3t1t,3xbP,41fb,4opB,5wAm,6gxp,7jJJ,7wvk,9XwD,A3j4,ADpw,BO5E,BUsq,Bgp9,Bi8H,CFXL,Cqa+,d/8x,D5po,DfAL,EF7Y,EXGp,Ebs6,F0FE,F58p,FKO5,FMKJ,GYN9,GfBU,Hfa6,HsdT,Htpd,IBX3,IKDA,IeyM,IpzU,JGI1,JYJ5,K/Cq,KoSx,Kp8n,MPV0,Maab,MbQE,Mgpg,Mz8P,NLsH,NgjO,O0oV,OBzi,PJMN,PQA1,PXiR,QY2W,QduZ,R2CK,T0aS,T7kW,UiaE,Ujx3,Uzj0,VTBJ,Vsvh,W+DE,WVan,Wsuc,X34b,XDOQ,ZQzv,ahcC,bBLl,cUNJ,cj3i,dtjM,eXoQ,fc/q,fsQs,g+8e,hZSv,hgxZ,i6mH,igLU,iqFI,j6F3,j6Qk,jDHv,jK02,jle/,jx5j,k4W9,lXb1,lnAm,m5k+,msIP,mw/K,nMWc,ndDP,oyvS,pFuz,poPE,q1xB,qkcG,rkiK,rw62,stHK,thbk,tjgS,vGAS,vLI4,wwNE,yzvR,zeLT	j6F3	study/main/compact-app/3dTn.js,study/main/compact-app/3t1t.js,study/main/compact-app/A3j4.js,study/main/compact-app/BO5E.js,study/main/compact-app/F58p.js,study/main/compact-app/Hfa6.js,study/main/compact-app/IeyM.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js,study/main/compact-app/j6Qk.js	120	1
+study/main/compact-app/FEqq.js	FEqq	Đã đọc đoạn	+iTJ,+zQT,05Su,0B28,/0p4,274U,2K8J,3dTn,3t1t,3xbP,41fb,4opB,5wAm,6gxp,7jJJ,7wvk,9XwD,A3j4,ADpw,BO5E,BUsq,Bgp9,Bi8H,CFXL,Cqa+,d/8x,D5po,DfAL,EF7Y,EXGp,Ebs6,F0FE,F58p,FKO5,FMKJ,GYN9,GfBU,Hfa6,HsdT,Htpd,IBX3,IKDA,IeyM,IpzU,JGI1,JYJ5,K/Cq,KoSx,Kp8n,MPV0,Maab,MbQE,Mgpg,Mz8P,NLsH,NgjO,O0oV,OBzi,PJMN,PQA1,PXiR,QY2W,QduZ,R2CK,T0aS,T7kW,UiaE,Ujx3,Uzj0,VTBJ,Vsvh,W+DE,WVan,Wsuc,X34b,XDOQ,ZQzv,ahcC,bBLl,cUNJ,cj3i,dtjM,eXoQ,fc/q,fsQs,g+8e,hZSv,hgxZ,i6mH,igLU,iqFI,j6F3,j6Qk,jDHv,jK02,jle/,jx5j,k4W9,lXb1,lnAm,m5k+,msIP,mw/K,nMWc,ndDP,oyvS,pFuz,poPE,q1xB,qkcG,rkiK,rw62,stHK,thbk,tjgS,vGAS,vLI4,wwNE,yzvR,zeLT	j6F3	study/main/compact-app/3dTn.js,study/main/compact-app/3t1t.js,study/main/compact-app/A3j4.js,study/main/compact-app/BO5E.js,study/main/compact-app/F58p.js,study/main/compact-app/Hfa6.js,study/main/compact-app/IeyM.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js,study/main/compact-app/j6Qk.js,study/main/compact-app/tjgS.js	120	1
 study/main/compact-app/FGiv.js	FGiv	Chưa rà		3JDX		0	1
 study/main/compact-app/FKO5.js	FKO5	Chưa rà	0B28,0Grr,DfAL,Mgpg,NLsH,NTiX,Qs9i,VTBJ,Y6nd,YEoC,g+8e,jDHv,jWj9,oyvS	FEqq,j6F3	study/main/compact-app/FEqq.js,study/main/compact-app/j6F3.js	14	2
 study/main/compact-app/FLJb.js	FLJb	Chưa rà		O7dg		0	1
@@ -613,8 +613,8 @@ study/main/compact-app/IeyM.js	IeyM	Đã đọc đoạn	3dTn,3t1t,3xbP,Hfa6,Mgpg
 study/main/compact-app/Ihnb.js	Ihnb	Chưa rà	0SSS,DI11,UIXT,bzos,kabX,mBxU,r4qL	cnL9,ywxf		7	2
 study/main/compact-app/IlDj.js	IlDj	Chưa rà	QWwp,Qs2e,Qs3B,Vy5r,bXrz,bzos,ugmf	P3lA		7	1
 study/main/compact-app/IpTV.js	IpTV	Chưa rà	DcVv,Mgpg,NLsH,jDHv,jK02,mw/K,oyvS,qkcG,wd/R	4opB		9	1
-study/main/compact-app/IpiK.js	IpiK	Chưa rà	9jfX,C9Dv,CGkH,VTBJ,YEoC,pXAF,teaq,u1B6,xI/L	+ExH		9	1
-study/main/compact-app/IpzU.js	IpzU	Chưa rà	1pet,Acu+,CCM8,H/Jn,IUBu,IrwE,JRkD,VVt6,ZG3m,ce7i,gq9c,hzFW,iFDN,jDHv,ngh0,oyvS	3Q1S,4opB,A6RG,CFXL,F0FE,F58p,FEqq,HD3z,HWgd,IrwE,Maab,V8xY,VVt6,jVS+,kMf4,kPHX,m5k+,wwNE,yUG0,zSpu	study/main/compact-app/A6RG.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js	16	20
+study/main/compact-app/IpiK.js	IpiK	Đã đọc đoạn	9jfX,C9Dv,CGkH,VTBJ,YEoC,pXAF,teaq,u1B6,xI/L	+ExH		9	1
+study/main/compact-app/IpzU.js	IpzU	Chưa rà	1pet,Acu+,CCM8,H/Jn,IUBu,IrwE,JRkD,VVt6,ZG3m,ce7i,gq9c,hzFW,iFDN,jDHv,ngh0,oyvS	3Q1S,4opB,A6RG,CFXL,F0FE,F58p,FEqq,HD3z,HWgd,IrwE,Maab,V8xY,VVt6,jVS+,kMf4,kPHX,m5k+,wwNE,yUG0,zSpu	study/main/compact-app/1pet.js,study/main/compact-app/A6RG.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js	16	20
 study/main/compact-app/IrwE.js	IrwE	Chưa rà	IpzU,JRkD,lUm7	3Q1S,IpzU,kPHX,zSpu		3	4
 study/main/compact-app/IuqM.js	IuqM	Chưa rà	0ZFL,4ch2,5pBZ,6Jim,9aQm,9ius,Af8i,CVww,UEfB,Zwl0,eQum	ybvB		11	1
 study/main/compact-app/Ivi+.js	Ivi+	Chưa rà	wd/R			1	0
@@ -736,7 +736,7 @@ study/main/compact-app/MXF5.js	MXF5	Chưa rà	msIP,tlh6	K8Jz		2	1
 study/main/compact-app/Maab.js	Maab	Chưa rà	0r+I,5wAm,7ikU,9iYi,DfAL,HWgd,IpzU,KEll,Mgpg,NLsH,PJMN,QduZ,ZQzv,bBLl,eVKs,jDHv,jle/,mF9A,mw/K,oyvS,qkcG,rkiK,yspg	ERTm,FEqq,j6F3	study/main/compact-app/9iYi.js,study/main/compact-app/FEqq.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js	23	3
 study/main/compact-app/MbQE.js	MbQE	Chưa rà	CCM8,PJMN,ce7i,iqN/,oyvS	FEqq,jVS+	study/main/compact-app/FEqq.js	5	2
 study/main/compact-app/MdMo.js	MdMo	Chưa rà	2Lu3,9aYe,Mi3D,RfpG	DLc/,F/6a,iFxG,tkqm,vI6n		4	5
-study/main/compact-app/Mgpg.js	Mgpg	Chưa rà	7FSS,7xKq,XB6V,h0S/,jDHv,jGDt	05Su,18td,2KZ/,3Q1S,3Zc2,3dTn,5FLv,7QoZ,8KBr,9XwD,9iYi,9jfX,A6RG,BUsq,DA/T,DmL7,F0FE,F58p,FEqq,FKO5,HWgd,Htpd,IKDA,IeyM,IpTV,J5gn,JYJ5,K4+H,Kn1R,M6yh,ML2M,Maab,Mz8P,OBzi,PFyZ,SCdA,T0aS,Tr6L,V46n,VShk,/WV3,Wsuc,X31w,XDOQ,XVBg,ZQzv,ZkNC,cUNJ,dtjM,eVKs,eXoQ,f1TF,iIBh,igA5,j6F3,j6Qk,jKqA,lJG1,lXYu,lXb1,m6FW,pP8i,tjgS,u1B6,vx7K,yiHG,yspg,zeLT	study/main/compact-app/3dTn.js,study/main/compact-app/8KBr.js,study/main/compact-app/9iYi.js,study/main/compact-app/A6RG.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js,study/main/compact-app/IeyM.js,study/main/compact-app/Kn1R.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js,study/main/compact-app/j6Qk.js	6	68
+study/main/compact-app/Mgpg.js	Mgpg	Chưa rà	7FSS,7xKq,XB6V,h0S/,jDHv,jGDt	05Su,18td,2KZ/,3Q1S,3Zc2,3dTn,5FLv,7QoZ,8KBr,9XwD,9iYi,9jfX,A6RG,BUsq,DA/T,DmL7,F0FE,F58p,FEqq,FKO5,HWgd,Htpd,IKDA,IeyM,IpTV,J5gn,JYJ5,K4+H,Kn1R,M6yh,ML2M,Maab,Mz8P,OBzi,PFyZ,SCdA,T0aS,Tr6L,V46n,VShk,/WV3,Wsuc,X31w,XDOQ,XVBg,ZQzv,ZkNC,cUNJ,dtjM,eVKs,eXoQ,f1TF,iIBh,igA5,j6F3,j6Qk,jKqA,lJG1,lXYu,lXb1,m6FW,pP8i,tjgS,u1B6,vx7K,yiHG,yspg,zeLT	study/main/compact-app/3dTn.js,study/main/compact-app/8KBr.js,study/main/compact-app/9iYi.js,study/main/compact-app/A6RG.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js,study/main/compact-app/IeyM.js,study/main/compact-app/Kn1R.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js,study/main/compact-app/j6Qk.js,study/main/compact-app/tjgS.js	6	68
 study/main/compact-app/MgzW.js	MgzW	Chưa rà		E1OP,NFjz		0	2
 study/main/compact-app/Mi3D.js	Mi3D	Chưa rà	ac9z	4bvL,9aYe,F/6a,MdMo,TCJ/,bWsk,bl3E,fDnD		1	8
 study/main/compact-app/MlIO.js	MlIO	Chưa rà	Ib8C	1uat,5hvy,NFKh,uGsb		1	4
@@ -782,7 +782,7 @@ study/main/compact-app/O7/Y.js	O7/Y	Chưa rà	+a6j,fEax	5Dpc,7cSL		2	2
 study/main/compact-app/O7dg.js	O7dg	Chưa rà	02Rh,32fw,5twq,7/eu,/9Bc,BG/A,Bjqu,CCLH,FLJb,FhPC,Fjri,Ju6S,LLkn,LRmi,MFBU,OLOl,Q+44,T6G6,THEV,b12v,ckZf,i3ZC,jADw,jF8c,ljxA,mf6J,oPEB,qFsm,tiKJ,vOMg,x7vS,xHNP,y1Ha	0SSS		33	1
 study/main/compact-app/OBzi.js	OBzi	Chưa rà	Mgpg,PJMN,jDHv	FEqq,SCdA	study/main/compact-app/FEqq.js	3	2
 study/main/compact-app/OCs9.js	OCs9	Chưa rà	4Ng7,aGTv,jBmD,sd9y,yjQn	XKXC		5	1
-study/main/compact-app/ODue.js	ODue	Chưa rà	sJ5P	3ryL,6Tm0,F7QL,Jtm0,QIkJ,cMGj,kn3K,vwnU		1	8
+study/main/compact-app/ODue.js	ODue	Chưa rà	sJ5P	3ryL,6Tm0,F7QL,Jtm0,QIkJ,cMGj,kn3K,vwnU	study/main/compact-app/kn3K.js	1	8
 study/main/compact-app/OFAg.js	OFAg	Chưa rà	Bkv4,KPWV,NLsH,sJ5P,zITq	aGTM		5	1
 study/main/compact-app/OGfk.js	OGfk	Chưa rà	BEa3,DadK,ZC5O,nTkf,oyvS	cIyb		5	1
 study/main/compact-app/OGgg.js	OGgg	Chưa rà		eBen		0	1
@@ -840,7 +840,7 @@ study/main/compact-app/Pe6h.js	Pe6h	Chưa rà	Y2Yi,hyoZ	+VNs		2	1
 study/main/compact-app/PeUW.js	PeUW	Chưa rà	wd/R			1	0
 study/main/compact-app/PhBv.js	PhBv	Chưa rà	AH6j,PmZf,jDHv	pP8i		3	1
 study/main/compact-app/PmM3.js	PmM3	Chưa rà	AJmJ,OfGl,Qswa,z0W2	4u4X,PaKp		4	2
-study/main/compact-app/PmZf.js	PmZf	Chưa rà	AH6j	1UUk,PhBv,pP8i,tjgS,wH4e		1	5
+study/main/compact-app/PmZf.js	PmZf	Chưa rà	AH6j	1UUk,PhBv,pP8i,tjgS,wH4e	study/main/compact-app/tjgS.js	1	5
 study/main/compact-app/PpIw.js	PpIw	Chưa rà	wd/R			1	0
 study/main/compact-app/Puk3.js	Puk3	Chưa rà	YuTi,hCQT	68O6,sJ5P		2	2
 study/main/compact-app/PvD+.js	PvD+	Chưa rà		49vF,CtPB,Gtd2,g+yy,pMzR		0	5
@@ -871,7 +871,7 @@ study/main/compact-app/Qu/n.js	Qu/n	Chưa rà	1bAp,XdWb	PBHk		2	1
 study/main/compact-app/QuJL.js	QuJL	Chưa rà		9Gw/,A6lu,HTMd,Ng9f,cPNl,tOZL,/uKL,vVsD		0	8
 study/main/compact-app/QxEN.js	QxEN	Chưa rà	YrRS,eBEg	iGh7		2	1
 study/main/compact-app/Qzzd.js	Qzzd	Chưa rà	1144,3gAZ,4f7m,5otL,7HdG,8YnW,B4si,DzeH,E0aj,Fixj,Hcke,I/5K,I6cF,LSfJ,Leln,MyaN,RZWB,SLRW,WyCu,Z7YX,ZJO7,ZQXI,bQZW,bfvK,eLrU,fZFp,fipc,hd4z,irOh,iwXt,j9QD,/ja2,mHny,rttU,/sX+,tyqt,vEfZ,wDZU,wf1C,xhez,ygl6	sgbg		41	1
-study/main/compact-app/R2CK.js	R2CK	Trùng đoạn		FEqq,tjgS	study/main/compact-app/FEqq.js	0	2
+study/main/compact-app/R2CK.js	R2CK	Trùng đoạn		FEqq,tjgS	study/main/compact-app/FEqq.js,study/main/compact-app/tjgS.js	0	2
 study/main/compact-app/RAbO.js	RAbO	Chưa rà	1jOq,VmuJ	4UAn,EDx/		2	2
 study/main/compact-app/RAwQ.js	RAwQ	Chưa rà	wd/R			1	0
 study/main/compact-app/RF7s.js	RF7s	Chưa rà	/3oo,HW/Q,Vmt4,WkXI,fo04	5jQd,6zt4,AmFa,DcVv,J7Az		5	5
@@ -928,7 +928,7 @@ study/main/compact-app/TWQb.js	TWQb	Chưa rà	/GqU,I8vh,UMSQ	yoRg		3	1
 study/main/compact-app/TdXX.js	TdXX	Chưa rà	2PnI,2WTX,4EzS,BEa3,IKBN,TMdL,/Wf4,cIyb,dPec,kzk9,mw/K,nTkf,zW0p	DI11		13	1
 study/main/compact-app/ThTW.js	ThTW	Chưa rà		20K7,2ZVj		0	2
 study/main/compact-app/TlYt.js	TlYt	Chưa rà		Bkv4		0	1
-study/main/compact-app/To31.js	To31	Chưa rà	1pet	1pet		1	1
+study/main/compact-app/To31.js	To31	Chưa rà	1pet	1pet	study/main/compact-app/1pet.js	1	1
 study/main/compact-app/Tp0g.js	Tp0g	Chưa rà	OfGl,Qswa	4u4X		2	1
 study/main/compact-app/Tr6L.js	Tr6L	Chưa rà	Mgpg,jDHv	XVBg,j6F3	study/main/compact-app/j6F3.js	2	2
 study/main/compact-app/TuBq.js	TuBq	Chưa rà	icBU,kbA8	2LKJ		2	1
@@ -983,7 +983,7 @@ study/main/compact-app/VQZP.js	VQZP	Chưa rà		B/aH		0	1
 study/main/compact-app/VSNY.js	VSNY	Chưa rà	SX61	8qJ3,f8od,pa5I		1	3
 study/main/compact-app/VSQm.js	VSQm	Chưa rà	fbaH	3CCM		1	1
 study/main/compact-app/VShk.js	VShk	Chưa rà	Mgpg,PJMN,VTBJ,h0S/,jDHv,rw62	8Unz,FvRu,JLyq,Kn1R,M7og,SCdA,bCTL,lXYu,m6FW	study/main/compact-app/Kn1R.js	6	9
-study/main/compact-app/VTBJ.js	VTBJ	Chưa rà		+zQT,1pet,4IGy,4opB,6Lm6,6gxp,75G/,7hp0,7plT,9jfX,A6RG,BO5E,EOdZ,FEqq,FKO5,FQ71,HD3z,Hfa6,IpiK,KBA3,M6yh,M7og,Q3fx,ROyO,Uzj0,VShk,X31w,XJ/a,/aOH,b3Jv,d04y,dsbF,ebA4,ex88,jKqA,oRsZ,pP8i,pRxM,poPE,rdC+,rw62,teaq,xS/Y,yi2h	study/main/compact-app/A6RG.js,study/main/compact-app/BO5E.js,study/main/compact-app/FEqq.js,study/main/compact-app/Hfa6.js,study/main/compact-app/oRsZ.js	0	44
+study/main/compact-app/VTBJ.js	VTBJ	Chưa rà		+zQT,1pet,4IGy,4opB,6Lm6,6gxp,75G/,7hp0,7plT,9jfX,A6RG,BO5E,EOdZ,FEqq,FKO5,FQ71,HD3z,Hfa6,IpiK,KBA3,M6yh,M7og,Q3fx,ROyO,Uzj0,VShk,X31w,XJ/a,/aOH,b3Jv,d04y,dsbF,ebA4,ex88,jKqA,oRsZ,pP8i,pRxM,poPE,rdC+,rw62,teaq,xS/Y,yi2h	study/main/compact-app/1pet.js,study/main/compact-app/A6RG.js,study/main/compact-app/BO5E.js,study/main/compact-app/FEqq.js,study/main/compact-app/Hfa6.js,study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	0	44
 study/main/compact-app/VVt6.js	VVt6	Chưa rà	IpzU,Y6nd	IpzU		2	1
 study/main/compact-app/VWnJ.js	VWnJ	Chưa rà	7/eM,DjlP,NLsH,UN8J,YhJ2,aGTM,f+DB,h5jD,ybvB	mfzr		9	1
 study/main/compact-app/VYFn.js	VYFn	Chưa rà	/+vB,d22t,ltny,nICQ	1izf		4	1
@@ -1007,7 +1007,7 @@ study/main/compact-app/W3fk.js	W3fk	Chưa rà	fbaH	9Tvc		1	1
 study/main/compact-app/W3re.js	W3re	Chưa rà		274U		0	1
 study/main/compact-app/W8fB.js	W8fB	Chưa rà	jDHv	CXIs,cZjg,eLHk,ezdo,mzek		1	5
 study/main/compact-app/WD9W.js	WD9W	Chưa rà	FMKJ	/JVw		1	1
-study/main/compact-app/WDgi.js	WDgi	Chưa rà	kn3K	tPF4,vwnU		1	2
+study/main/compact-app/WDgi.js	WDgi	Chưa rà	kn3K	tPF4,vwnU	study/main/compact-app/kn3K.js	1	2
 study/main/compact-app/WFT1.js	WFT1	Chưa rà		mF9A		0	1
 study/main/compact-app/WFqU.js	WFqU	Chưa rà		Kz5y,mdPL		0	2
 study/main/compact-app/WGcu.js	WGcu	Chưa rà		4opB,GfBU		0	2
@@ -1079,7 +1079,7 @@ study/main/compact-app/Y58e.js	Y58e	Chưa rà	jDHv	CDcE,pS9Y		1	2
 study/main/compact-app/Y6nd.js	Y6nd	Chưa rà	NLsH,oyvS,woLD	3Q1S,7aVv,9iYi,ADpw,BUsq,CCM8,FKO5,Hfa6,IUBu,LHQ2,VVt6,X31w,ZQzv,mmos,tG6E	study/main/compact-app/9iYi.js,study/main/compact-app/Hfa6.js,study/main/compact-app/ZQzv.js	3	15
 study/main/compact-app/YBdB.js	YBdB	Chưa rà		9aYe		0	1
 study/main/compact-app/YESw.js	YESw	Chưa rà	Cwc5	JSQU,SfRM,ekgI,u8Dt		1	4
-study/main/compact-app/YEoC.js	YEoC	Chưa rà		0B28,4IGy,6Lm6,75G/,7hp0,CDI/,DI/x,EOdZ,FKO5,FQ71,IpiK,X31w,X34b,YZti,b3Jv,d04y,ex88,kFM4,oRsZ,pP8i,pRxM,rdC+,teaq,wH4e,xI/L,xS/Y	study/main/compact-app/oRsZ.js	0	26
+study/main/compact-app/YEoC.js	YEoC	Chưa rà		0B28,4IGy,6Lm6,75G/,7hp0,CDI/,DI/x,EOdZ,FKO5,FQ71,IpiK,X31w,X34b,YZti,b3Jv,d04y,ex88,kFM4,oRsZ,pP8i,pRxM,rdC+,teaq,wH4e,xI/L,xS/Y	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	0	26
 study/main/compact-app/YL8B.js	YL8B	Chưa rà		SfDO		0	1
 study/main/compact-app/YLEV.js	YLEV	Chưa rà	/hxO,iOlg,lrpe	rB4H		3	1
 study/main/compact-app/YNIk.js	YNIk	Chưa rà	NLsH,hzFW,jDHv	A6RG	study/main/compact-app/A6RG.js	3	1
@@ -1420,14 +1420,14 @@ study/main/compact-app/itLX.js	itLX	Chưa rà		fDnD,tkqm		0	2
 study/main/compact-app/itVW.js	itVW	Chưa rà	7WL4,AvWx,Bkv4,FMKJ,KEll,P3lA,bzos,msIP	X7dR,ybvB		8	2
 study/main/compact-app/iwXt.js	iwXt	Chưa rà	/sX+	Qzzd		1	1
 study/main/compact-app/j3xw.js	j3xw	Chưa rà	wlki	hAuD		1	1
-study/main/compact-app/j6F3.js	j6F3	Đã đọc đoạn	05Su,0B28,0yT8,2Wib,3Zc2,3dTn,3tO9,60ZI,8R8l,9iYi,ERTm,F0FE,F58p,FEqq,FKO5,FQYi,GR3I,Htpd,IKDA,K4+H,ML2M,Maab,Mgpg,Mz8P,NLsH,O0oV,SGjP,T7kW,Tr6L,U8FG,/WV3,Wsuc,X31w,XDOQ,XVBg,ZQzv,bBLl,bIM+,cUNJ,eXoQ,fhe8,fsQs,gn3U,igLU,iqBP,j6Qk,jDHv,jWj9,kiQV,lrmY,mw/K,/n5c,ngh0,/oPU,oyvS,pFuz,pRPw,poPE,qkcG,rkiK,/sF7,thbk,tjgS,xk4V,yESH,yUG0,zDI/,zeLT	FEqq,QY2W,pRPw	study/main/compact-app/3dTn.js,study/main/compact-app/9iYi.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6Qk.js,study/main/compact-app/pRPw.js,study/main/compact-app/sF7.js	68	3
+study/main/compact-app/j6F3.js	j6F3	Đã đọc đoạn	05Su,0B28,0yT8,2Wib,3Zc2,3dTn,3tO9,60ZI,8R8l,9iYi,ERTm,F0FE,F58p,FEqq,FKO5,FQYi,GR3I,Htpd,IKDA,K4+H,ML2M,Maab,Mgpg,Mz8P,NLsH,O0oV,SGjP,T7kW,Tr6L,U8FG,/WV3,Wsuc,X31w,XDOQ,XVBg,ZQzv,bBLl,bIM+,cUNJ,eXoQ,fhe8,fsQs,gn3U,igLU,iqBP,j6Qk,jDHv,jWj9,kiQV,lrmY,mw/K,/n5c,ngh0,/oPU,oyvS,pFuz,pRPw,poPE,qkcG,rkiK,/sF7,thbk,tjgS,xk4V,yESH,yUG0,zDI/,zeLT	FEqq,QY2W,pRPw	study/main/compact-app/3dTn.js,study/main/compact-app/9iYi.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6Qk.js,study/main/compact-app/pRPw.js,study/main/compact-app/sF7.js,study/main/compact-app/tjgS.js	68	3
 study/main/compact-app/j6JD.js	j6JD	Chưa rà		/aOH,ebA4,nAZb		0	3
 study/main/compact-app/j6Qk.js	j6Qk	Đã đọc đoạn	Mgpg,NLsH,ZQzv,bIM+,jDHv,oyvS	FEqq,j6F3	study/main/compact-app/FEqq.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js	6	2
 study/main/compact-app/j6TC.js	j6TC	Chưa rà	DadK,jle/,oyvS	KA1r,NF1D		3	2
 study/main/compact-app/j9QD.js	j9QD	Chưa rà		8YnW,Fixj,Qzzd,rttU		0	4
 study/main/compact-app/jADw.js	jADw	Chưa rà		+U+z,Fjri,O7dg		0	3
 study/main/compact-app/jBmD.js	jBmD	Chưa rà	5VbW,7BEM,7ONp,9V4/,B7ZX,CaN7,V/9d,birp,egyx,isqf	OCs9		10	1
-study/main/compact-app/jDHv.js	jDHv	Chưa rà	G8qQ,rY0A	+zQT,01J+,01iK,05Su,0B28,0Grr,18td,1UUk,2KZ/,3Q1S,3Zc2,3dTn,3t1t,4eKN,5FLv,5U9b,5l/R,6gxp,6pNU,7QoZ,7plT,7wvk,8/YW,8KBr,8R8l,9XwD,9iYi,9jfX,A6RG,Acu+,/BQH,BUsq,Bi8H,CDcE,CFXL,CXIs,CZFA,d/8x,DA/T,DWs9,DfAL,DmL7,ERTm,F0FE,F58p,FEqq,FKO5,FPAf,HPcM,HWgd,Htpd,IKDA,IeyM,IpTV,IpzU,J5gn,JYJ5,K4+H,K8kB,Kn1R,M6yh,M9aL,ML2M,Maab,Mgpg,Mz8P,NTiX,OBzi,PFyZ,PObO,PhBv,Q7+W,SCdA,T0aS,TMLr,Tr6L,UfRf,v/rv,V46n,V8xY,VShk,W8fB,WSI5,/WV3,Wsuc,X31w,XB6V,XDOQ,XVBg,Y58e,YNIk,YrRS,ZQzv,ZkNC,aBYf,c0KM,cO5H,cUNJ,cZjg,dtjM,eBEg,eLHk,eVKs,eVLP,eXoQ,ez9R,ezdo,f1TF,fsN4,gn3U,gq9c,hwZC,hzFW,iFDN,iIBh,igA5,iqFI,iqN/,j6F3,j6Qk,jGDt,jKqA,jlTf,lJG1,lXYu,lXb1,m6FW,mzek,/n5c,nAZb,nMWc,pFuz,pP8i,pS9Y,pYq5,rCQs,teaq,tjgS,u1B6,uUJ2,vKQV,vx7K,xE0C,yiHG,yspg,yzvR,zDI/,zeLT,zheM,zm+Q	study/main/compact-app/3dTn.js,study/main/compact-app/3t1t.js,study/main/compact-app/8KBr.js,study/main/compact-app/9iYi.js,study/main/compact-app/A6RG.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js,study/main/compact-app/IeyM.js,study/main/compact-app/Kn1R.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js,study/main/compact-app/j6Qk.js	2	150
+study/main/compact-app/jDHv.js	jDHv	Chưa rà	G8qQ,rY0A	+zQT,01J+,01iK,05Su,0B28,0Grr,18td,1UUk,2KZ/,3Q1S,3Zc2,3dTn,3t1t,4eKN,5FLv,5U9b,5l/R,6gxp,6pNU,7QoZ,7plT,7wvk,8/YW,8KBr,8R8l,9XwD,9iYi,9jfX,A6RG,Acu+,/BQH,BUsq,Bi8H,CDcE,CFXL,CXIs,CZFA,d/8x,DA/T,DWs9,DfAL,DmL7,ERTm,F0FE,F58p,FEqq,FKO5,FPAf,HPcM,HWgd,Htpd,IKDA,IeyM,IpTV,IpzU,J5gn,JYJ5,K4+H,K8kB,Kn1R,M6yh,M9aL,ML2M,Maab,Mgpg,Mz8P,NTiX,OBzi,PFyZ,PObO,PhBv,Q7+W,SCdA,T0aS,TMLr,Tr6L,UfRf,v/rv,V46n,V8xY,VShk,W8fB,WSI5,/WV3,Wsuc,X31w,XB6V,XDOQ,XVBg,Y58e,YNIk,YrRS,ZQzv,ZkNC,aBYf,c0KM,cO5H,cUNJ,cZjg,dtjM,eBEg,eLHk,eVKs,eVLP,eXoQ,ez9R,ezdo,f1TF,fsN4,gn3U,gq9c,hwZC,hzFW,iFDN,iIBh,igA5,iqFI,iqN/,j6F3,j6Qk,jGDt,jKqA,jlTf,lJG1,lXYu,lXb1,m6FW,mzek,/n5c,nAZb,nMWc,pFuz,pP8i,pS9Y,pYq5,rCQs,teaq,tjgS,u1B6,uUJ2,vKQV,vx7K,xE0C,yiHG,yspg,yzvR,zDI/,zeLT,zheM,zm+Q	study/main/compact-app/3dTn.js,study/main/compact-app/3t1t.js,study/main/compact-app/8KBr.js,study/main/compact-app/9iYi.js,study/main/compact-app/A6RG.js,study/main/compact-app/F58p.js,study/main/compact-app/FEqq.js,study/main/compact-app/IeyM.js,study/main/compact-app/Kn1R.js,study/main/compact-app/XDOQ.js,study/main/compact-app/ZQzv.js,study/main/compact-app/j6F3.js,study/main/compact-app/j6Qk.js,study/main/compact-app/tjgS.js	2	150
 study/main/compact-app/jENR.js	jENR	Chưa rà		jKBE		0	1
 study/main/compact-app/jF8c.js	jF8c	Chưa rà	9Rf8,s+ix	O7dg		2	1
 study/main/compact-app/jGDt.js	jGDt	Chưa rà	jDHv	01iK,Mgpg,V8xY,eBEg,ezdo		1	5
@@ -1480,7 +1480,7 @@ study/main/compact-app/kbA8.js	kbA8	Chưa rà		TuBq		0	1
 study/main/compact-app/kekF.js	kekF	Chưa rà		V6Ve		0	1
 study/main/compact-app/kiQV.js	kiQV	Chưa rà		j6F3	study/main/compact-app/j6F3.js	0	1
 study/main/compact-app/km3+.js	km3+	Chưa rà		+a6j,O2re,fEax		0	3
-study/main/compact-app/kn3K.js	kn3K	Chưa rà	ODue	WDgi,vwnU		1	2
+study/main/compact-app/kn3K.js	kn3K	Đã đọc hết JS	ODue	WDgi,vwnU		1	2
 study/main/compact-app/kpp9.js	kpp9	Chưa rà	4BKS,Jvt4,NkYg,PJlo,PQr4,bVe7,bXNB	dsbF		7	1
 study/main/compact-app/ksIU.js	ksIU	Chưa rà	ffs0	049t,wxP5		1	2
 study/main/compact-app/kzk9.js	kzk9	Chưa rà	DadK,ZC5O	TdXX,nTkf		2	2
@@ -1537,7 +1537,7 @@ study/main/compact-app/mfzr.js	mfzr	Chưa rà	Bkv4,KPWV,UN8J,VWnJ,aGTM,h5jD,nu/b
 study/main/compact-app/mmos.js	mmos	Chưa rà	Y6nd	3V8J,A6RG,DA/T	study/main/compact-app/A6RG.js	1	3
 study/main/compact-app/moCT.js	moCT	Chưa rà		XdWb		0	1
 study/main/compact-app/molo.js	molo	Chưa rà		AvWx		0	1
-study/main/compact-app/mpOJ.js	mpOJ	Chưa rà		4IGy,oRsZ,pP8i,pRxM	study/main/compact-app/oRsZ.js	0	4
+study/main/compact-app/mpOJ.js	mpOJ	Chưa rà		4IGy,oRsZ,pP8i,pRxM	study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	0	4
 study/main/compact-app/mqPU.js	mqPU	Chưa rà	qAY7,spuD	a7gF,sJ5P		2	2
 study/main/compact-app/mrdr.js	mrdr	Chưa rà	ZC5O,mw/K,oyvS,tB16,zyBB	g+8e		5	1
 study/main/compact-app/msIP.js	msIP	Chưa rà		05og,0yx7,4dM4,7isL,E1OP,E7+2,FEqq,JLyq,JVAD,JwZZ,Kwzu,MXF5,PGkK,SCdA,ac9z,c21q,gsBV,itVW,lrmY,nu/b,r4qL,roQ+,wC+q,woEG,zCWU	study/main/compact-app/FEqq.js	0	25
@@ -1609,14 +1609,14 @@ study/main/compact-app/pM5F.js	pM5F	Chưa rà	2Lu3,9aYe	VJTW,iFxG		2	2
 study/main/compact-app/pMzR.js	pMzR	Chưa rà	F1Ur,PvD+,rCOr,uS0h	CtPB,Gtd2,g+yy		4	3
 study/main/compact-app/pP8i.js	pP8i	Chưa rà	+xF/,8/YW,AH6j,C9Dv,DI/x,Mgpg,PhBv,PmZf,UK4g,Uzj0,VTBJ,YEoC,YZti,eaBs,fsQs,jDHv,mpOJ,teaq,wH4e,xI/L,yi2h	+ExH		21	1
 study/main/compact-app/pRPw.js	pRPw	Đã đọc đoạn	3dTn,9iYi,CHYU,DfAL,NLsH,dFSO,f1TF,hnKe,j6F3,qkcG,rkiK	j6F3	study/main/compact-app/3dTn.js,study/main/compact-app/9iYi.js,study/main/compact-app/j6F3.js	11	1
-study/main/compact-app/pRxM.js	pRxM	Chưa rà	C9Dv,CGkH,VTBJ,YEoC,mpOJ,teaq,u1B6,xI/L,yi2h	+ExH		9	1
+study/main/compact-app/pRxM.js	pRxM	Đã đọc đoạn	C9Dv,CGkH,VTBJ,YEoC,mpOJ,teaq,u1B6,xI/L,yi2h	+ExH		9	1
 study/main/compact-app/pS/f.js	pS/f	Chưa rà		OoRJ		0	1
 study/main/compact-app/pS9Y.js	pS9Y	Chưa rà	Y58e,jDHv,mwIZ,ngh0	A6RG	study/main/compact-app/A6RG.js	4	1
 study/main/compact-app/pSRY.js	pSRY	Chưa rà	QkVE	e4Nc		1	1
 study/main/compact-app/pTKM.js	pTKM	Chưa rà	Q9w+	+a6j,O2re,cuXR		1	3
 study/main/compact-app/pUn9.js	pUn9	Chưa rà		6Tm0		0	1
 study/main/compact-app/pVYv.js	pVYv	Chưa rà		MGWK		0	1
-study/main/compact-app/pXAF.js	pXAF	Chưa rà		75G/,9jfX,FQ71,IpiK,oRsZ	study/main/compact-app/oRsZ.js	0	5
+study/main/compact-app/pXAF.js	pXAF	Chưa rà		75G/,9jfX,FQ71,IpiK,oRsZ	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js	0	5
 study/main/compact-app/pY1j.js	pY1j	Chưa rà	xZGU	lLtp		1	1
 study/main/compact-app/pYq5.js	pYq5	Chưa rà	jDHv	WSI5,aBYf		1	2
 study/main/compact-app/pa5I.js	pa5I	Chưa rà	VSNY,uGL5	8qJ3		2	1
@@ -1734,11 +1734,11 @@ study/main/compact-app/tUCv.js	tUCv	Chưa rà	wd/R			1	0
 study/main/compact-app/tW87.js	tW87	Chưa rà		A6RG,fo04	study/main/compact-app/A6RG.js	0	2
 study/main/compact-app/tadb.js	tadb	Chưa rà	Cwc5,Kz5y	QqLw		2	1
 study/main/compact-app/tbfe.js	tbfe	Chưa rà	wd/R			1	0
-study/main/compact-app/tdV2.js	tdV2	Trùng đoạn	1pet,BO5E	bCTL	study/main/compact-app/BO5E.js	2	1
-study/main/compact-app/teaq.js	teaq	Chưa rà	75pU,C9Dv,CGkH,DI/x,LvDl,PObO,UK4g,VTBJ,YEoC,jDHv,u1B6,xI/L	4IGy,6Lm6,75G/,7hp0,CDI/,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,xS/Y	study/main/compact-app/oRsZ.js	12	16
+study/main/compact-app/tdV2.js	tdV2	Trùng đoạn	1pet,BO5E	bCTL	study/main/compact-app/1pet.js,study/main/compact-app/BO5E.js	2	1
+study/main/compact-app/teaq.js	teaq	Chưa rà	75pU,C9Dv,CGkH,DI/x,LvDl,PObO,UK4g,VTBJ,YEoC,jDHv,u1B6,xI/L	4IGy,6Lm6,75G/,7hp0,CDI/,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,xS/Y	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	12	16
 study/main/compact-app/thbk.js	thbk	Chưa rà		FEqq,j6F3	study/main/compact-app/FEqq.js,study/main/compact-app/j6F3.js	0	2
 study/main/compact-app/tiKJ.js	tiKJ	Chưa rà	Fjri,ckZf,y1Ha	O7dg		3	1
-study/main/compact-app/tjgS.js	tjgS	Chưa rà	1UUk,Mgpg,PmZf,R2CK,jDHv	FEqq,j6F3	study/main/compact-app/FEqq.js,study/main/compact-app/j6F3.js	5	2
+study/main/compact-app/tjgS.js	tjgS	Đã đọc đoạn	1UUk,Mgpg,PmZf,R2CK,jDHv	FEqq,j6F3	study/main/compact-app/FEqq.js,study/main/compact-app/j6F3.js	5	2
 study/main/compact-app/tkqm.js	tkqm	Chưa rà	2Lu3,/8qo,9aYe,MdMo,RfpG,VJTW,Zm6R,bWsk,iFxG,itLX	fDnD		10	1
 study/main/compact-app/tlh6.js	tlh6	Chưa rà		01QI,MXF5,XQrA		0	3
 study/main/compact-app/tri7.js	tri7	Chưa rà		AvWx		0	1
@@ -1747,7 +1747,7 @@ study/main/compact-app/tyF/.js	tyF/	Chưa rà	RUFQ	88j+,8rBd		1	2
 study/main/compact-app/tyqt.js	tyqt	Chưa rà	Fixj,bQZW	Qzzd		2	1
 study/main/compact-app/tz7a.js	tz7a	Chưa rà		fbaH		0	1
 study/main/compact-app/tzQa.js	tzQa	Chưa rà	bxd5,h0FH,oyvS	jgdE		3	1
-study/main/compact-app/u1B6.js	u1B6	Chưa rà	Mgpg,NTiX,h0S/,jDHv	IpiK,eaBs,oRsZ,pRxM,teaq,xS/Y	study/main/compact-app/oRsZ.js	4	6
+study/main/compact-app/u1B6.js	u1B6	Chưa rà	Mgpg,NTiX,h0S/,jDHv	IpiK,eaBs,oRsZ,pRxM,teaq,xS/Y	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	4	6
 study/main/compact-app/u3GI.js	u3GI	Chưa rà	wd/R			1	0
 study/main/compact-app/u7so.js	u7so	Chưa rà		9IBd,M0qH		0	2
 study/main/compact-app/u8Dt.js	u8Dt	Chưa rà	YESw	4kuk		1	1
@@ -1792,7 +1792,7 @@ study/main/compact-app/vqFq.js	vqFq	Chưa rà	RSpE	rB4H		1	1
 study/main/compact-app/vqv6.js	vqv6	Chưa rà	PJMN,QduZ,mw/K	3Zc2		3	1
 study/main/compact-app/vuPs.js	vuPs	Chưa rà	/0p4	E7+2,UIXT		1	2
 study/main/compact-app/vv+d.js	vv+d	Chưa rà		2vBO,3jWV,6CuU,S5Wl,YeLo		0	5
-study/main/compact-app/vwnU.js	vwnU	Chưa rà	ODue,WDgi,kn3K,vWb7	k7jf,tPF4,vLG3		4	3
+study/main/compact-app/vwnU.js	vwnU	Chưa rà	ODue,WDgi,kn3K,vWb7	k7jf,tPF4,vLG3	study/main/compact-app/kn3K.js	4	3
 study/main/compact-app/vx7K.js	vx7K	Chưa rà	Mgpg,NLsH,ZQzv,bIM+,fsQs,jDHv,qkcG	Htpd,zeLT	study/main/compact-app/ZQzv.js	7	2
 study/main/compact-app/vywi.js	vywi	Chưa rà	2sTB,AvWx,sJ5P	Db3Y		3	1
 study/main/compact-app/w+BW.js	w+BW	Chưa rà	+a6j,eBen	gzrF		2	1
@@ -1839,7 +1839,7 @@ study/main/compact-app/xDBR.js	xDBR	Chưa rà		VpIT		0	1
 study/main/compact-app/xDWy.js	xDWy	Chưa rà	9Tvc,GSmh	sRf1		2	1
 study/main/compact-app/xE0C.js	xE0C	Trùng đoạn	jDHv	yzvR		1	1
 study/main/compact-app/xHNP.js	xHNP	Chưa rà		O7dg		0	1
-study/main/compact-app/xI/L.js	xI/L	Chưa rà	UK4g,YEoC	4IGy,6Lm6,75G/,7hp0,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,teaq,wH4e,xS/Y	study/main/compact-app/oRsZ.js	2	17
+study/main/compact-app/xI/L.js	xI/L	Chưa rà	UK4g,YEoC	4IGy,6Lm6,75G/,7hp0,EOdZ,FQ71,IpiK,b3Jv,d04y,ex88,oRsZ,pP8i,pRxM,rdC+,teaq,wH4e,xS/Y	study/main/compact-app/IpiK.js,study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	2	17
 study/main/compact-app/xM06.js	xM06	Chưa rà		MWu7,X34b		0	2
 study/main/compact-app/xOsE.js	xOsE	Chưa rà		V/gh		0	1
 study/main/compact-app/xQB0.js	xQB0	Chưa rà	7C8f,ZC5O	2Y26,CMMN,Qpln,f3lG,g+8e,mUMT,vcpE,zNa/,zwAV		2	9
@@ -1874,7 +1874,7 @@ study/main/compact-app/ybvB.js	ybvB	Chưa rà	6nsY,9opm,Bkv4,IuqM,JUCm,P0bS,PB89
 study/main/compact-app/ydHo.js	ydHo	Chưa rà	Y2Yi,hyoZ	+VNs		2	1
 study/main/compact-app/yevd.js	yevd	Rỗng		PJuT		0	1
 study/main/compact-app/ygl6.js	ygl6	Chưa rà	/ja2	Qzzd		1	1
-study/main/compact-app/yi2h.js	yi2h	Chưa rà	VTBJ,wH4e	4IGy,9jfX,oRsZ,pP8i,pRxM	study/main/compact-app/oRsZ.js	2	5
+study/main/compact-app/yi2h.js	yi2h	Chưa rà	VTBJ,wH4e	4IGy,9jfX,oRsZ,pP8i,pRxM	study/main/compact-app/oRsZ.js,study/main/compact-app/pRxM.js	2	5
 study/main/compact-app/yiHG.js	yiHG	Chưa rà	BO5E,GYN9,K7Qs,Mgpg,VZvq,jDHv,lXb1,mw/K,oyvS,wwNE	21kQ	study/main/compact-app/BO5E.js	10	1
 study/main/compact-app/yjQn.js	yjQn	Chưa rà	88j+,sKSJ	OCs9		2	1
 study/main/compact-app/yn/z.js	yn/z	Chưa rà	3tO9,BO5E	Kn1R	study/main/compact-app/BO5E.js,study/main/compact-app/Kn1R.js	2	1
@@ -1990,7 +1990,7 @@ study/main/main/1bwY.js	1bwY	Chưa rà	/0p4,BLcC,K0Nb,Uv7S,jgdE	gsBV,wjUw		5	2
 study/main/main/1izf.js	1izf	Chưa rà	+Xmx,1KIl,GDkl,PENp,VYFn,ae89,lQuR,smYq,uDA5,vm8v,xren	M7og		11	1
 study/main/main/1jOq.js	1jOq	Chưa rà		RAbO,VmuJ		0	2
 study/main/main/1jhe.js	1jhe	Chưa rà	B9Yq,PDX0,YuTi	XG9t		3	1
-study/main/main/1pet.js	1pet	Chưa rà	To31,VTBJ	BO5E,IpzU,To31,tdV2	study/main/main/BO5E.js,study/main/main/IpzU.js,study/main/main/tdV2.js	2	4
+study/main/main/1pet.js	1pet	Trùng đoạn	To31,VTBJ	BO5E,IpzU,To31,tdV2	study/main/main/BO5E.js,study/main/main/IpzU.js,study/main/main/tdV2.js	2	4
 study/main/main/1ppg.js	1ppg	Chưa rà	wd/R			1	0
 study/main/main/1rYy.js	1rYy	Chưa rà	wd/R			1	0
 study/main/main/1uat.js	1uat	Chưa rà	Ib8C,MlIO	NFKh,uGsb		2	2

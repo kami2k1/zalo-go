@@ -779,7 +779,7 @@ func (v *photoViewer) startFetch() {
 		return
 	}
 	if v.failed && !v.expired && v.full == nil {
-		v.refreshFailedPhoto()
+		v.refreshPhotoSources()
 	}
 	if v.waitPreview == "" || v.loadStarted.IsZero() {
 		v.loadStarted = viewerNowFn()
@@ -1730,6 +1730,12 @@ func (v *photoViewer) toggleHD() {
 		return
 	}
 	v.hdMode = !v.hdMode
+	// A successful standard fallback clears the viewer's failure state.
+	// Recheck the same attachment before retrying its old HD URL, while
+	// keeping the current pixels and viewport until the upgrade succeeds.
+	if v.hdMode && v.full != nil && !v.hdLoaded {
+		v.refreshPhotoSources()
+	}
 	v.dlStatus = ""
 	v.startFetch()
 }

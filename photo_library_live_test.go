@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,15 +140,8 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 	defer func() { previews, settingsUI.prefs.PreloadImages = oldPreviews, oldPref }()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	var workers sync.WaitGroup
-	var denied, requests, unavailable atomic.Int32
-	var statsMu sync.Mutex
 	stats := map[string]int{}
-	statusBySource := map[string]int{}
-	record := func(category string) {
-		statsMu.Lock()
-		stats[category]++
-		statsMu.Unlock()
-	}
+	record := func(category string) { stats[category]++ }
 	for _, m := range photos {
 		c := m.Card()
 		if c.HDURL != "" && c.HDURL != c.URL {
@@ -168,56 +160,42 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.Proxy = nil
 	defer base.CloseIdleConnections()
-	type parentURL struct{}
-	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) == 0 || !allow[via[0].URL.String()] {
-			return http.ErrUseLastResponse
-		}
-		if e := imageRedirectPolicy(false)(r, via); e != nil {
-			return e
-		}
-		*r = *r.WithContext(context.WithValue(r.Context(), parentURL{}, via[0].URL.String()))
-		return nil
-	},
-		Transport: fakeTransport(func(r *http.Request) (*http.Response, error) {
-			// Follow the same bounded Zalo CDN redirects as the normal client.
-			// Every initial URL must come from a selected photo.
-			src, _ := r.Context().Value(parentURL{}).(string)
-			if src == "" {
-				src = r.URL.String()
-			}
-			if r.Method != http.MethodGet || !avatarURL(r.URL.String()) || !allow[src] || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
-				denied.Add(1)
-				return nil, fmt.Errorf("outside selected gallery")
-			}
-			requests.Add(1)
-			res, err := base.RoundTrip(r)
-			if err != nil || res.StatusCode >= 400 {
-				unavailable.Add(1)
-			}
-			status := 0
-			if err == nil {
-				status = res.StatusCode
-			}
-			statsMu.Lock()
-			statusBySource[src] = status
-			stats[fmt.Sprintf("HTTP_%d", status)]++
-			statsMu.Unlock()
-			return res, err
-		})}
+	probe := newGalleryProbe()
+	client := probe.client(allow, base)
 	previews = startImagesWithClient(ctx, &workers, true, client, nil)
 	defer func() { cancel(); workers.Wait() }()
 	const columns, tile, step, top = 3, 98, 106, 24
 	marked := make(map[int]bool)
+	decoded, drawn := map[string]bool{}, map[string]bool{}
+	// A frame touch may only keep a fallback alive. Observe successful SDL
+	// copies for each tile separately, excluding placeholders and unrelated UI.
+	renderCopy := api.RenderCopy
+	if renderCopy == nil || renderer == 0 {
+		t.Fatal("gallery renderer unavailable")
+	}
+	copied := map[uintptr]bool{}
+	api.RenderCopy = func(r, tx uintptr, src, dst *rect) int32 {
+		rc := renderCopy(r, tx, src, dst)
+		if rc == 0 && tx != 0 && r == renderer {
+			copied[tx] = true
+		}
+		return rc
+	}
+	defer func() { api.RenderCopy = renderCopy }()
 	height := step * min(9, max(1, (len(photos)+columns-1)/columns-1))
 	bottom := step*((len(photos)+columns-1)/columns) - height
 	for phase, offset := range []int{0, bottom, 0} {
 		var panel rightPanelState
 		stable := 0
-		var lastRequests int32
+		var lastRequests int
 		ready, small, shown := 0, 0, 0
 		for ctx.Err() == nil && stable < 7 {
 			previews.collect()
+			for link := range allow {
+				if textures[previews.key(link)] != nil {
+					decoded[photoCompatibilityURL(link)] = true
+				}
+			}
 			frame++
 			evict()
 			fill(0, 0, W, H, theme.bg)
@@ -226,19 +204,20 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 			ready, small, shown = 0, 0, 0
 			for i, m := range photos {
 				x, y := 8+step*(i%columns), top+step*(i/columns)-offset
+				clear(copied)
 				panel.drawMediaTile(x, y, tile, m, false, false, top, height, nil, nil)
 				if y+tile <= top || y >= top+height {
 					continue
 				}
 				shown++
-				c := m.Card()
 				var active *tex
-				for _, link := range []string{rpMediaThumbURL(m), c.URL, c.HDURL, c.OriginalURL} {
+				for _, link := range galleryLinks(m) {
 					if link == "" {
 						continue
 					}
-					if tx := textures[previews.key(link)]; link != "" && tx != nil && tx.frame == frame {
+					if tx := textures[previews.key(link)]; tx != nil && copied[tx.id] {
 						active = tx
+						drawn[photoCompatibilityURL(link)] = true
 						break
 					}
 				}
@@ -254,53 +233,39 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 			}
 			unclip()
 			api.RenderPresent(renderer)
-			if len(previews.pending) == 0 && previews.previewRetryAt.IsZero() && lastRequests == requests.Load() && (ready == shown || len(previews.failures) > 0) {
+			if len(previews.pending) == 0 && previews.previewRetryAt.IsZero() && lastRequests == probe.count("requests") && (ready == shown || len(previews.failures) > 0) {
 				stable++
 			} else {
 				stable = 0
 			}
-			lastRequests = requests.Load()
+			lastRequests = probe.count("requests")
 			time.Sleep(time.Millisecond * 7)
 		}
-		t.Logf("gallery phase=%d total=%d visible=%d shown=%d small_crops=%d requests=%d unavailable=%d denied=%d stable_frames=%d", phase, len(photos), shown, ready, small, requests.Load(), unavailable.Load(), denied.Load(), stable)
-		statsMu.Lock()
-		t.Logf("gallery sources %v", stats)
-		statsMu.Unlock()
-		if stable < 7 || denied.Load() != 0 {
-			t.Fatal("gallery failed to settle safely")
+		t.Logf("gallery phase=%d total=%d visible=%d shown=%d small_crops=%d requests=%d failed_hops=%d denied=%d stable_frames=%d", phase, len(photos), shown, ready, small, probe.count("requests"), probe.count("failed_hops"), probe.count("denied"), stable)
+		if stable < 7 || probe.count("denied") != 0 {
+			t.Error("gallery failed to settle safely")
+			break
 		}
 	}
-	statsMu.Lock()
-	defer statsMu.Unlock()
-	unavailablePhotos, clientMisses := 0, 0
-	for i, m := range photos {
-		if marked[i] {
-			continue
-		}
-		c := m.Card()
-		tried, received := false, false
-		for _, link := range []string{rpMediaThumbURL(m), c.URL, c.HDURL, c.OriginalURL} {
-			if !allow[link] {
-				continue
-			}
-			status, ok := statusBySource[photoCompatibilityURL(link)]
-			if !ok {
-				t.Error("untried photo source")
-			}
-			tried = tried || ok
-			received = received || status == http.StatusOK
-		}
-		if tried && !received {
-			unavailablePhotos++
-		} else {
-			clientMisses++
-		}
+	cancel()
+	workers.Wait()
+	counts := probe.summarize(photos, allow, marked, decoded, drawn, previews.failures)
+	missing := counts.photos["not_found_or_gone"]
+	missed := counts.photos["decoded_not_painted"] + counts.photos["decode_or_size_rejected"]
+	unresolved := len(photos) - len(marked) - missing - missed
+	t.Logf("gallery sources %v hops=%v", stats, probe.snapshotHops())
+	t.Logf("gallery terminal_photos=%v source_outcomes=%v roles=%v", counts.photos, counts.terminal, counts.roles)
+	t.Logf("gallery total=%d rendered=%d unavailable_from_server=%d unresolved=%d missed_by_client=%d", len(photos), len(marked), missing, unresolved, missed)
+	if counts.roles["untried_when_missing"] > 0 {
+		t.Error("missing photo with an untried candidate")
 	}
-	t.Logf("gallery total=%d rendered=%d unavailable_from_server=%d missed_by_client=%d", len(photos), len(marked), unavailablePhotos, clientMisses)
-	if clientMisses > 0 || len(marked) == 0 {
-		t.Error("client missed available photos")
+	if missed > 0 {
+		t.Error("photo reached the client but was rejected or not rendered")
 	}
-	if unavailablePhotos > 0 && os.Getenv("LIVE_PHOTO_REQUIRE_ALL") == "1" {
-		t.Error("server did not return every photo")
+	if len(marked) == 0 {
+		t.Error("no selected photos rendered")
+	}
+	if len(marked) != len(photos) && os.Getenv("LIVE_PHOTO_REQUIRE_ALL") == "1" {
+		t.Error("not all selected photos rendered")
 	}
 }

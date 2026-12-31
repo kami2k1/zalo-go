@@ -105,6 +105,12 @@ type messageDeletionSource interface {
 	DeletedMessageFilter(model.ID) func(string) bool
 }
 
+type documentControlSource interface {
+	// DocumentHidden is called under the journal lock and must not do I/O.
+	DocumentHidden(id model.ID, mid, client, author string, self bool) bool
+	RecordDocumentDeletes(model.ID, []model.Message) bool
+}
+
 // StatusSink is an optional extension of Sink that persists monotonic
 // delivery/seen status updates to durable storage.
 type StatusSink interface {
@@ -136,6 +142,7 @@ const (
 type Store struct {
 	sink                Sink
 	deletedSource       messageDeletionSource
+	documentSource      documentControlSource
 	writer              sync.Mutex
 	outOfOrder          bool
 	reactions           map[identity][]Reactor
@@ -220,6 +227,7 @@ func (s *Store) SetSink(sink Sink) {
 	s.sink = sink
 	s.mu.Lock()
 	s.deletedSource, _ = sink.(messageDeletionSource)
+	s.documentSource, _ = sink.(documentControlSource)
 	for i := range s.groups {
 		g := &s.groups[i]
 		g.deletedAtOpen = nil
@@ -686,7 +694,7 @@ func (s *Store) Bind(c *zalo.Client) func() {
 		s.mu.Unlock()
 	}
 	groupOff := c.Handle.OnGroupMessage(func(_ context.Context, v event.GroupMessage) {
-		if v.MsgType != model.MsgTypeUndo {
+		if !v.MsgType.IsHistoryControl() {
 			if v.Offline {
 				s.Replay(v, "")
 			} else {
@@ -704,6 +712,12 @@ func (s *Store) Bind(c *zalo.Client) func() {
 		}
 		id := canonicalDirectThreadID(c, peer, v.IsSelf)
 		if id == "" {
+			return
+		}
+		if v.MsgType == model.MsgTypeDelete {
+			if v.IsSelf {
+				s.ApplyDocumentDelete(id, v.Message)
+			}
 			return
 		}
 		ev := event.GroupMessage{GroupID: id, Message: v.Message, IsSelf: v.IsSelf}
@@ -1053,6 +1067,9 @@ func (s *Store) messageDeleted(i int, m Message) bool {
 	if i < 0 || i >= len(s.groups) {
 		return false
 	}
+	if s.documentSource != nil && s.documentSource.DocumentHidden(s.groups[i].ID, m.ID, m.ClientID, m.UID, m.Self) {
+		return true
+	}
 	if s.groups[i].deleted.Covers(m.At, m.ID) {
 		return true
 	}
@@ -1115,6 +1132,7 @@ func (s *Store) Mark(i int, unread bool) {
 			s.stats.Unread++
 		}
 	} else {
+		s.rememberPreviewRead(g)
 		s.stats.Unread -= g.Unread
 		g.Unread = 0
 		g.temporaryUnread = 0
@@ -1124,7 +1142,6 @@ func (s *Store) Mark(i int, unread bool) {
 		g.HasMention = false
 		g.LastUrgency = 0
 		delete(s.marks, g.ID)
-		s.rememberClear(g.ID, g.LastID)
 		badge = s.checkpoint(g)
 	}
 	s.change()
@@ -1857,6 +1874,11 @@ type ingestOptions struct {
 }
 
 func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) {
+	// A deletion/undo envelope has IDs of its own. It cannot supply a
+	// preview, an unread, an outbox confirmation or a replay boundary.
+	if v.MsgType.IsHistoryControl() {
+		return false
+	}
 	notify, echo, replay, cursor := opt.notify, opt.echo, opt.replay, opt.cursor
 	// Backpressure applies to ingestion only. UI snapshots never wait for disk.
 	s.writer.Lock()
@@ -1901,7 +1923,8 @@ func (s *Store) ingest(v event.GroupMessage, opt ingestOptions) (accepted bool) 
 	// With no server timestamp, compare known original IDs before assigning
 	// the local arrival time. An undated replay is not necessarily new.
 	comparable := at != 0 || g.deleted.ID != "" && v.MsgID != ""
-	if comparable && g.deleted.Covers(at, v.MsgID.String()) || s.deletedForMe(i, v.MsgID) {
+	if comparable && g.deleted.Covers(at, v.MsgID.String()) || s.deletedForMe(i, v.MsgID) ||
+		s.documentSource != nil && s.documentSource.DocumentHidden(g.ID, v.MsgID.String(), v.CliMsgID, v.UIDFrom.String(), v.IsSelf) {
 		s.stats.Duplicates++
 		return
 	}
@@ -2152,7 +2175,7 @@ func (s *Store) ReadDisplayed(i int, shown Row) Row {
 func (s *Store) readLocked(g *group) Row {
 	before := g.Row
 	if !g.markOnly && g.LastID != "" {
-		s.rememberClear(g.ID, g.LastID)
+		s.rememberPreviewRead(g)
 	}
 	s.stats.Unread -= g.Unread
 	g.Unread = 0
@@ -2344,7 +2367,7 @@ func (s *Store) Page(i int, cursor int64, limit int) ([]Message, int64, error) {
 		}
 	}
 	s.decorate(i, page)
-	if len(s.deletedMessages) > 0 || s.groups[i].deletedAtOpen != nil {
+	if len(s.deletedMessages) > 0 || s.groups[i].deletedAtOpen != nil || s.documentSource != nil && s.isSendToMeLocked(s.groups[i].ID) {
 		page = slices.DeleteFunc(page, func(m Message) bool { return m.DeletedForMe })
 	}
 	return page, next, err

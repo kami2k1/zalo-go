@@ -272,6 +272,7 @@ type timelineAnchorState struct {
 	viewportHeight   int
 	olderEdge        string
 	albums           timelineAlbumCache
+	documents        documentView
 	jumpTile         string
 	unreadThreadID   model.ID
 	unreadBoundaryID string
@@ -350,6 +351,19 @@ func currentTimelinePalette() timelinePalette {
 
 func (g *groupView) highlight(mid string) {
 	// An explicit jump replaces the old wheel anchor before the next render.
+	// A search result can name the imported placeholder. Resolve it only on
+	// an explicit jump; a repaint must never move the reader's raw cursor.
+	if g.pageOffset >= 0 && g.pageOffset < len(g.page) && g.page[g.pageOffset].ID == mid && g.page[g.pageOffset].HasProvisionalID() {
+		thread := g.activeThreadID()
+		if real := documentViewAliases(g.page, thread, online.documentViewOwner(thread))[mid]; real != "" {
+			for i, m := range g.page {
+				if m.ID == real {
+					g.pageOffset, mid = i, real
+					break
+				}
+			}
+		}
+	}
 	g.scrollPixels = 0
 	g.captureScrollAnchor()
 	timelineState.jumpTile = mid
@@ -416,6 +430,7 @@ func (g *groupView) reconcileScrollAnchor() {
 		timelineState.view = g
 		timelineState.threadID = tid
 		timelineState.albums = timelineAlbumCache{}
+		timelineState.documents = documentView{}
 		timelineState.anchorID = ""
 		timelineState.unreadExtra = 0
 		if !g.atLatest() {
@@ -1421,6 +1436,7 @@ func (g *groupView) resetScroll() {
 	timelineState.measured = nil
 	timelineState.olderEdge = ""
 	timelineState.albums = timelineAlbumCache{}
+	timelineState.documents = documentView{}
 	timelineState.jumpTile = ""
 	g.dbOffset = 0
 	g.cursors = nil
@@ -1600,13 +1616,24 @@ const timelineWheelPixels = 48
 // cursor until the reader actually crosses into the adjacent row.
 func (g *groupView) timelineRow(index int) (int, int) {
 	if timelineState.view == g && timelineState.threadID == g.activeThreadID() && index >= 0 && index < len(g.page) {
-		if span, ok := timelineState.albums.rows[g.page[index].ID]; ok {
-			lo := index - span.before
-			hi := lo + span.size
-			if lo >= 0 && hi <= len(g.page) && g.page[lo].ID == span.head && g.page[hi-1].ID == span.tail {
-				return lo, hi
+		docs := &timelineState.documents
+		page, pos := g.page, index
+		projected := docs.projected(page, index)
+		if projected {
+			page, pos = docs.visible, docs.paint[index]
+		}
+		lo, hi := pos, pos+1
+		if span, ok := timelineState.albums.rows[page[pos].ID]; ok {
+			start := pos - span.before
+			end := start + span.size
+			if start >= 0 && end <= len(page) && page[start].ID == span.head && page[end-1].ID == span.tail {
+				lo, hi = start, end
 			}
 		}
+		if projected {
+			return docs.starts[lo], docs.starts[hi]
+		}
+		return lo, hi
 	}
 	return index, index + 1
 }
@@ -1624,7 +1651,7 @@ func (g *groupView) olderScrollRoom(limit int) (int, bool) {
 	for i := g.pageOffset; i < len(g.page); {
 		first, after := g.timelineRow(i)
 		i = after
-		m := g.page[first]
+		m := timelineState.documents.message(g.page, first)
 		h, ok := timelineState.measured[m.ID]
 		if !ok {
 			// A new page has no measurements yet. Reserve a single line
@@ -1662,7 +1689,7 @@ func (g *groupView) timelineScrollExtent(index int) int {
 	if g == nil || index < 0 || index >= len(g.page) {
 		return timelineWheelPixels
 	}
-	m := g.page[index]
+	m := timelineState.documents.message(g.page, index)
 	if timelineState.measuredThread == g.activeThreadID() && timelineState.measuredWidth == split()-chatPaneLeftEdge() && m.ID != "" {
 		if h, ok := timelineState.measured[m.ID]; ok {
 			return max(1, h)
@@ -4273,9 +4300,12 @@ func (g *groupView) drawChat(right, bottom int) {
 	g.reconcileScrollAnchor()
 	picking := g.picking()
 	isGroup := g.isGroupChat()
-	page := g.page
+	thread := g.activeThreadID()
+	owner := online.documentViewOwner(thread)
+	documents := &timelineState.documents
+	page := documents.prepare(g.page, thread, owner)
 	if online != nil && g.atLatest() && selected >= 0 && selected < len(g.rows) {
-		page = online.pendingPage(g.rows[selected].ID, page)
+		page = online.pendingViewPage(thread, page, owner != "")
 	}
 	origBottom := bottom
 	topEdge := top + chatBannerStackHeight(g)
@@ -4312,8 +4342,13 @@ func (g *groupView) drawChat(right, bottom int) {
 	albums.prepare(page, nowMS)
 	page = albums.page
 	albumSkipped := albums.skipped
-	startIdx := min(max(0, g.pageOffset), len(page)-1)
-	jumpTile := timelineState.jumpTile
+	offset := g.pageOffset
+	if documents.projected(g.page, offset) {
+		offset = documents.paint[offset]
+	}
+	startIdx := min(max(0, offset), len(page)-1)
+	jumpTile := documents.canonical(timelineState.jumpTile)
+	highlightID := documents.canonical(g.highlightID)
 	timelineState.jumpTile = ""
 	// Search, pin and reply jumps can target a non-leading album member.
 	// Paint its entire card, leaving the exact search cursor intact.
@@ -4489,15 +4524,15 @@ func (g *groupView) drawChat(right, bottom int) {
 
 		var highlightRemain time.Duration
 		var targetTile *albumTile
-		if isAlbum && card != nil && g.highlightID != "" {
+		if isAlbum && card != nil && highlightID != "" {
 			for j := range card.albumTiles {
-				if card.albumTiles[j].msg.ID == g.highlightID && !card.albumTiles[j].recalled {
+				if card.albumTiles[j].msg.ID == highlightID && !card.albumTiles[j].recalled {
 					targetTile = &card.albumTiles[j]
 					break
 				}
 			}
 		}
-		if !picking && m.ID != "" && (m.ID == g.highlightID || targetTile != nil) && !recalled && !expired && now.Before(g.highlightUntil) {
+		if !picking && m.ID != "" && (m.ID == highlightID || targetTile != nil) && !recalled && !expired && now.Before(g.highlightUntil) {
 			highlightRemain = time.Until(g.highlightUntil)
 		}
 

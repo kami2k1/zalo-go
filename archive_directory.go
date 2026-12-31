@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/hmac"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -15,9 +16,12 @@ import (
 const directoryKey = "chat-names/v1"
 
 type storedThread struct {
-	ID       model.ID
-	Name     string
-	Left     bool
+	ID   model.ID
+	Name string
+	Left bool
+	// Source is the local archive key of the preview. Only Last may be
+	// used to page cloud history. Older versions only stored Last.
+	Source   string                `json:",omitempty"`
 	Last     string                `json:",omitempty"`
 	Unread   uint64                `json:",omitempty"`
 	Receipts []inbox.UnreadReceipt `json:",omitempty"`
@@ -43,7 +47,10 @@ func storedNames(rows []inbox.Row) []storedThread {
 			saved = append(saved, v)
 			continue
 		}
-		if r.LastGlobalID != "" {
+		v.Source = r.LastID
+		if inbox.IsProvisionalID(r.LastID, r.LastClientID, r.LastGlobalID) || inbox.IsProvisionalID(r.LastGlobalID, "", "") {
+			v.Last = ""
+		} else if r.LastGlobalID != "" && r.LastGlobalID != "0" {
 			v.Last = r.LastGlobalID
 		}
 		if !r.Left && !r.MarkOnly && !r.LastRecalled {
@@ -141,11 +148,60 @@ func (a *archive) loadDirectoryCursors(s *inbox.Store) ([]storedThread, error) {
 	}
 	// The periodic name cache may be older than the last committed message
 	// transaction, including when the application did not shut down cleanly.
-	if err := a.mergeUnreadCheckpoints(s, &names); err != nil {
+	checkpoints := make(map[int]inbox.UnreadCheckpoint)
+	if err := a.mergeUnreadCheckpoints(&names, checkpoints); err != nil {
 		return nil, err
 	}
+	// A legacy fallback ID looks like an ordinary number. Check just the
+	// keyed row when neither the directory nor a distinct global ID
+	// establishes the source. Never scan the history at startup.
+	lookup, err := a.reader().Prepare("SELECT body FROM history WHERE thread=? AND mid=? AND hidden=0")
+	if err != nil {
+		return nil, err
+	}
+	defer lookup.Close()
 	cursors := make(map[model.ID]string, len(names))
-	for _, v := range names {
+	for i := range names {
+		v := &names[i]
+		verified := v.Source != "" && v.Last != ""
+		state, hasState := checkpoints[i]
+		if hasState {
+			verified = verified && v.Source == state.Head && v.Last == state.Last
+			v.Source, v.Last = state.Head, state.Last
+			v.Left, v.Unread, v.Receipts = state.Left, state.Count, state.Receipts
+		}
+		if err := a.repairDirectoryCursor(lookup, v, verified); err != nil {
+			return nil, err
+		}
+		if v.Last == "" && v.Unread > 0 && !v.Left {
+			// A long run of phone-only rows can exceed the bounded lookup.
+			// An earlier confirmed incoming receipt still proves that a real
+			// message was present. Do not lose its badge on restart.
+			for j := len(v.Receipts) - 1; j >= 0; j-- {
+				r := v.Receipts[j]
+				mid, global := r.Global.String(), r.Watermark()
+				if !validID(r.Global) || !validID(model.ID(global)) || inbox.IsProvisionalID(mid, r.Client, global) {
+					continue
+				}
+				var body []byte
+				if err := lookup.QueryRow(a.tag(v.ID.String())[:12], a.tag(mid)).Scan(&body); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						continue
+					}
+					return nil, err
+				}
+				v.Source, v.Last = mid, global
+				break
+			}
+		}
+		if hasState {
+			if state.Read == state.Head && state.Head != v.Source {
+				// Reading a phone-only preview cannot clear later server IDs.
+				state.Read = v.Source
+			}
+			state.Head, state.Last = v.Source, v.Last
+			s.SeedUnread(state)
+		}
 		if v.Last != "" && len(v.Last) <= 128 {
 			cursors[v.ID] = v.Last
 		}
@@ -154,11 +210,68 @@ func (a *archive) loadDirectoryCursors(s *inbox.Store) ([]storedThread, error) {
 	return names, nil
 }
 
+func (a *archive) repairDirectoryCursor(lookup *sql.Stmt, v *storedThread, verified bool) error {
+	source := v.Source
+	if source == "" {
+		source = v.Last
+	}
+	if source == "" {
+		return nil
+	}
+	pending := v.Last == "" || inbox.IsProvisionalID(source, "", "") || inbox.IsProvisionalID(v.Last, "", "")
+	if !pending && (verified || source != v.Last) && !a.isCloudThread(v.ID) {
+		return nil
+	}
+	thread := a.tag(v.ID.String())[:12:12]
+	mid := a.tag(source)
+	var enc []byte
+	var head inbox.Message
+	if err := lookup.QueryRow(thread, mid).Scan(&enc); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		// Last in the old cache may be a genuine global alias. Confirm
+		// that alias on its own index. A deleted fallback leaves no proof.
+		if !pending && v.Source == "" {
+			var present int
+			err = a.reader().QueryRow("SELECT 1 FROM history WHERE thread=? AND global_mid=? AND hidden=0 LIMIT 1", thread, mid).Scan(&present)
+			if err == nil {
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		v.Source, v.Last = "", ""
+		return nil
+	}
+	raw, err := a.aead.Open(nil, nil, enc, append(thread, mid...))
+	if err != nil {
+		return err
+	}
+	err = json.Unmarshal(raw, &head)
+	clear(raw)
+	if err != nil {
+		return err
+	}
+	if !pending && !head.HasProvisionalID() && !inbox.IsProvisionalID(head.GlobalID, "", "") && !a.hiddenHistoryRow(v.ID, head) {
+		return nil
+	}
+	// Stay below the saved head. A newer arrival can already be in the
+	// archive without being included in the directory's unread count.
+	m, err := a.serverMessageBefore(context.Background(), v.ID, head)
+	if err != nil {
+		return err
+	}
+	v.Source, v.Last = m.ID, m.GlobalMsgID()
+	return nil
+}
+
 func unreadAAD(tag []byte) []byte {
 	return append([]byte("unread/v1/"), tag...)
 }
 
-func (a *archive) mergeUnreadCheckpoints(s *inbox.Store, names *[]storedThread) error {
+func (a *archive) mergeUnreadCheckpoints(names *[]storedThread, checkpoints map[int]inbox.UnreadCheckpoint) error {
 	rows, err := a.reader().Query(`SELECT u.thread,u.body FROM thread_unread u
 		WHERE EXISTS (SELECT 1 FROM history h WHERE h.thread=u.thread AND h.hidden=0)`)
 	if err != nil {
@@ -197,9 +310,7 @@ func (a *archive) mergeUnreadCheckpoints(s *inbox.Store, names *[]storedThread) 
 			*names = append(*names, storedThread{ID: state.ID})
 			slots[state.ID] = i
 		}
-		v := &(*names)[i]
-		v.Left, v.Last, v.Unread, v.Receipts = state.Left, state.Last, state.Count, state.Receipts
-		s.SeedUnread(state)
+		checkpoints[i] = state
 	}
 	return rows.Err()
 }
@@ -221,6 +332,7 @@ func (a *archive) restoreDirectoryRows(ctx context.Context, s *inbox.Store, name
 			return e
 		}
 		count := 0
+		var hiddenHeads []model.ID
 		for rows.Next() {
 			var tag, encID, mid, body []byte
 			if e = rows.Scan(&tag, &encID, &mid, &body); e != nil {
@@ -250,12 +362,16 @@ func (a *archive) restoreDirectoryRows(ctx context.Context, s *inbox.Store, name
 				e = err
 				break
 			}
+			if a.hiddenHistoryRow(id, m) {
+				hiddenHeads = append(hiddenHeads, id)
+				continue
+			}
 			v := known[id]
 			s.RestorePreview(id, v.Name, v.Left, m)
-			if !v.Left && !m.Recalled && !m.Transient && m.Expires == 0 && compareMID(m.GlobalMsgID(), v.Last) >= 0 {
+			if !v.Left && !m.Recalled && !m.Transient && m.Expires == 0 && (m.HasProvisionalID() || compareMID(m.GlobalMsgID(), v.Last) >= 0) {
 				// Old directories stored only a count. Recover the verified
 				// last incoming message without guessing which older history was read.
-				if len(v.Receipts) == 0 && v.Unread > 0 && !m.Self && !m.SkipUnread && m.GlobalMsgID() == v.Last && (m.ThreadID == "" || m.ThreadID == id.String()) {
+				if len(v.Receipts) == 0 && v.Unread > 0 && !m.Self && !m.SkipUnread && !m.HasProvisionalID() && m.GlobalMsgID() == v.Last && (m.ThreadID == "" || m.ThreadID == id.String()) {
 					typ := m.Details().Type
 					if typ == "" {
 						typ = model.MsgTypeText
@@ -275,6 +391,22 @@ func (a *archive) restoreDirectoryRows(ctx context.Context, s *inbox.Store, name
 		rows.Close()
 		if e != nil {
 			return e
+		}
+		// Release the directory cursor before looking behind a filtered
+		// preview. A read-only archive may have a single connection.
+		for _, id := range hiddenHeads {
+			page, err := a.windowLimit(ctx, id, inbox.Message{}, false, 1)
+			if err != nil {
+				return err
+			}
+			if len(page) == 0 {
+				continue
+			}
+			v, m := known[id], page[0]
+			s.RestorePreview(id, v.Name, v.Left, m)
+			if !v.Left && v.Last == m.GlobalMsgID() && !m.Transient && !m.Recalled && !m.Expired {
+				s.RestoreUnread(id, v.Last, v.Unread, v.Receipts...)
+			}
 		}
 		if count < 64 {
 			return nil

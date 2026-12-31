@@ -40,7 +40,7 @@ const (
 	MsgTypeZinstant     model.MsgType = "chat.webcontent"
 	MsgTypeZinstantV2   model.MsgType = "chat.webcontent.v2"
 	MsgTypeECard        model.MsgType = "chat.ecard"
-	MsgTypeDelete       model.MsgType = "chat.delete"
+	MsgTypeDelete       model.MsgType = model.MsgTypeDelete
 	MsgTypeDeleteAll    model.MsgType = "chat.delete.everyone"
 )
 

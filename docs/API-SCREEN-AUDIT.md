@@ -1,5 +1,21 @@
 # Kiểm tra từng màn hình với Zalo PC
 
+## Lượt rà ngày 31/12/2026
+
+Đối chiếu renderer PC **26.12.20** và core [dfc096d](https://github.com/kami2k1/zalo-api/commit/dfc096d81d6451ff037410eae2db83b79b0e961f). Tra [từng file JS](../map.md), [hàm Go tương ứng](JS-GO.md), [lệnh gọi từ ứng dụng](API-CONTRACTS.tsv) và [nhãn trên màn hình](UI-LABELS.tsv) để xem phạm vi đã kiểm.
+
+| Chức năng | Ca đã tái hiện và cách xác minh | Giới hạn |
+| --- | --- | --- |
+| F5 sau khi mở lại | [Kho SQLite và máy chủ giả](../cursor_restart_guard_test.go) đặt bản tạm từ điện thoại lên đầu lịch sử. F5 phải tìm được mốc hợp lệ, lấy hai tin bị thiếu và giữ số chưa đọc. | Chỉ tìm lùi tối đa 16 dòng khi khôi phục mốc. Nếu chưa đủ bằng chứng, bỏ mốc tạm và dùng đường tải ban đầu. |
+| Trạng thái đã xem | [V1, V2 và lịch sử đám mây](../read_status_sources_test.go) kiểm tra riêng cờ đọc của PC và xác nhận từ bên kia. [Hai cửa sổ SDL](../read_occlusion_test.go) kiểm tra tin bị thanh thông báo che, đổi tiêu điểm và đổi kích thước. | Không tự sửa mọi dấu đã xem cũ khi không còn bằng chứng về nguồn. |
+| My Documents | [Lệnh điều khiển](../document_controls_test.go) và [tệp đính kèm trùng](../document_view_duplicates_test.go) đi qua các trang hai chiều. Kiểm tra chỉ đọc còn đối chiếu từng mã gốc với mục thực sự được vẽ. | Khi chưa chứng minh được hai bản là một, giữ cả hai. Mỗi lần tìm cặp gần mép trang đọc bổ sung tối đa 64 dòng. |
+| Ảnh HD | [Nút HD trên SDL](../photo_viewer_refresh_hd_test.go) đổi nguồn đã hết hiệu lực, giữ mức phóng to và ảnh đang vẽ khi bị hủy hoặc gặp lỗi. | Cần có nguồn còn dùng được và thuộc đúng tin. Không đảm bảo phục hồi tệp đã hết hạn trên mọi máy chủ. |
+| Cửa sổ cuộc gọi nhỏ | [Khung hình màu trên SDL](../call_sharing_pip_test.go) kiểm tra trường hợp tắt camera nhưng vẫn chia sẻ và trường hợp cuộc gọi khác tái sử dụng số thứ tự khung. | Nguồn mẫu, chưa dùng hai thiết bị thật. |
+| Chuyển tiếp và cửa sổ chat | [Vùng tiêu đề của cửa sổ](../window_caption_cycle_test.go) kiểm tra thao tác đóng hộp chia sẻ, thu nhỏ và khôi phục. | Kiểm tra sự kiện SDL chưa bao phủ mọi thiết lập tỷ lệ màn hình Windows. |
+| Rời nhóm | [Chọn quản trị viên ở trang tiếp theo](../group_leave_pages_test.go) kiểm tra phân trang, lỗi tải và số lần thử lại. | Không rời nhóm trên tài khoản thật trong lượt này. |
+
+Phân tích tĩnh tìm thấy 426 đường dẫn trong 76 file JavaScript. Trong 435 lời gọi có 429 khớp hợp đồng đã nhận diện, 6 chưa xác định được phương thức HTTP. Có 353 nơi gọi trực tiếp, 33 qua hàm trung gian của core, 15 có thể qua interface, 34 cần kiểm tra thêm. Kết quả này không chứng minh từng thao tác đã hoàn tất trên máy chủ.
+
 ## Lượt rà ngày 30/12/2026
 
 Xem [bản đồ từng file JS](../map.md), [tra ngược từ Go](JS-GO.md) và [các đoạn đã đọc](JS-EVIDENCE.md). Lượt chạy với core `24c9a5e` tìm thấy cả 426 đường dẫn trong 76 file JS của pc-dist 26.12.20. Trong 435 lời gọi, 429 khớp phương thức và mã lệnh ở mức phân tích tĩnh. Sáu lời gọi còn thiếu bằng chứng về phương thức HTTP. Bảng [API-CONTRACTS.tsv](API-CONTRACTS.tsv) ghi chi tiết từng dòng. Với `/api/znoise`, luồng V1 dùng POST của `getnuid`. GET của `getNoisedUids` thuộc luồng khác.

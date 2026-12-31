@@ -609,8 +609,14 @@ func runLive(c *zalo.Client) {
 
 		if remember {
 			root, self := filepath.Dir(sessionPath), curClient.SelfID()
+			docsID := cloudOfMeThreadID(curClient)
+			var docsErr error
 			cache, err := awaitLoginArchive(sessionCtx, func(ctx context.Context) (*archive, error) {
-				return openArchiveContext(ctx, root, self)
+				a, err := openArchiveContext(ctx, root, self)
+				if err == nil && docsID != "" {
+					docsErr = a.prepareDocumentView(ctx, docsID, true)
+				}
+				return a, err
 			})
 			if err == nil {
 				err = screenLock.load(cache)
@@ -636,6 +642,9 @@ func runLive(c *zalo.Client) {
 				return
 			}
 			online.attachArchive(cache)
+			if docsErr != nil {
+				notice("Chưa đối chiếu được lịch sử xóa trong My Documents")
+			}
 			sessionPhotos(sessionCtx).attach(cache, s)
 			s.SetSink(cache)
 			restoreMainWindowBounds(cache)
