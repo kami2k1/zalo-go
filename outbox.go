@@ -66,12 +66,57 @@ type clientKey struct {
 }
 
 type deliveryRecord struct {
-	Thread    model.ID          `json:"t"`
-	ServerID  model.ID          `json:"s"`
-	ClientID  string            `json:"c,omitempty"`
-	State     deliveryState     `json:"st"`
-	Peers     map[model.ID]byte `json:"p,omitempty"`
-	UpdatedAt int64             `json:"u"`
+	Thread      model.ID          `json:"t"`
+	ServerID    model.ID          `json:"s"`
+	ClientID    string            `json:"c,omitempty"`
+	State       deliveryState     `json:"st"`
+	Peers       map[model.ID]byte `json:"p,omitempty"`
+	OwnReadOnly bool              `json:"ownReadOnly,omitempty"`
+	UpdatedAt   int64             `json:"u"`
+}
+
+func ownReceiptUID(uid, self model.ID) bool {
+	uid = model.ID(strings.TrimPrefix(uid.String(), "u"))
+	return uid == "0" || self != "" && uid == model.ID(strings.TrimPrefix(self.String(), "u"))
+}
+
+// Old ledgers could count another device on this account as a reader.
+// Preserve anonymous acknowledgements when there was no such evidence.
+func (rec *deliveryRecord) removeOwnReceipt(self model.ID) {
+	var ownRead, peerRead, peerDelivered bool
+	for uid, kind := range rec.Peers {
+		if ownReceiptUID(uid, self) {
+			ownRead = ownRead || kind == readByPeer
+			delete(rec.Peers, uid)
+			continue
+		}
+		peerRead = peerRead || kind == readByPeer
+		peerDelivered = peerDelivered || kind == delivered
+	}
+	if rec.State == deliverySeen && ownRead && !peerRead {
+		rec.OwnReadOnly = true
+		rec.State = deliverySent
+		if peerDelivered {
+			rec.State = deliveryDelivered
+		}
+	}
+}
+
+// The same obsolete badge may have been copied into a history row. Ignore
+// it only for this exact original ID until a new peer receipt arrives.
+func (n *network) correctArchivedReceipt(tid model.ID, m *inbox.Message) {
+	if !m.Self || m.ID == "" || m.Recalled || m.Expired || m.DeletedForMe {
+		return
+	}
+	r := n.activity.ledger.byServer[receiptKey{tid, model.ID(m.ID)}]
+	if r.OwnReadOnly && r.State < deliverySeen {
+		if m.Status == inbox.StatusSeen {
+			m.Status = deliveryToInboxStatus(r.State)
+		}
+		if deliveryStatusFromLabel(m.SendState) == inbox.StatusSeen {
+			m.SendState = ""
+		}
+	}
 }
 
 type earlyReceipt struct {
@@ -422,6 +467,9 @@ func (n *network) reconcileServerLocked(thread, serverID model.ID, clientID stri
 			}
 		}
 	}
+	if rec.State == deliverySeen {
+		rec.OwnReadOnly = false
+	}
 	if rec.State >= deliveryDelivered {
 		var deliveredPeers, seenPeers []model.ID
 		for uid, k := range rec.Peers {
@@ -696,25 +744,68 @@ func (n *network) finishPending(r result) {
 	_ = n.saveOutboxParts(true, false)
 }
 
+func hasHistoryAck(m *inbox.Message) bool {
+	return m.ID != "" && m.ID != "0" && m.LocalID == "" && !m.HasProvisionalID()
+}
+
+// The empty ID denotes an unconfirmed local row. Zero is never a valid
+// server ID and denotes two distinct ACKs for a reused client ID.
+const ambiguousHistoryAck model.ID = "0"
+
+func historyAcks(history []inbox.Message) map[string]model.ID {
+	acks := make(map[string]model.ID, len(history))
+	for i := range history {
+		m := &history[i]
+		if !m.Self || m.ClientID == "" || m.ClientID == "0" {
+			continue
+		}
+		prev, found := acks[m.ClientID]
+		if !hasHistoryAck(m) {
+			if !found {
+				acks[m.ClientID] = ""
+			}
+			continue
+		}
+		if prev != "" && prev != model.ID(m.ID) {
+			acks[m.ClientID] = ambiguousHistoryAck
+		} else {
+			acks[m.ClientID] = model.ID(m.ID)
+		}
+	}
+	return acks
+}
+
 func dedupHistory(history []inbox.Message) []inbox.Message {
 	if len(history) < 2 {
 		return history
 	}
 	byID := make(map[string]int, len(history))
-	byClient := make(map[string]int, len(history))
+	var acks map[string]model.ID
 	out := make([]inbox.Message, 0, len(history))
-	better := func(cand, cur inbox.Message) bool {
-		if cur.ID == "" && cand.ID != "" {
-			return true
-		}
-		if cur.Transient && !cand.Transient {
-			return true
-		}
-		return false
-	}
 	merge := func(cur, cand inbox.Message) inbox.Message {
+		// A reloaded page may contain an older copy from before deletion.
+		// The private tombstone wins over a visible recall placeholder.
+		if cur.DeletedForMe || cand.DeletedForMe {
+			if cand.DeletedForMe {
+				return cand
+			}
+			return cur
+		}
+		if cur.Recalled || cur.Expired {
+			return cur
+		}
+		if cand.Recalled || cand.Expired {
+			return cand
+		}
+		// A local placeholder is never authoritative for delivery state.
+		if hasHistoryAck(&cur) != hasHistoryAck(&cand) {
+			if hasHistoryAck(&cand) {
+				return cand
+			}
+			return cur
+		}
 		dst := cur
-		if better(cand, cur) {
+		if cur.Transient && !cand.Transient {
 			dst = cand
 			if dst.ClientID == "" {
 				dst.ClientID = cur.ClientID
@@ -726,32 +817,27 @@ func dedupHistory(history []inbox.Message) []inbox.Message {
 		return dst
 	}
 	for _, m := range history {
-		if m.ID != "" {
-			if idx, ok := byID[m.ID]; ok {
-				out[idx] = merge(out[idx], m)
-				if out[idx].ClientID != "" {
-					byClient[out[idx].ClientID] = idx
-				}
-				continue
+		var key string
+		if hasHistoryAck(&m) {
+			key = m.ID
+		} else if m.Self && m.ClientID != "" && m.ClientID != "0" {
+			// A local copy can use the unique official ID in this page.
+			// Never guess from the order of unrelated or ambiguous ACKs.
+			if acks == nil {
+				acks = historyAcks(history)
+			}
+			if ack := acks[m.ClientID]; ack != ambiguousHistoryAck {
+				key = ack.String()
 			}
 		}
-		if m.ClientID != "" {
-			if idx, ok := byClient[m.ClientID]; ok {
+		if key != "" {
+			if idx, ok := byID[key]; ok {
 				out[idx] = merge(out[idx], m)
-				if out[idx].ID != "" {
-					byID[out[idx].ID] = idx
-				}
 				continue
 			}
+			byID[key] = len(out)
 		}
-		idx := len(out)
 		out = append(out, m)
-		if m.ID != "" {
-			byID[m.ID] = idx
-		}
-		if m.ClientID != "" {
-			byClient[m.ClientID] = idx
-		}
 	}
 	return out
 }
@@ -761,47 +847,46 @@ func (n *network) pendingPage(id model.ID, history []inbox.Message) []inbox.Mess
 	tid := normalizeOutboxThread(id)
 	clean := dedupHistory(history)
 	seenID := make(map[string]bool, len(clean))
-	seenClient := make(map[string]model.ID, len(clean))
+	seenClient := historyAcks(clean)
+	// Scrolling can expose just one of two messages with a reused client
+	// ID. A history page cannot replace a known ACK or resolve a conflict.
+	for cid, sid := range seenClient {
+		if prev, ok := n.activity.ledger.byClient[clientKey{tid, cid}]; ok && prev != sid {
+			seenClient[cid] = ambiguousHistoryAck
+		}
+	}
 	reconciledAny := false
 	for idx := range clean {
 		m := &clean[idx]
-		if m.ID != "" {
-			seenID[m.ID] = true
+		if !m.Self || !hasHistoryAck(m) {
+			continue
 		}
-		if m.ClientID != "" {
-			if m.ID != "" {
-				seenClient[m.ClientID] = model.ID(m.ID)
-			} else if _, exists := seenClient[m.ClientID]; !exists {
-				seenClient[m.ClientID] = ""
-			}
-			if m.Self && m.ID != "" {
-				minSt := max(deliverySent, inboxToDeliveryStatus(m.Status))
-				if n.reconcileServerLocked(tid, model.ID(m.ID), m.ClientID, minSt, nil, 0) {
-					reconciledAny = true
-				}
+		n.correctArchivedReceipt(tid, m)
+		seenID[m.ID] = true
+		if m.Recalled || m.Expired || m.DeletedForMe {
+			continue
+		}
+		if seenClient[m.ClientID] == model.ID(m.ID) {
+			minSt := max(deliverySent, inboxToDeliveryStatus(m.Status))
+			if n.reconcileServerLocked(tid, model.ID(m.ID), m.ClientID, minSt, nil, 0) {
+				reconciledAny = true
 			}
 		}
-		if m.Self && m.ID != "" {
-			if st := n.deliveryStatus(tid, *m); st >= deliverySent {
-				m.Status = inbox.MergeStatus(m.Status, deliveryToInboxStatus(st))
-			}
+		if st := n.deliveryStatus(tid, *m); st >= deliverySent {
+			m.Status = inbox.MergeStatus(m.Status, deliveryToInboxStatus(st))
 		}
 	}
 	if len(n.outbox) > 0 {
 		kept := n.outbox[:0]
 		for _, p := range n.outbox {
 			if normalizeOutboxThread(p.op.id) == tid {
-				if sid, ok := seenClient[p.op.clientID]; ok && p.op.clientID != "" {
-					if sid != "" {
-						n.reconcileServerLocked(tid, sid, p.op.clientID, deliverySent, nil, 0)
-					}
+				if sid := seenClient[p.op.clientID]; sid != "" && sid != ambiguousHistoryAck {
+					n.reconcileServerLocked(tid, sid, p.op.clientID, deliverySent, nil, 0)
 					reconciledAny = true
 					continue
 				}
-				if sid, ok := seenClient[p.op.localID]; ok && p.op.localID != "" {
-					if sid != "" {
-						n.reconcileServerLocked(tid, sid, p.op.localID, deliverySent, nil, 0)
-					}
+				if sid := seenClient[p.op.localID]; sid != "" && sid != ambiguousHistoryAck {
+					n.reconcileServerLocked(tid, sid, p.op.localID, deliverySent, nil, 0)
 					reconciledAny = true
 					continue
 				}
@@ -820,16 +905,21 @@ func (n *network) pendingPage(id model.ID, history []inbox.Message) []inbox.Mess
 	if reconciledAny {
 		_ = n.saveOutboxParts(true, true)
 	}
+	if len(clean) == 1 && clean[0].DeletedForMe {
+		clean = nil
+	} else if len(clean) > 1 {
+		clean = slices.DeleteFunc(clean, func(m inbox.Message) bool { return m.DeletedForMe })
+	}
 	var page []inbox.Message
 	for i := len(n.outbox) - 1; i >= 0; i-- {
 		p := n.outbox[i]
 		if normalizeOutboxThread(p.op.id) != tid {
 			continue
 		}
-		if _, ok := seenClient[p.op.clientID]; p.op.clientID != "" && (ok || n.isConfirmedClient(tid, p.op.clientID)) {
+		if sid, ok := seenClient[p.op.clientID]; p.op.clientID != "" && ((ok && sid != ambiguousHistoryAck) || n.isConfirmedClient(tid, p.op.clientID)) {
 			continue
 		}
-		if _, ok := seenClient[p.op.localID]; p.op.localID != "" && (ok || n.isConfirmedClient(tid, p.op.localID)) {
+		if sid, ok := seenClient[p.op.localID]; p.op.localID != "" && ((ok && sid != ambiguousHistoryAck) || n.isConfirmedClient(tid, p.op.localID)) {
 			continue
 		}
 		state := deliveryLabel(deliveryPending)
@@ -1018,6 +1108,11 @@ func (n *network) saveOutboxParts(savePending, saveDelivery bool) error {
 			continue
 		}
 		cp := rec
+		// After an explicit ACK resolves a reused client ID, preserve all
+		// message states but persist the association only on that message.
+		if sid := l.byClient[clientKey{rec.Thread, rec.ClientID}]; sid != "" && sid != rec.ServerID {
+			cp.ClientID = ""
+		}
 		if len(rec.Peers) > 0 {
 			cp.Peers = maps.Clone(rec.Peers)
 		}
@@ -1057,12 +1152,19 @@ func (n *network) restoreOutbox() error {
 			continue
 		}
 		rec.Thread = tid
+		rec.removeOwnReceipt(n.archive.owner)
 		rk := receiptKey{tid, rec.ServerID}
 		if prev, ok := l.byServer[rk]; !ok || rec.State > prev.State {
 			l.byServer[rk] = rec
 		}
-		if rec.ClientID != "" {
-			l.byClient[clientKey{tid, rec.ClientID}] = rec.ServerID
+		if rec.ClientID != "" && rec.ClientID != "0" {
+			ck := clientKey{tid, rec.ClientID}
+			if prev, ok := l.byClient[ck]; ok && prev != rec.ServerID {
+				// Retain ambiguity until a new live ACK arrives.
+				l.byClient[ck] = ""
+			} else {
+				l.byClient[ck] = rec.ServerID
+			}
 		}
 		if rec.State >= deliveryDelivered {
 			var deliveredPeers, seenPeers []model.ID

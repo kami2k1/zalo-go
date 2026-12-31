@@ -14,11 +14,18 @@ type savedPhoneResult struct {
 	snapshot TransferSnapshot
 }
 
+// ImportedCommitted describes the local archive. An explicit cancellation
+// is a different remote outcome even when all rows have already been saved.
+func (cp TransferCheckpoint) needsCompletionACK() bool {
+	return cp.ImportedCommitted && !cp.AckSent && cp.State != TransferCancelled &&
+		cp.State != TransferCancelling && cp.LastErrorCode != TransferErrCancelled
+}
+
 func savedPhoneResultFrom(cp TransferCheckpoint) savedPhoneResult {
 	m := &PhoneTransferManager{}
 	m.restoreTransferProgressLocked(cp)
 	state := cp.State
-	if cp.ImportedCommitted && !cp.AckSent {
+	if cp.needsCompletionACK() {
 		state = TransferAckPending
 	}
 	m.setStateLocked(state, cp.LastErrorCode, transferFailureStep(cp.LastError))
@@ -84,8 +91,10 @@ func (m *PhoneTransferManager) needsRecovery() bool {
 	defer m.mu.Unlock()
 	return !m.recoveryPending && !m.recoveryChecked
 }
-func (m *PhoneTransferManager) finishRecovery(cp *TransferCheckpoint, err error, alert bool) {
+func (m *PhoneTransferManager) finishRecovery(cp *TransferCheckpoint, err error, alert bool) bool {
 	m.mu.Lock()
+	retry := m.retryCleanupOnConnect && err == nil && cp != nil && cp.Mode == ModePhoneTransferV2 && cp.DisposePending && !cp.needsCompletionACK() && !cp.AckSent
+	m.retryCleanupOnConnect = false
 	m.recoveryPending = false
 	m.recoveryChecked = true
 	m.recoveryFailed = err != nil
@@ -94,14 +103,15 @@ func (m *PhoneTransferManager) finishRecovery(cp *TransferCheckpoint, err error,
 	}
 	m.uiDirty = true
 	if alert {
+		m.recoveryNotice = ""
 		switch {
 		case err != nil:
 			m.recoveryNotice = "Chưa kiểm tra được phiên đồng bộ trước"
-		case cp != nil && cp.DisposePending:
+		case cp != nil && cp.DisposePending && !retry:
 			m.recoveryNotice = "Chưa đóng được phiên đồng bộ trước. Mở Đồng bộ tin nhắn để kiểm tra lại."
 		case cp != nil && cp.recoveryAttempted && cp.LastErrorCode == TransferErrInterrupted:
 			m.recoveryNotice = "Lần đồng bộ trước bị gián đoạn. Mở Đồng bộ tin nhắn để thử lại."
-		case cp != nil && cp.ImportedCommitted && !cp.AckSent:
+		case cp != nil && cp.needsCompletionACK():
 			m.recoveryNotice = "Đã lưu tin nhắn. Hãy mở Đồng bộ tin nhắn để gửi lại xác nhận."
 		}
 	}
@@ -110,6 +120,7 @@ func (m *PhoneTransferManager) finishRecovery(cp *TransferCheckpoint, err error,
 	if alert {
 		wakeUI()
 	}
+	return retry
 }
 
 func (m *PhoneTransferManager) RecoverOrphanedState() (*TransferCheckpoint, error) {
@@ -130,15 +141,42 @@ func (n *network) recoverPhoneTransfer(m *PhoneTransferManager) {
 	m.emitSnapshot()
 	n.wg.Go(func() {
 		cp, err := m.recoverSavedTransfer(ctx)
-		m.finishRecovery(cp, err, true)
+		if m.finishRecovery(cp, err, true) {
+			n.retryConnectedTransferCleanup()
+		}
 	})
+}
+
+// PC 26.12.20 main-startup, SOCKET_CONNECTED -> cleanOldSyncSession.
+// This only retries a previously failed disposal. The connection event can
+// arrive while startup is still reading the checkpoint or waiting for WS 591.
+func (n *network) retryConnectedTransferCleanup() {
+	if n == nil || n.closed.Load() || n.wg == nil || n.backgroundSyncContext().Err() != nil {
+		return
+	}
+	m := existingPhoneTransferForNetwork(n)
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.recoveryPending {
+		m.retryCleanupOnConnect = true
+		m.mu.Unlock()
+		return
+	}
+	eligible := m.mode == ModePhoneTransferV2 && m.disposePending && !m.recoveryFailed && !m.ackSent &&
+		(!m.importedCommitted || m.state == TransferCancelled) && m.state != TransferAckPending
+	m.mu.Unlock()
+	if eligible {
+		n.recoverPhoneTransfer(m)
+	}
 }
 
 // PC 26.12.20 shared-worker, storage.getLeftovers. A failed or crashed
 // request expires after 24 h. Imported messages waiting for an ACK are
 // handled separately and never age out via this rule.
 func staleV2Cleanup(cp TransferCheckpoint, now time.Time) bool {
-	if cp.Mode != ModePhoneTransferV2 || cp.ImportedCommitted || cp.AckSent {
+	if cp.Mode != ModePhoneTransferV2 || cp.needsCompletionACK() || cp.AckSent {
 		return false
 	}
 	saved := cp.RequestStartedMS
@@ -192,6 +230,7 @@ func (m *PhoneTransferManager) restoreTransferProgressLocked(cp TransferCheckpoi
 		m.waitDeadline = time.UnixMilli(cp.WaitDeadlineMS)
 	}
 	m.mode, m.sessionID, m.pubKeyEncoded = cp.Mode, cp.SessionID, cp.PublicKey
+	m.importedCommitted, m.ackSent = cp.ImportedCommitted, cp.AckSent
 	m.v2 = transferV2Progress{}
 	if cp.Mode == ModePhoneTransferV2 {
 		m.v2 = cp.V2

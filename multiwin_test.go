@@ -314,17 +314,17 @@ func TestMultiWinPopoutCapCascadeDedupAndEntrypoints(t *testing.T) {
 
 	// 1. Cascade geometry & compact display threshold (>1536 -> 600x650, <=1536 -> 520x650, min 470x570).
 	waWide := rect{X: 0, Y: 0, W: 1920, H: 1040}
-	x0, y0, w0, h0 := computePopoutChatBounds(waWide, 100, 60, 0, 0, 0)
+	x0, y0, w0, h0 := computePopoutChatBounds(waWide, 100, 60, 1100, 0, 0, 0)
 	if w0 != 600 || h0 != 650 {
 		t.Fatalf("wide display pop-out size = %dx%d, want 600x650", w0, h0)
 	}
-	x1, y1, w1, h1 := computePopoutChatBounds(waWide, 100, 60, 1, x0, y0)
+	x1, y1, w1, h1 := computePopoutChatBounds(waWide, 100, 60, 1100, 1, x0, y0)
 	if w1 != 600 || h1 != 650 || x1 != x0+18 || y1 != y0+32 {
 		t.Fatalf("cascade step 1 = (%d,%d %dx%d), want (%d,%d 600x650)", x1, y1, w1, h1, x0+18, y0+32)
 	}
 
 	waSmall := rect{X: 0, Y: 0, W: 1366, H: 728}
-	_, _, ws, hs := computePopoutChatBounds(waSmall, 40, 20, 0, 0, 0)
+	_, _, ws, hs := computePopoutChatBounds(waSmall, 40, 20, 1100, 0, 0, 0)
 	if ws != 520 || hs != 650 {
 		t.Fatalf("<=1536 display pop-out size = %dx%d, want 520x650", ws, hs)
 	}
@@ -980,6 +980,7 @@ func TestMultiWinNestedClosePhotoAndCallNoStateResurrection(t *testing.T) {
 	ptvSubWin = &sdlSubWindow{
 		win:      0x4501,
 		windowID: 551,
+		focused:  true,
 		kind:     subWinPhoto,
 		w:        960,
 		h:        600,

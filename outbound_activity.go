@@ -48,19 +48,25 @@ type peerReadCursor struct {
 }
 
 func (c peerReadCursor) covers(m inbox.Message) bool {
+	if m.HasProvisionalID() {
+		return false
+	}
 	if c.mid != "" {
 		return reachedMessage(c.mid, m.ID)
 	}
-	return c.ts > 0 && m.At > 0 && m.At <= c.ts
+	// PC checkIsSeen uses a strict time boundary only without a message ID.
+	return c.ts > 0 && m.At > 0 && m.At < c.ts
 }
 
 type receiptMessage = inbox.ReceiptInfo
 type incomingReceipt struct {
-	generation    uint64
-	thread        model.ID
-	msg           receiptMessage
-	expires       int64
-	opened, retry bool
+	generation             uint64
+	thread                 model.ID
+	msg                    receiptMessage
+	expires                int64
+	opened, retry          bool
+	confirmedMS, retryAtMS int64
+	attempts               uint8
 }
 type receiptBatch struct {
 	thread model.ID
@@ -78,7 +84,8 @@ type outgoingActivity struct {
 	next, typingDue    time.Time
 	sending            <-chan error
 	inFlightSeen       map[receiptKey]incomingReceipt
-	retries            int
+	retryDirty         bool
+	confirmedCount     int
 	keepAliveNext      time.Time
 	keepAliveDone      <-chan error
 	recentlyTyped      model.ID
@@ -148,6 +155,7 @@ func (n *network) initSharing() {
 		n.triggerActivePing(now, zalo.ActiveStatusBackground)
 	}
 	_ = n.restoreOutbox()
+	n.restoreSeenRetries(now)
 	if groups != nil && groups.store != nil {
 		n.ensureCloudOfMe(groups.store)
 	}
@@ -418,6 +426,11 @@ func (a *outgoingActivity) stageSeen(v incomingReceipt) {
 	}
 	key := receiptKey{v.thread, v.msg.Global}
 	if prev, ok := a.pending[key]; ok {
+		if prev.confirmedMS != 0 {
+			// A duplicate arrival cannot revoke proof of an earlier presentation
+			// or turn a different client message into a confirmed read.
+			return
+		}
 		if prev.generation == v.generation && prev.msg.Client == v.msg.Client {
 			if v.opened {
 				prev.opened = true
@@ -426,13 +439,15 @@ func (a *outgoingActivity) stageSeen(v incomingReceipt) {
 			}
 			v.opened, v.retry = prev.opened, prev.retry
 		}
-	} else if len(a.pending) >= 4096 {
-		for old := range a.pending {
-			delete(a.pending, old)
-			break
+	} else if len(a.pending) >= maxPendingSeen {
+		if !a.evictUnconfirmedSeen(v.opened || v.confirmedMS != 0) {
+			return
 		}
 	}
 	a.pending[key] = v
+	if v.confirmedMS > 0 {
+		a.confirmedCount++
+	}
 }
 
 // Capture only actual unread arrivals. The history page may also contain
@@ -473,7 +488,8 @@ func (a *outgoingActivity) updateSharing(opt shareActivity) {
 	a.enabled.Store(opt.Seen || opt.Delivered)
 	if !opt.Seen {
 		clear(a.pending)
-		a.retries = 0
+		a.confirmedCount = 0
+		a.retryDirty = true
 	}
 	if !opt.Delivered {
 		a.delivered = nil
@@ -505,7 +521,7 @@ func sharingSettings() {
 					return
 				}
 				if online != nil && x.value != &o.Sharing.Typing {
-					online.sharing.updateSharing(o.Sharing)
+					online.applyReceiptSharing(o.Sharing)
 				}
 				sharingSettings()
 			}
@@ -547,42 +563,50 @@ func keepAliveOnce(ctx context.Context, c *zalo.Client) error {
 	return c.Message.KeepAlive(ctx)
 }
 
-func (n *network) drainActivity(now time.Time) {
+func (n *network) consumeReceiptResult(now time.Time, closing bool) {
 	a := &n.sharing
-	if a.incoming == nil {
-		return
-	}
 	if a.sending != nil {
 		select {
 		case err := <-a.sending:
 			a.sending = nil
-			retry := err != nil && retryableSeenError(err)
+			if closing && errors.Is(err, context.Canceled) {
+				// The application interrupted this request. Its original read
+				// proof is still valid on the next login to the same account.
+				a.inFlightSeen = nil
+				return
+			}
+			retry := err != nil && n.canRetrySeen(err)
 			for k, v := range a.inFlightSeen {
 				pending, found := a.pending[k]
 				if !found || pending.generation != v.generation || pending.msg.Client != v.msg.Client {
 					continue
 				}
-				if retry {
+				if retry && pending.confirmedMS > 0 && !n.seenRetryExpired(pending, now) {
 					pending.retry = true
+					pending.attempts = min(pending.attempts+1, maxSeenAttempts)
+					pending.retryAtMS = now.Add(seenRetryDelay(pending.attempts)).UnixMilli()
 					a.pending[k] = pending
+					a.retryDirty = true
 				} else {
-					delete(a.pending, k)
+					a.removeSeen(k)
 				}
 			}
-			if !retry {
-				a.retries = 0
-			} else if len(a.inFlightSeen) > 0 {
-				a.retries = min(a.retries+1, 6)
-				a.next = now.Add(time.Second << a.retries)
-			}
 			a.inFlightSeen = nil
-			if err != nil && now.Sub(a.lastWarn) > time.Minute {
+			if !closing && err != nil && now.Sub(a.lastWarn) > time.Minute {
 				notice("Không gửi được xác nhận tin nhắn")
 				a.lastWarn = now
 			}
 		default:
 		}
 	}
+}
+
+func (n *network) drainActivity(now time.Time) {
+	a := &n.sharing
+	if a.incoming == nil {
+		return
+	}
+	n.consumeReceiptResult(now, false)
 	if !a.enabled.Load() {
 		return
 	}
@@ -607,26 +631,18 @@ drain:
 	if a.sending != nil || now.Before(a.next) || connectionDown.Load() {
 		return
 	}
+	// Incoming events were filtered above. Recheck older queued records once
+	// per send slot, immediately before dispatch, instead of twice per frame.
+	n.scrubDisallowedReceipts()
 	a.next = now.Add(300 * time.Millisecond)
 	var batch receiptBatch
 	a.inFlightSeen = nil
-	if view, visible := n.focusedSeenView(); opt.Seen && len(a.pending) > 0 && visible {
-		thread := view.row.ID
-		candidates := make(map[receiptKey]incomingReceipt)
-		for k, v := range a.pending {
-			if k.thread == thread && v.opened {
-				candidates[k] = v
-			}
-		}
-		for _, h := range view.hits {
-			if k, v, ok := view.visibleSeen(a, h); ok {
-				candidates[k] = v
-			}
-		}
+	if opt.Seen && len(a.pending) > 0 {
+		thread, candidates := n.seenCandidates(now)
 		ordered := make([]incomingReceipt, 0, len(candidates))
 		for k, v := range candidates {
 			if v.expires > 0 && v.expires <= now.UnixMilli() || groups.store != nil && groups.store.WasRecalled(k.thread, v.msg.Global) {
-				delete(a.pending, k)
+				a.removeSeen(k)
 				continue
 			}
 			ordered = append(ordered, v)
@@ -647,7 +663,8 @@ drain:
 				if v.retry != batch.retry {
 					continue
 				}
-				a.inFlightSeen[receiptKey{thread, v.msg.Global}] = v
+				key := receiptKey{thread, v.msg.Global}
+				a.inFlightSeen[key] = v
 				batch.items = append(batch.items, v.msg)
 				if len(batch.items) == inbox.MaxSeenBatch {
 					break
@@ -679,7 +696,13 @@ drain:
 		a.delivered = more
 	}
 	if len(batch.items) == 0 || n.left(batch.thread) || isCloudOfMeThread(n.c, batch.thread) || n.wg == nil || n.c == nil || n.ctx == nil {
+		a.inFlightSeen = nil
 		return
+	}
+	if batch.seen && n.c.ReceiptConfig().SeenRetryWindow() > 0 {
+		for k := range a.inFlightSeen {
+			a.confirmSeen(k, now)
+		}
 	}
 	done := make(chan error, 1)
 	a.sending = done
@@ -896,7 +919,7 @@ func (n *network) recordThreadStatusWatermark(thread model.ID, mid model.ID, ts 
 }
 
 func (n *network) threadReceiptStatus(thread model.ID, m inbox.Message) inbox.DeliveryStatus {
-	if n == nil || thread == "" || !m.Self || m.Recalled || m.Expired {
+	if n == nil || thread == "" || !m.Self || m.Recalled || m.Expired || m.HasProvisionalID() {
 		return inbox.StatusNone
 	}
 	tid := normalizeOutboxThread(thread)
@@ -909,7 +932,7 @@ func (n *network) threadReceiptStatus(thread model.ID, m inbox.Message) inbox.De
 	if reachedMessage(wm.seenMaxID, m.ID) {
 		return inbox.StatusSeen
 	}
-	if wm.seenMaxID == "" && wm.seenMaxTS > 0 && m.At > 0 && m.At <= wm.seenMaxTS {
+	if wm.seenMaxID == "" && wm.seenMaxTS > 0 && m.At > 0 && m.At < wm.seenMaxTS {
 		return inbox.StatusSeen
 	}
 	if reachedMessage(wm.deliveredMaxID, m.ID) {

@@ -167,15 +167,17 @@ func nativeWindowHitTest(wPtr uintptr, area *sdlPoint, _ uintptr) uintptr {
 		return uintptr(sdlHitTestNormal)
 	}
 	w, h := W, H
+	forward := forwardCaptionOverlap(sheet, w, h)
 	var scale float64
 	if activePaintSub != nil && mainWinRef != 0 {
 		w, h = mainHitWidth, mainHitHeight
+		forward = mainHitForward
 		scale = subWindowCoordScale(&sdlSubWindow{win: mw, renderer: mainRendererRef, dpiScale: mainHitDPI})
 	} else {
 		scale = windowCoordScale()
 	}
 	lx, ly := int(math.Round(float64(area.X)/scale)), int(math.Round(float64(area.Y)/scale))
-	overlayOpen := crop != nil || photoOpenInMain() || len(menuItems) > 0 || settings || filter
+	overlayOpen := crop != nil || photoOpenInMain() || len(menuItems) > 0 || settings || filter || rectHas(forward, lx, ly)
 	return uintptr(classifyWindowHitTestState(lx, ly, w, h, windowInLoginMode, screenLock.open(), windowMaximized, overlayOpen))
 }
 

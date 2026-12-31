@@ -29,8 +29,7 @@ func (l forwardLayout) pickedHeader() int {
 func (l forwardLayout) pickedRows() int { return max(1, (int(l.picked.H)-l.pickedHeader())/34) }
 
 func (p *forwardDialog) layout() forwardLayout {
-	w, h := min(520, max(274, W-30)), min(656, max(324, H-28))
-	x, y := (W-w)/2, (H-h)/2
+	x, y, w, h := forwardDialogBounds(W, H)
 	l := forwardLayout{x: x, y: y, w: w, h: h, rowH: 48}
 	l.close = rr(x+w-44, y+4, 40, 40)
 	l.search = rr(x+16, y+58, w-32, sheetInputH)

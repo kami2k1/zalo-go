@@ -268,13 +268,13 @@ func (n *network) hasDrainableActivity() bool {
 		if len(a.incoming) > 0 {
 			return true
 		}
-		for k, v := range a.pending {
-			if k.thread == view.row.ID && v.opened {
+		for _, h := range view.hits {
+			if _, v, ok := view.visibleSeen(a, h); ok && v.confirmedMS == 0 {
 				return true
 			}
 		}
-		for _, h := range view.hits {
-			if _, _, ok := view.visibleSeen(a, h); ok {
+		for k, v := range a.pending {
+			if k.thread == view.row.ID && v.opened && v.confirmedMS == 0 {
 				return true
 			}
 		}
@@ -480,6 +480,7 @@ func nextDeadline(now time.Time) time.Time {
 	}
 	if online != nil && !connectionDown.Load() {
 		dl = earlierDeadline(dl, online.sharing.reactions.deadline())
+		dl = earlierDeadline(dl, online.seenRetryDeadline(now))
 	}
 	if online != nil && online.hasDrainableActivity() {
 		if online.sharing.next.After(now) {
@@ -791,7 +792,7 @@ func classifyWindowHitTestState(x, y, w, h int, loginMode, locked, maximized, ov
 func classifyWindowHitTest(rawX, rawY int) uint32 {
 	lx := windowToLogicalPx(rawX)
 	ly := windowToLogicalPx(rawY)
-	overlayOpen := crop != nil || photoOpen() || len(menuItems) > 0 || settings || filter
+	overlayOpen := crop != nil || photoOpen() || len(menuItems) > 0 || settings || filter || rectHas(forwardCaptionOverlap(sheet, W, H), lx, ly)
 	return classifyWindowHitTestState(lx, ly, W, H, windowInLoginMode, screenLock.open(), windowMaximized, overlayOpen)
 }
 

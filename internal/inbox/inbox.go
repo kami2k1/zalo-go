@@ -2386,17 +2386,21 @@ func (s *Store) decorate(i int, page []Message) {
 				applyReactions(&page[n], people)
 			}
 			if !page[n].Recalled && page[n].Self && !page[n].Expired {
+				provisional := m.HasProvisionalID()
 				for space, id := range [...]string{serverMessageID: m.ID, cloudMessageID: m.GlobalMsgID(), clientMessageID: m.ClientID} {
+					if provisional && byte(space) != clientMessageID {
+						continue
+					}
 					if st, ok := s.statuses[statusIdentity{identity{i, model.ID(id)}, byte(space)}]; ok {
 						page[n].Status = MergeStatus(page[n].Status, st)
 					}
 				}
-				if hasWM {
+				if hasWM && !provisional {
 					mid := page[n].ID
 					numeric := mid != "" && mid != "0" && strings.Trim(mid, "0123456789") == ""
 					if wm.seenMaxID != "" && numeric && compareMsgID(mid, wm.seenMaxID) <= 0 {
 						page[n].Status = MergeStatus(page[n].Status, StatusSeen)
-					} else if wm.seenMaxID == "" && wm.seenMaxTS > 0 && page[n].At > 0 && page[n].At <= wm.seenMaxTS {
+					} else if wm.seenMaxID == "" && wm.seenMaxTS > 0 && page[n].At > 0 && page[n].At < wm.seenMaxTS {
 						page[n].Status = MergeStatus(page[n].Status, StatusSeen)
 					} else if wm.deliveredMaxID != "" && numeric && compareMsgID(mid, wm.deliveredMaxID) <= 0 {
 						page[n].Status = MergeStatus(page[n].Status, StatusDelivered)

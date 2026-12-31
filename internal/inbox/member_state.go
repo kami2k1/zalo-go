@@ -69,6 +69,11 @@ func (b DeletionBoundary) Covers(at int64, id string) bool {
 	if b.At <= 0 {
 		return false
 	}
+	// The same original msgId can carry a different timestamp on another
+	// device. A cloud cursor is independent and must never be matched here.
+	if b.ID != "" && b.ID != "0" && id == b.ID {
+		return true
+	}
 	if at > 0 && at != b.At {
 		return at < b.At
 	}
@@ -93,7 +98,7 @@ func (s *Store) ClearThrough(id model.ID, b DeletionBoundary) {
 		return
 	}
 	g := &s.groups[i]
-	if g.deleted.Covers(b.At, b.ID) {
+	if g.deleted.At >= b.At && g.deleted.Covers(b.At, b.ID) {
 		return
 	}
 	g.deleted = b

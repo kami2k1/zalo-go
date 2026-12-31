@@ -126,6 +126,9 @@ func (n *network) readPresentedChat() bool {
 			return false
 		}
 		n.queueUnreadSeen(r)
+		if connectionDown.Load() {
+			n.keepOfflineDisplayed(r)
+		}
 		return true
 	}
 	return false

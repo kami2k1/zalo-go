@@ -47,7 +47,13 @@ func captionFixture(t *testing.T) *popoutChatWindow {
 	t.Helper()
 	oldAPI, oldWin, oldRenderer, oldScale := api, win, renderer, dpiScale
 	oldMax, oldLogin, oldLock, oldHit, oldDrag, oldGX, oldGY := windowMaximized, windowInLoginMode, screenLock, nativeHitTestActive, dragging, grabX, grabY
+	windowBoundsMu.Lock()
+	oldBounds, oldPending, oldDue := windowBoundsState, windowBoundsPending, windowBoundsSaveDue
+	windowBoundsMu.Unlock()
 	t.Cleanup(func() {
+		windowBoundsMu.Lock()
+		windowBoundsState, windowBoundsPending, windowBoundsSaveDue = oldBounds, oldPending, oldDue
+		windowBoundsMu.Unlock()
 		api, win, renderer, dpiScale = oldAPI, oldWin, oldRenderer, oldScale
 		windowMaximized, windowInLoginMode, screenLock, nativeHitTestActive, dragging, grabX, grabY = oldMax, oldLogin, oldLock, oldHit, oldDrag, oldGX, oldGY
 	})

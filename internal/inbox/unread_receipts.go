@@ -175,3 +175,18 @@ func (s *Store) WasRecalled(id, mid model.ID) bool {
 	_, recalled := s.recalled[identity{i, mid}]
 	return recalled
 }
+
+// SeenRetryAllowed distinguishes a directory which has not been restored yet
+// from a known conversation where an old read receipt must be discarded.
+func (s *Store) SeenRetryAllowed(id, mid model.ID, at int64) (known, allowed bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i, ok := s.lookup[id]
+	if !ok {
+		return false, false
+	}
+	g := &s.groups[i]
+	_, recalled := s.recalled[identity{i, mid}]
+	return true, !g.Left && !g.Blocked && !g.IsE2EE && !g.LastE2EE && !recalled &&
+		!g.deleted.Covers(at, mid.String()) && !s.deletedForMe(i, mid)
+}

@@ -190,7 +190,7 @@ func (p preloadSnapshot) before(id model.ID) string {
 		mid = p.store.ReplayCursor(id)
 	}
 	if mid == "" && p.archive != nil && p.ctx.Err() == nil {
-		if page, err := p.archive.windowLimit(p.ctx, id, inbox.Message{}, false, 1); err == nil && len(page) == 1 {
+		if page, err := p.archive.windowLimit(p.ctx, id, inbox.Message{}, false, 1); err == nil && len(page) == 1 && !page[0].HasProvisionalID() {
 			mid = page[0].GlobalMsgID()
 		}
 	}
@@ -220,7 +220,7 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) prel
 	if s != nil {
 		rows, _, _ := s.Snapshot(nil, nil)
 		for _, r := range rows {
-			if r.ID != "" && r.LastID != "" && !r.LastTransient && !r.LastRecalled && !r.LastE2EE {
+			if r.ID != "" && r.LastID != "" && !r.LastTransient && !r.LastRecalled && !r.LastE2EE && !inbox.IsProvisionalID(r.LastID, r.LastClientID, r.LastGlobalID) {
 				record(r.ID, r.LastID, r.LastGlobalID, r.At)
 			}
 		}
@@ -257,7 +257,7 @@ func preloadLastMsgCursors(ctx context.Context, s *inbox.Store, a *archive) prel
 				if unmarshalErr != nil {
 					continue
 				}
-				if !m.Transient && !m.Expired && !m.Recalled {
+				if !m.Transient && !m.Expired && !m.Recalled && !m.HasProvisionalID() {
 					record(id, m.ID, m.GlobalID, max(ts, m.At))
 				}
 			}

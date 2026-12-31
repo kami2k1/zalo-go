@@ -30,7 +30,7 @@ func TestLateReceiptDoesNotReadLaterOutgoingText(t *testing.T) {
 	if n.threadReceiptStatus("51", page[0]) != inbox.StatusNone || len(n.threadWatermarkSeenPeers("51", page[0])) != 0 || n.threadReceiptStatus("51", page[1]) != inbox.StatusSeen {
 		t.Fatal("a late timestamp overrode an explicit message ID")
 	}
-	n.recordThreadStatusWatermark("51", "", 2000, readByPeer, []model.ID{"13"})
+	n.recordThreadStatusWatermark("51", "", 2001, readByPeer, []model.ID{"13"})
 	if !slices.Equal(n.threadWatermarkSeenPeers("51", page[0]), []model.ID{"13"}) {
 		t.Fatal("timestamp-only fallback lost or applied to another member")
 	}

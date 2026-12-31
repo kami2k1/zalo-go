@@ -215,7 +215,7 @@ func TestR2InboxMonotonicReceiptWatermarks(t *testing.T) {
 	_ = c.Handle.Dispatch(context.Background(), event.Seen{
 		ConvID:    "55",
 		IsGroup:   false,
-		Timestamp: 1700000020000,
+		Timestamp: 1700000020001,
 		SeenUIDs:  []model.ID{"55"},
 	})
 	waitStoreCondition(t, 2*time.Second, func() bool {

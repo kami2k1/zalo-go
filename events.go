@@ -631,6 +631,9 @@ func resolveUIHover(x, y int) uiHoverTarget {
 	}
 	shell := computeShellLayout(W, H, infoOpen)
 	if y < titleH && x >= navW {
+		if rectHas(forwardCaptionOverlap(sheet, W, H), x, y) {
+			return uiHoverTarget{}
+		}
 		switch {
 		case shell.CloseBtn.contains(x, y):
 			return uiHoverTarget{zone: hoverTitleBtn, id: 3}
@@ -1219,7 +1222,7 @@ func clickOpts(x, y, clicks int, shift bool) bool {
 	}
 	// Window controls are outside the chat. They must not blur the composer,
 	// dismiss a chat overlay or activate a conversation behind the title bar.
-	if y >= 0 && y < titleH && x >= navW && x < W {
+	if y >= 0 && y < titleH && x >= navW && x < W && !rectHas(forwardCaptionOverlap(sheet, W, H), x, y) {
 		shell := computeShellLayout(W, H, infoOpen)
 		dragging = false
 		switch {

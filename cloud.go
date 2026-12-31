@@ -431,6 +431,9 @@ func collectLocalGlobalMsgIDs(list []inbox.Message) []string {
 	out := make([]string, 0, min(50, len(list)))
 	seen := make(map[string]struct{}, min(50, len(list)))
 	for _, m := range list {
+		if m.HasProvisionalID() {
+			continue
+		}
 		gid := strings.TrimSpace(m.GlobalMsgID())
 		if gid == "" || gid == "0" {
 			continue

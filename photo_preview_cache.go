@@ -198,15 +198,29 @@ func photoPreviewSources(c inbox.Card, album bool) [4]string {
 	return [4]string{c.HDURL, c.URL, c.OriginalURL, c.Thumbnail}
 }
 
-// The PC image loader distinguishes an empty source, a network error and
-// an expired picture. A missing rendition need not mean the picture expired.
+// The last URL to fail is not necessarily the reason the photo is missing.
+// Preserve reconnect and temporary failures ahead of per-rendition errors.
+// Only report expiry when every usable source is gone.
+func photoFailurePriority(status int, network bool) int {
+	switch {
+	case network:
+		return 3
+	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500:
+		return 2
+	case status == http.StatusGone:
+		return 0
+	default:
+		return 1
+	}
+}
+
 func photoPreviewFailure(c inbox.Card, album bool) (caption string, retry bool) {
-	hasURL := false
+	var best avatarFailure
+	priority := -1
 	for _, link := range photoPreviewSources(c, album) {
 		if !mediaURL(link) {
 			continue
 		}
-		hasURL = true
 		if previews == nil {
 			return "Không tải được ảnh", true
 		}
@@ -214,29 +228,31 @@ func photoPreviewFailure(c inbox.Card, album bool) (caption string, retry bool) 
 		if !ok {
 			return "Không tải được ảnh", true
 		}
-		switch failure.status {
-		case http.StatusGone:
-			continue
-		case http.StatusForbidden:
-			return "Máy chủ từ chối tải ảnh", true
-		case http.StatusNotFound:
-			return "Không tìm thấy ảnh", true
-		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
-			return "Đã hết thời gian chờ tải ảnh", true
-		case 0:
-			if !failure.permanent {
-				return "Kiểm tra kết nối và thử lại", true
-			}
+		if p := photoFailurePriority(failure.status, failure.status == 0 && !failure.permanent); p > priority {
+			best, priority = failure, p
 		}
-		if failure.status == http.StatusTooManyRequests || failure.status >= 500 {
-			return "Tạm thời không tải được ảnh", true
-		}
-		return "Không tải được ảnh", true
 	}
-	if hasURL {
+	if priority < 0 {
+		return "Ảnh chưa khả dụng", false
+	}
+	switch best.status {
+	case http.StatusGone:
 		return "Ảnh đã hết hạn", false
+	case http.StatusForbidden:
+		return "Máy chủ từ chối tải ảnh", true
+	case http.StatusNotFound:
+		return "Không tìm thấy ảnh", true
+	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+		return "Đã hết thời gian chờ tải ảnh", true
+	case 0:
+		if !best.permanent {
+			return "Kiểm tra kết nối và thử lại", true
+		}
 	}
-	return "Ảnh chưa khả dụng", false
+	if best.status == http.StatusTooManyRequests || best.status >= 500 {
+		return "Tạm thời không tải được ảnh", true
+	}
+	return "Không tải được ảnh", true
 }
 
 // A photo can have the same URL for several roles. Try a single network

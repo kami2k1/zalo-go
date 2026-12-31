@@ -151,6 +151,14 @@ func (s *stickerSuggestionCache) fetch(ctx context.Context, c *zalo.Client, phra
 	s.mu.Unlock()
 	if exists && cached.limit >= limit && time.Now().Before(cached.until) {
 		cached.items = cached.items[:min(len(cached.items), limit)]
+		// The keyword response and pack details have separate lifetimes.
+		// A failed detail fetch must not freeze a poster for the keyword TTL.
+		for _, item := range cached.items {
+			if item.needsStickerMediaDetail() {
+				cached.items = hydrateStickerMeta(ctx, c, cached.items, nil)
+				break
+			}
+		}
 		return cached.stickerSuggestionResult
 	}
 	raw, err := c.Sticker.SuggestStickers(ctx, keyword)
@@ -356,8 +364,8 @@ func (s *stickerSuggestionState) motionDeadline() time.Time {
 	return dl
 }
 
-// A failed sprite leaves only the poster and no player to wake SDL. Retry
-// visible sprites at the cache's backoff deadline, never while fetching.
+// A failed poster or sprite can leave no player to wake SDL. Follow the
+// visible resources used by drawStickerVisual, never an in-flight request.
 func (s *stickerSuggestionState) retryDeadline(r shellRect) time.Time {
 	var dl time.Time
 	if gifAnims != nil && len(s.gifs) != 0 {
@@ -380,20 +388,26 @@ func (s *stickerSuggestionState) retryDeadline(r shellRect) time.Time {
 	if len(c.failed) == 0 {
 		return dl
 	}
+	checkFailed := func(link string) {
+		if f, ok := c.failed[link]; ok && !f.exhausted && !c.pending[link] {
+			dl = earlierDeadline(dl, f.retryAt)
+		}
+	}
 	for i := suggestionOffset(r) / stickerSuggestionStep; i < len(s.items); i++ {
 		if suggestionTile(r, i).X >= r.right() {
 			break
 		}
 		m := s.items[i]
-		if s.players[i] != nil || !m.isAnimated() {
+		if p := s.players[i]; p != nil {
+			if p.stopped && p.webpAnim && m.staticURL() != m.spriteURL() {
+				checkFailed(m.staticURL())
+			}
 			continue
 		}
-		url := m.spriteURL()
-		if url == "" {
-			url = m.staticURL()
-		}
-		if f, ok := c.failed[url]; ok && !f.exhausted && !c.pending[url] {
-			dl = earlierDeadline(dl, f.retryAt)
+		poster := m.staticURL()
+		checkFailed(poster)
+		if poster == "" || m.isAnimated() {
+			checkFailed(m.spriteURL())
 		}
 	}
 	return dl

@@ -1270,24 +1270,14 @@ func Sync2MsgTypeToWire(code int32) model.MsgType {
 	}
 }
 
-func sync2DeliveryStatus(st int32, isSelf bool) inbox.DeliveryStatus {
-	switch st {
-	case Sync2MsgStatusFail:
-		return inbox.StatusFailed
-	case Sync2MsgStatusSending:
-		return inbox.StatusPending
-	case Sync2MsgStatusSent:
-		return inbox.StatusSent
-	case Sync2MsgStatusReceived:
+// The phone's protobuf state belongs to the source device. The PC importer
+// normalizes an outbound archive row to MSG_DELIVERED and an inbound row
+// to MSG_READ. A peer receipt can advance delivery later.
+func sync2DeliveryStatus(isSelf bool) inbox.DeliveryStatus {
+	if isSelf {
 		return inbox.StatusDelivered
-	case Sync2MsgStatusSeen:
-		return inbox.StatusSeen
-	default:
-		if isSelf {
-			return inbox.StatusDelivered
-		}
-		return inbox.StatusNone
 	}
+	return inbox.StatusNone
 }
 
 func optStr(p *string) string {
@@ -1503,7 +1493,7 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 				Text:     text,
 				Thumb:    thumb,
 				Extra:    extra.Encode(),
-				Status:   sync2DeliveryStatus(m.MsgStatus, isSelf),
+				Status:   sync2DeliveryStatus(isSelf),
 				At:       int64(m.Timestamp),
 				Self:     isSelf,
 				Recalled: recalled,

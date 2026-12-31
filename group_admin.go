@@ -1669,9 +1669,12 @@ func transferGroupOwner(ctx context.Context, c *zalo.Client, gid, newOwnerID mod
 	if !validID(newOwnerID) || !validID(model.ID(gid.StripGroupPrefix())) {
 		return errInvalidGroupTarget
 	}
-	g, err := adminInfo(ctx, c, gid, true)
+	g, err := departureGroupInfo(ctx, c, gid)
 	if err != nil {
 		return err
+	}
+	if g.CreatorID != c.SelfID() {
+		return fmt.Errorf("%w: %w", errGroupOwnerRequired, errGroupAdminRequired)
 	}
 	if newOwnerID == c.SelfID() || newOwnerID == g.CreatorID {
 		return errInvalidGroupTarget
@@ -1707,8 +1710,9 @@ func transferGroupOwner(ctx context.Context, c *zalo.Client, gid, newOwnerID mod
 
 func sortOwnerTransferCandidates(g *model.GroupInfo, self model.ID, list []personChoice) []personChoice {
 	var deputies, members []personChoice
+	types := groupMemberTypes(g)
 	for _, p := range list {
-		if !validID(p.id) || p.id == self || (g != nil && (p.id == g.CreatorID || isZaloBotMember(g, p.id))) {
+		if !validID(p.id) || p.id == self || (g != nil && (p.id == g.CreatorID || isZaloBotType(types[p.id]))) {
 			continue
 		}
 		if g != nil && slices.Contains(g.AdminIDs, p.id) {
@@ -2240,15 +2244,9 @@ func communityUpgrade(i int) {
 // --- Silent Leave & Disband Validation (F-099) ---
 
 func leaveGroupChecked(ctx context.Context, c *zalo.Client, gid model.ID, silent bool) error {
-	if c == nil || c.Group == nil {
-		return errGroupIdentity
-	}
-	g, err := c.Group.GetInfo(ctx, gid)
+	g, err := departureGroupInfo(ctx, c, gid)
 	if err != nil {
 		return err
-	}
-	if g == nil || g.GroupID.StripGroupPrefix() != gid.StripGroupPrefix() || !validID(c.SelfID()) || !validID(g.CreatorID) {
-		return errGroupIdentity
 	}
 	// Original Zalo PC rule: owner must transfer leader before leaving when other members remain.
 	if g.CreatorID == c.SelfID() && groupMemberCount(g) > 1 {

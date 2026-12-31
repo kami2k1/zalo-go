@@ -746,6 +746,7 @@ func runLive(c *zalo.Client) {
 		curClient.SetQueueCursorStore(nil)
 		unbind()
 		wg.Wait()
+		sessionNetwork.finishSeenRetries(forgetLocal || logoutOnly)
 		sessionPhotos(sessionCtx).shutdown(forgetLocal)
 
 		if forgetLocal || logoutOnly {

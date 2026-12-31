@@ -271,8 +271,10 @@ func buildMessageInfoSnapshot(
 	}
 
 	// Separate seen vs delivered-only member lists (excluding self).
+	ownRead := false
 	for uid, kind := range detail.peers {
-		if uid == "" || uid == "0" || (selfID != "" && uid == selfID) {
+		if uid == "" || ownReceiptUID(uid, selfID) {
+			ownRead = ownRead || kind == readByPeer
 			continue
 		}
 		if kind == readByPeer {
@@ -285,7 +287,7 @@ func buildMessageInfoSnapshot(
 	slices.SortFunc(snap.deliveredOnly, func(a, b messagePerson) int { return strings.Compare(a.uid.String(), b.uid.String()) })
 
 	switch {
-	case len(snap.seenPeers) > 0 || detail.seen:
+	case len(snap.seenPeers) > 0 || detail.seen && !ownRead:
 		snap.deliveryLabel = "Đã xem"
 	case len(snap.deliveredOnly) > 0:
 		snap.deliveryLabel = "Đã nhận"
@@ -322,7 +324,12 @@ func messageInfo(m inbox.Message) {
 		if online.c != nil {
 			selfID = online.c.SelfID()
 		}
-		best := inbox.MergeStatus(m.Status, deliveryStatusFromLabel(online.receipt(id, m.ID)))
+		var receipt string
+		if !m.HasProvisionalID() {
+			receipt = online.receipt(id, m.ID)
+		}
+		online.correctArchivedReceipt(normalizeOutboxThread(id), &m)
+		best := inbox.MergeStatus(m.Status, deliveryStatusFromLabel(receipt))
 		best = inbox.MergeStatus(best, online.threadReceiptStatus(id, m))
 		receiptStatus = labelFromDeliveryStatus(best)
 		detail = messageReceiptDetail(online, row, m)

@@ -126,7 +126,7 @@ func (a *archive) ClearHistoryThrough(id model.ID, b inbox.DeletionBoundary) err
 	}
 	a.flushMu.Lock()
 	defer a.flushMu.Unlock()
-	if prev, ok := a.deletion(id); ok && prev.Covers(b.At, b.ID) {
+	if prev, ok := a.deletion(id); ok && prev.At >= b.At && prev.Covers(b.At, b.ID) {
 		return nil
 	}
 	tag := a.tag(id.String())[:12:12]
@@ -146,6 +146,13 @@ func (a *archive) ClearHistoryThrough(id model.ID, b inbox.DeletionBoundary) err
 	}
 	if _, err = tx.Exec("DELETE FROM history WHERE thread=? AND ts<?", tag, b.At); err != nil {
 		return err
+	}
+	// An imported copy of the preview can be newer by timestamp. The
+	// (thread,mid) unique index identifies that one original message.
+	if b.ID != "" && b.ID != "0" {
+		if _, err = tx.Exec("DELETE FROM history WHERE thread=? AND mid=?", tag, a.tag(b.ID)); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.Query("SELECT mid,body FROM history WHERE thread=? AND ts=?", tag, b.At)
 	if err != nil {

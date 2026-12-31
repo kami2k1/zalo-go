@@ -628,7 +628,7 @@ func sameLibraryMedia(a, b inbox.Message, x, y inbox.Extra, ac, bc inbox.Card) b
 	conflict := func(a, b string) bool { return a != "" && b != "" && a != b }
 	id := a.GlobalMsgID()
 	return id != "" && id != "0" && id == b.GlobalMsgID() && id != a.ClientID && id != b.ClientID &&
-		ac.Type == bc.Type && !conflict(a.ThreadID, b.ThreadID) && !conflict(a.ClientID, b.ClientID) &&
+		ac.Type == bc.Type && (!conflict(a.ThreadID, b.ThreadID) || sameViewerThread(a.ThreadID, b.ThreadID)) && !conflict(a.ClientID, b.ClientID) &&
 		(!conflict(a.UID, b.UID) || a.Self && b.Self && (a.UID == "0" || b.UID == "0")) &&
 		!conflict(x.MediaStoreID, y.MediaStoreID) && !conflict(ac.AlbumID, bc.AlbumID) &&
 		(ac.AlbumID == "" || bc.AlbumID == "" || ac.AlbumIndex == bc.AlbumIndex) &&
@@ -639,7 +639,17 @@ func sameLibraryMedia(a, b inbox.Message, x, y inbox.Extra, ac, bc inbox.Card) b
 // the synced attachment. Keep captions, nested album data, quotes and TTL.
 func refreshLibraryPhoto(m inbox.Message, x inbox.Extra, local, server inbox.Card, rowID string) inbox.Message {
 	obj := make(map[string]json.RawMessage)
-	if len(x.Payload) != 0 && (json.Unmarshal(x.Payload, &obj) != nil || obj == nil) {
+	payload := x.Payload
+	// Synced attachments may contain the object as an encoded JSON string.
+	// Preserve all object fields, including integers too large for float64.
+	for depth := 0; depth < 3 && len(payload) != 0 && payload[0] == '"'; depth++ {
+		var raw string
+		if json.Unmarshal(payload, &raw) != nil || raw == "" {
+			return m
+		}
+		payload = json.RawMessage(raw)
+	}
+	if len(payload) != 0 && (json.Unmarshal(payload, &obj) != nil || obj == nil) {
 		return m
 	}
 	put := func(k string, v any) { obj[k], _ = json.Marshal(v) }
@@ -754,8 +764,12 @@ func mergeLibraryItems(localItems, serverItems []inbox.Message) []inbox.Message 
 		if cur.At == 0 && m.At > 0 {
 			cur.At = m.At
 		}
-		if fromServer && curCard.Type == model.MsgTypePhoto {
-			byID[key] = refreshLibraryPhoto(cur, x, curCard, srvCard, y.MediaStoreID)
+		if curCard.Type == model.MsgTypePhoto {
+			if fromServer {
+				byID[key] = refreshLibraryPhoto(cur, x, curCard, srvCard, y.MediaStoreID)
+			} else {
+				byID[key] = fillMissingPhotoSources(cur, x, curCard, srvCard)
+			}
 			return
 		}
 		if cur.Thumb == "" && mediaURL(m.Thumb) {
@@ -1271,7 +1285,7 @@ func (l *chatLibrary) open() {
 	var initial []inbox.Message
 	if l.after.ID == "" {
 		for _, m := range groups.page {
-			if libraryTabForKind(libraryKind(m)) == l.tab {
+			if m.DeletedForMe || m.Recalled || m.Expired || libraryTabForKind(libraryKind(m)) == l.tab {
 				initial = append(initial, m)
 			}
 		}
@@ -1287,57 +1301,14 @@ func (l *chatLibrary) open() {
 	direct := l.isDirect()
 	tab := l.tab
 	d.asyncFor(false, 30*time.Second, func(ctx context.Context, client *zalo.Client) (func(), error) {
-		var localList []inbox.Message
+		localList := initial
 		localMore := false
-		seen := map[string]bool{}
-		for _, m := range initial {
-			if m.ID == "" && len(localList) < 100 {
-				localList = append(localList, m)
-			}
-		}
 		if a != nil {
-			before := start
-			// Use the encrypted archive cursor as the persistent page boundary.
-			// Never skip older items merely because the on-screen page was detached.
-			for {
-				page, e := a.page(ctx, l.id, before)
-				if e != nil {
-					return nil, e
-				}
-				if len(page) == 0 {
-					break
-				}
-				for _, m := range page {
-					if libraryTabForKind(libraryKind(m)) == tab && !seen[m.ID] {
-						if len(localList) == 100 {
-							localMore = true
-							break
-						}
-						seen[m.ID] = true
-						localList = append(localList, m)
-					}
-				}
-				if localMore || len(page) < inbox.MaxPage || page[len(page)-1].ID == before.ID {
-					break
-				}
-				before = page[len(page)-1]
+			var err error
+			localList, localMore, err = collectLocalArchiveTab(ctx, a, l.id, tab, start, initial, 100)
+			if err != nil {
+				return nil, err
 			}
-			if start.ID == "" {
-				var fresh []inbox.Message
-				for _, m := range initial {
-					if m.ID != "" && !seen[m.ID] && (!localMore || len(localList) == 0 || m.At > localList[0].At) {
-						fresh = append(fresh, m)
-					}
-				}
-				if len(fresh) > 0 {
-					localList = append(fresh, localList...)
-				}
-			}
-			if e := a.redact(ctx, l.id, localList); e != nil {
-				return nil, e
-			}
-		} else {
-			localList = initial
 		}
 
 		// Merge server media store results (ListMediaStore / ListOneOneMedia)
@@ -1442,7 +1413,8 @@ func collectLocalArchiveTab(ctx context.Context, a *archive, id model.ID, tab in
 	}
 	var localList []inbox.Message
 	localMore := false
-	seen := map[string]bool{}
+	seen := map[string]int{}
+	nowMS := time.Now().UnixMilli()
 	for _, m := range initial {
 		if m.ID == "" && libraryTabForKind(libraryKind(m)) == tab && len(localList) < maxItems {
 			localList = append(localList, m)
@@ -1459,12 +1431,12 @@ func collectLocalArchiveTab(ctx context.Context, a *archive, id model.ID, tab in
 				break
 			}
 			for _, m := range page {
-				if libraryTabForKind(libraryKind(m)) == tab && !seen[m.ID] {
+				if libraryTabForKind(libraryKind(m)) == tab && seen[m.ID] == 0 {
 					if len(localList) == maxItems {
 						localMore = true
 						break
 					}
-					seen[m.ID] = true
+					seen[m.ID] = len(localList) + 1
 					localList = append(localList, m)
 				}
 			}
@@ -1476,7 +1448,11 @@ func collectLocalArchiveTab(ctx context.Context, a *archive, id model.ID, tab in
 		if start.ID == "" {
 			var fresh []inbox.Message
 			for _, m := range initial {
-				if libraryTabForKind(libraryKind(m)) == tab && m.ID != "" && !seen[m.ID] && (!localMore || len(localList) == 0 || m.At > localList[0].At) {
+				if i := seen[m.ID]; i != 0 && m.ID != "" {
+					localList[i-1] = mergeHistoryCopy(localList[i-1], m, nowMS)
+					continue
+				}
+				if libraryTabForKind(libraryKind(m)) == tab && m.ID != "" && (!localMore || len(localList) == 0 || m.At > localList[0].At) {
 					fresh = append(fresh, m)
 				}
 			}
@@ -1490,14 +1466,16 @@ func collectLocalArchiveTab(ctx context.Context, a *archive, id model.ID, tab in
 		return localList, localMore, nil
 	}
 	for _, m := range initial {
-		if libraryTabForKind(libraryKind(m)) == tab && (m.ID == "" || !seen[m.ID]) {
-			if m.ID != "" {
-				seen[m.ID] = true
+		if m.ID != "" {
+			if i := seen[m.ID]; i != 0 {
+				localList[i-1] = mergeHistoryCopy(localList[i-1], m, nowMS)
+				continue
 			}
+			if len(localList) >= maxItems || libraryTabForKind(libraryKind(m)) != tab {
+				continue
+			}
+			seen[m.ID] = len(localList) + 1
 			localList = append(localList, m)
-			if len(localList) >= maxItems {
-				break
-			}
 		}
 	}
 	return localList, false, nil

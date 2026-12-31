@@ -1413,7 +1413,7 @@ func (s *settingsModalState) applyAccountSettingsSnapshot(snap accountSettingsSn
 		if !s.privacy.DisplaySeenStatus && o.Sharing.Seen {
 			o.Sharing.Seen = false
 			if online != nil {
-				online.sharing.updateSharing(o.Sharing)
+				online.applyReceiptSharing(o.Sharing)
 			}
 		} else if online != nil {
 			online.sharing.enabled.Store(o.Sharing.Seen || o.Sharing.Delivered)
@@ -2587,7 +2587,7 @@ func (s *settingsModalState) drawTabPrivacy(x, y, w, clipTop, clipBot int) int {
 				o.Sharing.DefaultsApplied = true
 				_ = o.save()
 				if online != nil {
-					online.sharing.updateSharing(o.Sharing)
+					online.applyReceiptSharing(o.Sharing)
 				}
 			}
 		})

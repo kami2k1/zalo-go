@@ -68,29 +68,37 @@ func (c *aliasProbeCursor) advance(h *aliasProbeHeap) error {
 }
 
 func aliasProbeSources(ctx context.Context, tx *sql.Tx, a *archive) ([]aliasProbeSource, error) {
+	legacy, _, err := aliasProbeThreads(ctx, tx, a)
+	return legacy, err
+}
+
+func aliasProbeThreads(ctx context.Context, tx *sql.Tx, a *archive) ([]aliasProbeSource, [][12]byte, error) {
 	// Only the thread dictionary is opened to identify the legacy namespace.
 	rs, err := tx.QueryContext(ctx, "SELECT thread,identity FROM thread_keys")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rs.Close()
 	var sources []aliasProbeSource
+	var local [][12]byte
 	for rs.Next() {
 		var key, identity []byte
 		if err := rs.Scan(&key, &identity); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		raw, err := a.aead.Open(nil, nil, identity, key)
 		if err != nil || !hmac.Equal(a.tag(string(raw))[:12], key) {
 			clear(raw)
-			return nil, errors.New("invalid group probe dictionary")
+			return nil, nil, errors.New("invalid group probe dictionary")
 		}
 		if len(raw) > 0 && raw[0] == 'g' {
 			sources = append(sources, aliasProbeSource{thread: [12]byte(key)})
+		} else if validID(model.ID(raw)) {
+			local = append(local, [12]byte(key))
 		}
 		clear(raw)
 	}
-	return sources, rs.Err()
+	return sources, local, rs.Err()
 }
 
 // Merge a bounded number of legacy index cursors in time order. This lets

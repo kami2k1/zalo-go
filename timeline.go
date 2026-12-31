@@ -2181,7 +2181,7 @@ func resolveTimelineDelivery(g *groupView, m inbox.Message, idx int, page []inbo
 	best := inbox.MergeStatus(deliveryStatusFromLabel(m.SendState), m.Status)
 	if online != nil && g != nil && selected >= 0 && selected < len(g.rows) {
 		tid := g.rows[selected].ID
-		if m.ID != "" {
+		if m.ID != "" && !m.HasProvisionalID() {
 			best = inbox.MergeStatus(best, deliveryStatusFromLabel(online.receipt(tid, m.ID)))
 		}
 		best = inbox.MergeStatus(best, online.threadReceiptStatus(tid, m))

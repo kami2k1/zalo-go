@@ -127,6 +127,45 @@ func TestPhotoViewerFailureFallbackDoesNotDuplicateOrMaskRetry(t *testing.T) {
 	}
 }
 
+func TestPhotoViewerMixedFailuresKeepRecovery(t *testing.T) {
+	const hd = "https://photo.zadn.vn/marked-hd.jpg"
+	const original = "https://photo.zadn.vn/marked-original.jpg"
+	for _, tc := range []struct {
+		name    string
+		status  [3]int
+		label   string
+		network bool
+	}{
+		{"gateway-before-missing", [3]int{502, 404, 410}, "tạm thời", false},
+		{"missing-before-gateway", [3]int{404, 502, 404}, "tạm thời", false},
+		{"offline-before-missing", [3]int{0, 404, 410}, "kết nối", true},
+		{"all-missing", [3]int{404, 404, 410}, "tìm thấy", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			v := failureViewer(t, photoEntry{stdURL: viewerFailureURL, hdURL: hd, originalURL: original}, func(link string) int {
+				code := tc.status[len(got)%3]
+				got = append(got, link)
+				return code
+			})
+			v.startFetch()
+			online.wg.Wait()
+			if !pollPhotoLocked() || !v.failed || v.expired || v.networkFailure != tc.network || !strings.Contains(v.errorMsg, tc.label) {
+				t.Fatalf("fallback changed recovery state: failed=%t expired=%t network=%t text=%q", v.failed, v.expired, v.networkFailure, v.errorMsg)
+			}
+			if len(got) != 3 || got[0] != hd || got[1] != viewerFailureURL || got[2] != original {
+				t.Fatalf("unexpected rendition sequence %v", got)
+			}
+			v.retryOnReconnect = true
+			pollPhotoLocked()
+			online.wg.Wait()
+			if (len(got) == 6) != tc.network {
+				t.Fatalf("reconnect issued %d requests after initial failures", len(got)-3)
+			}
+		})
+	}
+}
+
 func TestPhotoViewerFailureDeadlineAndEmptyChannel(t *testing.T) {
 	v := failureViewer(t, photoEntry{stdURL: viewerFailureURL}, func(string) int { return http.StatusServiceUnavailable })
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
@@ -179,6 +218,36 @@ func TestPhotoViewerFailureKeepsCachedPreviewAndOriginalURL(t *testing.T) {
 	}
 	if len(links) != 1 || links[0] != jpg || len(previews.want) != 0 {
 		t.Fatalf("identical JPEG aliases triggered extra traffic: %v queued=%d", links, len(previews.want))
+	}
+}
+
+func TestPhotoViewerUsesCachedOriginalAfterOtherSourcesFailSDL(t *testing.T) {
+	if os.Getenv("TEST_GPU") != "1" {
+		t.Skip("requires SDL2")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	const hd = "https://photo.zadn.vn/hd-cached.jpg"
+	const original = "https://photo.zadn.vn/original-cached.jpg"
+	requests := 0
+	v := failureViewer(t, photoEntry{stdURL: viewerFailureURL, hdURL: hd, originalURL: original}, func(string) int {
+		requests++
+		return http.StatusNotFound
+	})
+	W, H = 940, 670
+	initSDL(true)
+	defer shutdown()
+	defer v.cleanupResources()
+	previews.recordHTTPFailure(hd, true, http.StatusNotFound, previews.clock())
+	previews.recordHTTPFailure(viewerFailureURL, true, http.StatusNotFound, previews.clock())
+	im := image.NewNRGBA(image.Rect(0, 0, 32, 24))
+	im.Pix[0] = 170
+	tx := &tex{w: 32, h: 24, nativeStill: true, srcNRGBA: im}
+	textures[previews.key(original)] = tx
+	v.startFetch()
+	online.wg.Wait()
+	if v.pending != nil || requests != 0 || v.full == nil || v.loadedSource != original || !v.hdLoaded || v.lastPixels == nil || v.lastPixels.Pix[0] != 170 {
+		t.Fatalf("ignored cached original after 404s, requests=%d source=%q full=%t", requests, v.loadedSource, v.full != nil)
 	}
 }
 

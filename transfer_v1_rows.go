@@ -602,7 +602,7 @@ func (r *v1Row) entry(self model.ID) (TransferMessageEntry, error) {
 	m.TimestampMS, m.TTL, m.IsE2EE = r.at, entry.TTL, entry.IsE2EE
 	m.Content = r.text
 	// PC's V1 importer does not copy mobile MsgStatus to a delivery receipt.
-	m.Status = 3
+	m.Status = 4 // MSG_READ describes this device's copy, not a peer receipt.
 	if isSelf {
 		m.Status = 2
 	}

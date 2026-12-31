@@ -22,6 +22,19 @@ import (
 
 const timelineFailureURL = "https://photo.zadn.vn/failure.png"
 
+func TestPhotoMixedFailuresShowTransientSource(t *testing.T) {
+	c := inbox.Card{URL: timelineFailureURL, HDURL: "https://photo.zadn.vn/hd-missing.png", OriginalURL: "https://photo.zadn.vn/original-gone.png"}
+	a := photoTestCache(t)
+	a.recordHTTPFailure(c.URL, false, http.StatusBadGateway, a.clock())
+	a.recordHTTPFailure(c.HDURL, true, http.StatusNotFound, a.clock())
+	a.recordHTTPFailure(c.OriginalURL, true, http.StatusGone, a.clock())
+	for _, album := range []bool{true, false} {
+		if label, retry := photoPreviewFailure(c, album); !retry || !strings.Contains(strings.ToLower(label), "tạm thời") {
+			t.Fatalf("album=%t, a 404 hid a temporary failure: %q, retry=%t", album, label, retry)
+		}
+	}
+}
+
 func TestPhotoTimelineFailureStates(t *testing.T) {
 	for _, tc := range []struct {
 		name string

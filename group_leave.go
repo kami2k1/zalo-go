@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"time"
@@ -154,6 +155,106 @@ func (check groupAvailability) failedDeparture(d *deskSheet, err error) (func(),
 	return departureError(d, err, false)
 }
 
+// The PC group worker retries only getgi/v2 code 112, with a fresh budget
+// for each page. Never retry change-owner or leave on this path.
+func departurePage(ctx context.Context, c *zalo.Client, gid model.ID, page int) (*model.GroupInfo, error) {
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		g, err := c.Group.GetInfoPage(ctx, gid, page, 100)
+		if err == nil && (g == nil || g.GroupID.StripGroupPrefix() != gid.StripGroupPrefix()) {
+			return nil, errGroupIdentity
+		}
+		if attempt == 3 || apiErrorCode(err) != zalo.CodeRetryLater {
+			return g, err
+		}
+	}
+}
+
+// Only a departing owner needs the entire roster. A second fresh read
+// before the write must be able to find a successor beyond page one too.
+func departureGroupInfo(ctx context.Context, c *zalo.Client, gid model.ID) (*model.GroupInfo, error) {
+	if c == nil || c.Group == nil || !validID(c.SelfID()) {
+		return nil, errGroupIdentity
+	}
+	g, err := departurePage(ctx, c, gid, 1)
+	if err != nil {
+		return nil, err
+	}
+	if !validID(g.CreatorID) {
+		return nil, errGroupIdentity
+	}
+	if g.CreatorID != c.SelfID() || g.HasMoreMember == 0 && len(g.Admins) == 0 {
+		return g, nil
+	}
+	root := boardObject(g.Raw)
+	if root == nil {
+		return nil, errGroupIdentity
+	}
+	var profiles []json.RawMessage
+	var members, admins []model.ID
+	memberSeen, adminSeen, profileSeen := map[model.ID]bool{}, map[model.ID]bool{}, map[model.ID]bool{}
+	add := func(id model.ID, seen map[model.ID]bool, list *[]model.ID) {
+		if validID(id) && !seen[id] {
+			seen[id] = true
+			*list = append(*list, id)
+		}
+	}
+	part := g
+	for page := 1; ; page++ {
+		if page > 1 {
+			part, err = departurePage(ctx, c, gid, page)
+			if err != nil {
+				return nil, err
+			}
+			if part.CreatorID != "" && part.CreatorID != g.CreatorID ||
+				part.Version != "" && g.Version != "" && part.Version != g.Version {
+				return nil, errStaleMemberTarget
+			}
+		}
+		before := len(members) + len(admins) + len(profileSeen)
+		for _, id := range part.MemberIDs {
+			add(id, memberSeen, &members)
+		}
+		for _, id := range part.AdminIDs {
+			add(id, adminSeen, &admins)
+		}
+		var raw struct{ CurrentMems, Admins, TopMember, Members []json.RawMessage }
+		if json.Unmarshal(part.Raw, &raw) != nil {
+			return nil, errGroupIdentity
+		}
+		for _, a := range part.Admins {
+			add(a.UID, adminSeen, &admins)
+		}
+		for _, list := range [][]json.RawMessage{raw.CurrentMems, raw.Admins, raw.TopMember, raw.Members} {
+			for _, p := range list {
+				var person rosterWireProfile
+				if json.Unmarshal(p, &person) != nil || !validID(person.bestID()) {
+					continue
+				}
+				profileSeen[person.bestID()] = true
+				// Keep role and bot flags even on a repeated profile. The
+				// existing groupRoster deduplicates choices by user ID.
+				profiles = append(profiles, p)
+			}
+		}
+		if before == len(members)+len(admins)+len(profileSeen) && page > 1 {
+			return nil, errStaleMemberTarget
+		}
+		if part.HasMoreMember == 0 {
+			break
+		}
+	}
+	g.MemberIDs, g.AdminIDs, g.HasMoreMember = members, admins, 0
+	root["currentMems"], err = json.Marshal(profiles)
+	if err != nil {
+		return nil, err
+	}
+	g.Raw, err = json.Marshal(root)
+	return g, err
+}
+
 // Resolve membership before showing the modal. The owner chooses a successor
 // before confirmation. Neither changing the owner nor leaving is a preview.
 func beginGroupDeparture(gid model.ID) {
@@ -171,12 +272,9 @@ func beginGroupDeparture(gid model.ID) {
 		}
 	}
 	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
-		g, err := c.Group.GetInfo(ctx, gid)
+		g, err := departureGroupInfo(ctx, c, gid)
 		if err != nil {
 			return check.failedDeparture(d, err)
-		}
-		if g == nil || g.GroupID.StripGroupPrefix() != gid.String() || !validID(c.SelfID()) || !validID(g.CreatorID) {
-			return departureError(d, errGroupIdentity, false)
 		}
 		last := groupMemberCount(g) == 1
 		choose := g.CreatorID == c.SelfID() && !last
@@ -265,6 +363,14 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 		// Freeze the boundary before a slow RPC. A later join may already
 		// have delivered a new conversation when the old reply returns.
 		cut := inbox.DeletionBoundary{At: time.Now().UnixMilli()}
+		// The preview is already part of the confirmed conversation, even
+		// when the desktop clock lags behind the timestamp on that message.
+		// Keep the time cutoff local so a subsequent rejoin remains visible.
+		if i := slotByThreadID(gid); i >= 0 {
+			if id := view.rows[i].LastID; id != "" && id != "0" {
+				cut.ID = id
+			}
+		}
 		d := newSheet(label, nil)
 		d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
 			changed := false

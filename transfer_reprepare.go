@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -255,7 +256,12 @@ func (m *PhoneTransferManager) runSyncV2Requests(ctx context.Context, opts Phone
 			m.traceLocked(fmt.Sprintf("re_prepare · round=%d · missing=%d", work.round, len(work.parts)), "")
 		}
 		m.mu.Unlock()
-		m.transition(TransferRequesting)
+		if err := m.transition(TransferRequesting); err != nil {
+			if errors.Is(err, ErrTransferCancelled) {
+				return sid, err
+			}
+			return sid, &TransferError{Code: TransferErrCheckpoint, Message: "save V2 request checkpoint failed", Err: err}
+		}
 		coverage := work.coverage()
 		// The conversation and message managers each consume the login
 		// hint once. A retry always has a fresh key and no login hint.
@@ -359,10 +365,22 @@ func (m *PhoneTransferManager) commitCompletedV2(ctx context.Context) error {
 		return &TransferError{Code: TransferErrImportRollback, Message: "write verified V2 checkpoint failed", Err: err}
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if err := m.workerCancellationLocked(ctx); err != nil {
-		return err
-	}
+	// The checkpoint has already committed. A shutdown here must not
+	// overwrite the durable result with an incomplete import.
 	m.importedCommitted = true
-	return nil
+	stopped := m.workerCancellationLocked(ctx)
+	// Cancel may have completed its own write before this one acquired
+	// SQLite's writer. Restore its terminal decision, including any failed
+	// disposal. A cancellation still in progress owns the final write.
+	cancelled := m.state == TransferCancelled
+	if cancelled {
+		cp = m.buildCheckpointLocked()
+	}
+	m.mu.Unlock()
+	if cancelled {
+		if err := m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+			return errors.Join(stopped, err)
+		}
+	}
+	return stopped
 }

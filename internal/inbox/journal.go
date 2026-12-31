@@ -80,8 +80,13 @@ func StatusFromWire(code int, isSelf bool) DeliveryStatus {
 		return StatusSent
 	case 2:
 		return StatusDelivered
-	case 3, 4:
+	case 3: // MSG_SEEN, a peer read our outgoing message.
 		return StatusSeen
+	case 4: // MSG_READ, local read state also assigned to cloud history.
+		if isSelf {
+			return StatusSent
+		}
+		return StatusNone
 	default:
 		if isSelf {
 			return StatusSent

@@ -214,6 +214,7 @@ var (
 	popoutLocalReloadRev  uint64
 	popoutLastCascadeX    int
 	popoutLastCascadeY    int
+	popoutCascadeMainW    int
 	popoutHasCascadePos   bool
 	popoutSubWinCreateFn  func(kind subWindowKind, title string, x, y, w, h, minW, minH int, frameless, resizable bool, openerWinID uint32) (*sdlSubWindow, error)
 	popoutSubWinDestroyFn func(sub *sdlSubWindow)
@@ -395,25 +396,29 @@ func (pc *popoutChatWindow) atLatest() bool {
 	return !pc.tl.detached && pc.tl.pageOffset == 0 && pc.tl.scrollPixels == 0 && len(pc.tl.cursors) == 0
 }
 
-// computePopoutChatBounds computes exact Real Zalo PC pop-out chat window
-// geometry: 600x650 (>1536px display) or 520x650 (<=1536px display), min 470x570,
-// cascading (+18, +32) from beside Main Window's conversation list and clamped
-// inside usable monitor workArea.
-func computePopoutChatBounds(workArea rect, mainX, mainY, prevCount, prevX, prevY int) (x, y, w, h int) {
+// The PC window manager starts beside the conversation list or the right
+// edge of a narrow main window. Apply the offset to the first child too.
+func computePopoutChatBounds(workArea rect, mainX, mainY, mainW, prevCount, prevX, prevY int) (x, y, w, h int) {
 	w = popoutChatDefaultW
 	h = popoutChatDefaultH
-	if workArea.W > 0 && int(workArea.W) <= 1536 {
+	narrow := mainW > 0 && mainW <= 800
+	if narrow {
+		w, h = popoutChatMinW, popoutChatMinH
+	} else if workArea.W > 0 && int(workArea.W) <= 1536 {
 		w = popoutChatCompactW
 	}
 	if workArea.W > 0 {
-		w = max(popoutChatMinW, min(w, int(workArea.W)))
+		w = min(w, int(workArea.W))
 	}
 	if workArea.H > 0 {
-		h = max(popoutChatMinH, min(h, int(workArea.H)))
+		h = min(h, int(workArea.H))
 	}
-	if prevCount <= 0 {
-		x = mainX + navW + pcConvListW - popoutCascadeStepX
-		y = mainY
+	if prevCount <= 0 || workArea.W > 0 && workArea.H > 0 && !rectHas(workArea, prevX, prevY) {
+		x = mainX + navW + pcConvListW
+		if narrow {
+			x = mainX + mainW
+		}
+		y = mainY + popoutCascadeStepY
 	} else {
 		x = prevX + popoutCascadeStepX
 		y = prevY + popoutCascadeStepY
@@ -424,7 +429,7 @@ func computePopoutChatBounds(workArea rect, mainX, mainY, prevCount, prevX, prev
 			y = waY + popoutCascadeStepY
 		}
 		if x+w > waX+waW {
-			x = mainX - w
+			x, y = mainX-w, mainY
 		}
 		maxX := max(waX, waX+waW-w)
 		maxY := max(waY, waY+waH-h)
@@ -544,10 +549,15 @@ func openPopoutChat(threadID model.ID) *popoutChatWindow {
 	workArea, mainX, mainY := currentMainDisplayWorkAreaAndPos()
 	prevCount := len(popoutChats)
 	prevX, prevY := popoutLastCascadeX, popoutLastCascadeY
-	if !popoutHasCascadePos {
+	cascadeMainW := popoutCascadeMainW
+	if !popoutHasCascadePos || prevCount == 0 {
 		prevCount = 0
+		cascadeMainW = W
+		if activePaintSub != nil && mainHitWidth > 0 {
+			cascadeMainW = mainHitWidth
+		}
 	}
-	x, y, w, h := computePopoutChatBounds(workArea, mainX, mainY, prevCount, prevX, prevY)
+	x, y, w, h := computePopoutChatBounds(workArea, mainX, mainY, cascadeMainW, prevCount, prevX, prevY)
 
 	name := people[slot].name
 	winTitle := "Zalo"
@@ -559,7 +569,7 @@ func openPopoutChat(threadID model.ID) *popoutChatWindow {
 	if popoutSubWinCreateFn != nil {
 		createFn = popoutSubWinCreateFn
 	}
-	sub, err := createFn(subWinChat, winTitle, x, y, w, h, popoutChatMinW, popoutChatMinH, true, true, mainWindowID())
+	sub, err := createFn(subWinChat, winTitle, x, y, w, h, min(w, popoutChatMinW), min(h, popoutChatMinH), true, true, mainWindowID())
 	if err != nil || sub == nil {
 		return nil
 	}
@@ -572,6 +582,7 @@ func openPopoutChat(threadID model.ID) *popoutChatWindow {
 
 	popoutChats = append(popoutChats, pc)
 	popoutLastCascadeX, popoutLastCascadeY = x, y
+	popoutCascadeMainW = cascadeMainW
 	popoutHasCascadePos = true
 	return pc
 }
@@ -2003,6 +2014,9 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 				pc.dragging = false
 			}
 			nextTitleBtn := classifyPopoutTitleBtn(mx, my, W)
+			if nextTitleBtn != 0 && rectHas(forwardCaptionOverlap(pc.comp.sheet, sub.w, sub.h), mx, my) {
+				nextTitleBtn = 0
+			}
 			if nextTitleBtn != pc.hoverTitleBtn {
 				pc.hoverTitleBtn = nextTitleBtn
 				dirty = true
@@ -2173,7 +2187,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		// A caption action can synchronously change the native window size.
 		// Do it before binding the child renderer so its old W/H are never
 		// written back over the new geometry by withRenderTarget.
-		if my < titleH {
+		if my < titleH && !rectHas(forwardCaptionOverlap(pc.comp.sheet, sub.w, sub.h), mx, my) {
 			if btn != 1 {
 				return false
 			}

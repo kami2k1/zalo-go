@@ -778,6 +778,9 @@ func (v *photoViewer) startFetch() {
 	if v == nil || v.sample >= 0 {
 		return
 	}
+	if v.failed && !v.expired && v.full == nil {
+		v.refreshFailedPhoto()
+	}
 	if v.waitPreview == "" || v.loadStarted.IsZero() {
 		v.loadStarted = viewerNowFn()
 	}
@@ -821,8 +824,13 @@ func (v *photoViewer) startFetch() {
 		v.waitPreview = link
 		return
 	}
-	if wantHD && v.full == nil && standard != link && previews != nil && previews.isExhausted(link) && v.useNativePreview(standard, false) {
-		return
+	if v.full == nil && !v.isVideo() && previews != nil && previews.isExhausted(link) {
+		if wantHD && standard != link && v.useNativePreview(standard, false) {
+			return
+		}
+		if (!wantHD || !mediaURL(standard) || previews.isExhausted(standard)) && v.useNativePreview(v.entry.originalURL, true) {
+			return
+		}
 	}
 	remaining := viewerLoadTimeout - viewerNowFn().Sub(v.loadStarted)
 	ctx, stop := context.WithTimeout(withSavedPhotoMessage(online.ctx, v.threadID(), v.entry.message), remaining)
@@ -838,18 +846,10 @@ func (v *photoViewer) startFetch() {
 		defer stop()
 		res := fetchViewerPhoto(ctx, client, link, wantHD)
 		if res.pixels == nil && fallback && ctx.Err() == nil {
-			// A missing standard rendition does not make a transient HD
-			// failure permanent. Keep the existing photo on a mode change.
-			alt := fetchViewerPhoto(ctx, client, standard, false)
-			if alt.pixels != nil || !alt.expired || res.expired {
-				res = alt
-			}
+			res = res.withFallback(fetchViewerPhoto(ctx, client, standard, false))
 		}
 		if res.pixels == nil && tryOriginal && ctx.Err() == nil {
-			alt := fetchViewerPhoto(ctx, client, original, true)
-			if alt.pixels != nil || !alt.expired || res.expired {
-				res = alt
-			}
+			res = res.withFallback(fetchViewerPhoto(ctx, client, original, true))
 		}
 		if err := ctx.Err(); err != nil {
 			res = viewerFetchResult{hd: wantHD, err: err}
@@ -1112,7 +1112,7 @@ func (v *photoViewer) stagePreview() *tex {
 		}
 		return previewTexture(poster)
 	}
-	for _, link := range []string{v.entry.fetchURL(v.hdMode), v.entry.stdURL, v.link} {
+	for _, link := range []string{v.entry.fetchURL(v.hdMode), v.entry.stdURL, v.entry.originalURL, v.link} {
 		if !mediaURL(link) {
 			continue
 		}
@@ -1349,6 +1349,18 @@ func pollPhoto() bool {
 	return pollPhotoLocked()
 }
 
+func (r viewerFetchResult) networkError() bool {
+	return r.status == 0 && !r.expired && !r.tooBig && r.err != nil &&
+		!errors.Is(r.err, context.Canceled) && !errors.Is(r.err, errAttachmentHostBlocked)
+}
+
+func (r viewerFetchResult) withFallback(alt viewerFetchResult) viewerFetchResult {
+	if alt.pixels != nil || photoFailurePriority(alt.status, alt.networkError()) > photoFailurePriority(r.status, r.networkError()) {
+		return alt
+	}
+	return r
+}
+
 func (v *photoViewer) fetchFailed(res viewerFetchResult) {
 	// An unsuccessful resolution change must not hide the pixels, animation
 	// or zoom of the rendition that is still visible.
@@ -1363,8 +1375,7 @@ func (v *photoViewer) fetchFailed(res viewerFetchResult) {
 	}
 	v.failed, v.expired = true, res.expired
 	v.dragging, v.reactPopupOpen = false, false
-	v.networkFailure = res.status == 0 && !res.expired && !res.tooBig &&
-		res.err != nil && !errors.Is(res.err, context.Canceled) && !errors.Is(res.err, errAttachmentHostBlocked)
+	v.networkFailure = res.networkError()
 	switch {
 	case res.expired:
 		v.errorMsg = "Ảnh đã hết hạn hoặc không còn trên máy chủ"
@@ -1570,7 +1581,8 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 			e.albumIndex = albumPos
 			e.albumTotal = albumTotal
 		}
-		if m.GlobalMsgID() == current.message.GlobalMsgID() && e.primaryKey() == current.primaryKey() {
+		if m.GlobalMsgID() == current.message.GlobalMsgID() &&
+			(e.primaryKey() == current.primaryKey() || sameViewerPhotoRecord(current.message, m)) {
 			at = len(list)
 		}
 		list = append(list, e)

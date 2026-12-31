@@ -432,19 +432,31 @@ func decodeHistory(raw json.RawMessage, self, group model.ID) ([]inbox.Message, 
 	return page, true
 }
 func mergeHistory(page, old []inbox.Message) []inbox.Message {
-	if len(old) == 0 && len(page) < 2 && (len(page) == 0 || !page[0].DeletedForMe) {
+	nowMS := time.Now().UnixMilli()
+	if len(old) == 0 && len(page) < 2 && (len(page) == 0 || !page[0].DeletedForMe && (page[0].Expires == 0 || page[0].Expires > nowMS)) {
 		return page
 	}
-	seen := make(map[string]bool, len(page)+len(old))
+	seen := make(map[string]int, len(page)+len(old))
 	out := make([]inbox.Message, 0, len(page)+len(old))
+	hasDeletion := false
 	for _, list := range [][]inbox.Message{page, old} {
 		for _, m := range list {
-			if m.DeletedForMe || m.ID != "" && seen[m.ID] {
-				continue
+			m.Expire(nowMS)
+			hasDeletion = hasDeletion || m.DeletedForMe
+			if m.ID != "" {
+				if i, exists := seen[m.ID]; exists {
+					// Keep tombstones until all copies have been considered. A
+					// stale archive row must never bring back a hidden attachment.
+					out[i] = mergeHistoryCopy(out[i], m, nowMS)
+					continue
+				}
+				seen[m.ID] = len(out)
 			}
-			seen[m.ID] = true
 			out = append(out, m)
 		}
+	}
+	if hasDeletion {
+		out = slices.DeleteFunc(out, func(m inbox.Message) bool { return m.DeletedForMe })
 	}
 	slices.SortStableFunc(out, func(a, b inbox.Message) int {
 		if a.At > b.At {
@@ -853,7 +865,7 @@ func (n *network) scrubDisallowedReceipts() {
 	if len(a.pending) > 0 {
 		for k := range a.pending {
 			if isCloudOfMeThread(n.c, k.thread) || n.isE2EE(k.thread) {
-				delete(a.pending, k)
+				a.removeSeen(k)
 			}
 		}
 	}
@@ -864,17 +876,14 @@ func (n *network) scrubDisallowedReceipts() {
 	}
 }
 func (n *network) drainActivitySafely(now time.Time) {
-	if n == nil || !n.hasPendingActivity() {
+	if n == nil {
 		return
 	}
-	n.scrubDisallowedReceipts()
+	defer n.saveSeenRetries()
 	if !n.hasPendingActivity() {
 		return
 	}
-	// drainActivity gates all seen candidates, including restored ones. Delivery
-	// acknowledgements and completed sends can still progress in the background.
 	n.drainActivity(now)
-	n.scrubDisallowedReceipts()
 }
 func (n *network) signalUpdate(id model.ID) {
 	if n == nil || n.closed.Load() {
@@ -1951,9 +1960,10 @@ drain:
 				if len(n.sharing.pending) > 0 {
 					for k := range n.sharing.pending {
 						if k.thread == id && k.mid != "" && compareMID(k.mid.String(), v.LastMsgID.String()) <= 0 {
-							delete(n.sharing.pending, k)
+							n.sharing.removeSeen(k)
 						}
 					}
+					n.saveSeenRetries()
 				}
 			}
 			changed = true
@@ -2044,6 +2054,7 @@ drain:
 			}
 		case ev := <-n.connEvents:
 			if ev.connected {
+				n.retryConnectedTransferCleanup()
 				if ev.reconnected {
 					// Let the viewer check the current message and renderer before
 					// retrying. HTTP errors must not restart on every reconnect.

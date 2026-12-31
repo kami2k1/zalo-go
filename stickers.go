@@ -3157,14 +3157,16 @@ func hydrateStickerMetaListCore(ctx context.Context, c *zalo.Client, items []sti
 // stickerWebpUrl is a thumbnail, even for ext=2. Resolve the missing sprite
 // before deciding whether to play it. A known single-frame PNG needs no lookup.
 func (m stickerMeta) needsStickerMediaDetail() bool {
+	unknownFrames := m.TotalFrames == 0 && (m.Item.Type == 7 || m.Item.Type == 8)
 	if m.spriteURL() != "" {
-		return false
+		// A PNG sprite URL can represent either a still sticker or a strip.
+		// Only pack details can disambiguate it when the count is missing.
+		return unknownFrames && !m.isWebPAnim()
 	}
 	thumb := m.staticURL()
 	if thumb == "" {
 		return true
 	}
-	unknownFrames := m.TotalFrames == 0 && (m.Item.Type == 7 || m.Item.Type == 8)
 	return !isGIFURL(thumb) && (m.TotalFrames > 1 || m.Ext == stickerExtWebP || unknownFrames)
 }
 

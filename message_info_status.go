@@ -38,7 +38,7 @@ func canShowReceiptPeers(n *network, row inbox.Row) bool {
 }
 
 func messageReceiptDetail(n *network, row inbox.Row, m inbox.Message) receiptDetail {
-	if n == nil || !m.Self || !validID(model.ID(m.ID)) || !canShowReceiptPeers(n, row) {
+	if n == nil || !m.Self || m.HasProvisionalID() || !validID(model.ID(m.ID)) || !canShowReceiptPeers(n, row) {
 		return receiptDetail{}
 	}
 	tid := normalizeOutboxThread(row.ID)

@@ -277,6 +277,8 @@ const (
 	TransferErrSyncConfigUnavailable TransferErrorCode = "sync_config_unavailable"
 	TransferErrInterrupted           TransferErrorCode = "interrupted_after_crash"
 	TransferErrRecoveryRead          TransferErrorCode = "recovery_read_failed"
+	TransferErrCheckpoint            TransferErrorCode = "checkpoint_write_failed"
+	TransferErrResultNotSaved        TransferErrorCode = "result_write_failed"
 )
 
 // Sentinel errors for callers and tests.
@@ -1624,18 +1626,19 @@ type PCBackupUploadOptions struct {
 // Invariant: No transfer request API is ever called unless ValidateReady() passes,
 // proving receive, verify, decrypt, import, ACK, and cancel handlers are all bound.
 type PhoneTransferManager struct {
-	v1              transferV1Progress
-	v2              transferV2Progress
-	openV1          func(context.Context) (v1Reader, error)
-	recoveryPending bool
-	recoveryChecked bool
-	recoveryFailed  bool
-	phoneResults    [2]*phoneResultRecord
-	recoveryNotice  string
-	interruptedAtMS int64
-	disposePending  bool
-	disposeExpired  bool
-	disposeReason   int // kept only during this process, like PC closedIds
+	v1                    transferV1Progress
+	v2                    transferV2Progress
+	openV1                func(context.Context) (v1Reader, error)
+	recoveryPending       bool
+	recoveryChecked       bool
+	recoveryFailed        bool
+	retryCleanupOnConnect bool
+	phoneResults          [2]*phoneResultRecord
+	recoveryNotice        string
+	interruptedAtMS       int64
+	disposePending        bool
+	disposeExpired        bool
+	disposeReason         int // kept only during this process, like PC closedIds
 
 	mu                   sync.Mutex
 	selfID               model.ID
@@ -2696,6 +2699,10 @@ func transferFriendlyError(code TransferErrorCode) string {
 		return "Máy chủ từ chối yêu cầu V2 (WS 590)"
 	case TransferErrSessionClose:
 		return "Chưa đóng được phiên V2. Các tin đã lưu vẫn được giữ."
+	case TransferErrCheckpoint:
+		return "Không lưu được phiên trên máy tính. Chưa gửi yêu cầu đến điện thoại."
+	case TransferErrResultNotSaved:
+		return "Tin nhắn đã lưu và máy chủ đã xác nhận. Không ghi được kết quả đồng bộ trên máy tính."
 	case TransferErrNetwork:
 		return "Hãy kiểm tra kết nối mạng và thử lại"
 	case TransferErrConfirmTimeout:
@@ -2795,18 +2802,18 @@ func (m *PhoneTransferManager) emitSnapshot() {
 // transfer is active. Ephemeral private keys are never written. If the process
 // exits, the next login can dispose the orphaned server session instead of
 // leaving the phone waiting against a PC that no longer exists.
-func (m *PhoneTransferManager) persistRuntimeCheckpoint() {
+func (m *PhoneTransferManager) persistRuntimeCheckpoint() error {
 	if m == nil || m.store == nil {
-		return
+		return ErrTransferPipelineIncomplete
 	}
 	m.mu.Lock()
 	if m.mode == ModePCBackupRestore || m.mode == ModePCBackupUpload || m.sessionID == "" {
 		m.mu.Unlock()
-		return
+		return nil
 	}
 	cp := m.buildCheckpointLocked()
 	m.mu.Unlock()
-	_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
+	return m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
 }
 
 // InspectBackupInfo calls CloudService.GetBackupMsgInfo (CORE-0147) and parses
@@ -3486,7 +3493,7 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 		return m.failIdle(ErrTransferPipelineIncomplete)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	if err := m.beginTransferWorker(runCtx, cancel); err != nil {
+	if err := m.beginTransferWorker(runCtx, cancel, false); err != nil {
 		cancel()
 		return m.Snapshot(), err
 	}
@@ -3679,35 +3686,7 @@ func (m *PhoneTransferManager) RunPhoneTransfer(ctx context.Context, opts PhoneT
 
 	// Step 8: ACK completion ONLY AFTER local SQLite commit succeeded
 	m.transition(TransferAcking)
-	if err := m.sendCompletionACK(runCtx, mode, sessionID, pubPEM, opts.MediaSyncActions); err != nil {
-		// Preserve ImportedCommitted=true and enter TransferAckPending so retry
-		// can send ACK without re-importing or falsely marking completed.
-		m.mu.Lock()
-		if cancelErr := m.workerCancellationLocked(runCtx); cancelErr != nil {
-			m.mu.Unlock()
-			return m.abortWithError(ctx, cancelErr)
-		}
-		m.setStateLocked(TransferAckPending, TransferErrAckFailed, err.Error())
-		m.activeCancel = nil
-		cp := m.buildCheckpointLocked()
-		m.mu.Unlock()
-		_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
-		m.emitSnapshot()
-		return m.Snapshot(), &TransferError{Code: TransferErrAckFailed, Message: "local import committed; completion ACK failed", Err: errors.Join(ErrTransferAckFailed, err)}
-	}
-	m.mu.Lock()
-	if err := m.workerCancellationLocked(runCtx); err != nil {
-		m.mu.Unlock()
-		return m.abortWithError(ctx, err)
-	}
-	m.ackSent = true
-	m.setStateLocked(TransferCompleted, TransferErrNone, "")
-	m.activeCancel = nil
-	cp := m.buildCheckpointLocked()
-	m.mu.Unlock()
-	_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
-	m.emitSnapshot()
-	return m.Snapshot(), nil
+	return m.finishTransferACK(m.sendCompletionACK(runCtx, mode, sessionID, pubPEM, opts.MediaSyncActions))
 }
 
 // RetryPendingACK resends the completion ACK for an already-committed transfer
@@ -3717,7 +3696,7 @@ func (m *PhoneTransferManager) RetryPendingACK(ctx context.Context) (result Tran
 		return m.failIdle(ErrTransferPipelineIncomplete)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	if err := m.beginTransferWorker(runCtx, cancel); err != nil {
+	if err := m.beginTransferWorker(runCtx, cancel, true); err != nil {
 		cancel()
 		return m.Snapshot(), err
 	}
@@ -3747,31 +3726,45 @@ func (m *PhoneTransferManager) RetryPendingACK(ctx context.Context) (result Tran
 	m.mu.Unlock()
 	m.emitSnapshot()
 
-	if err := m.sendCompletionACK(runCtx, mode, sessionID, pubKey, nil); err != nil {
-		m.mu.Lock()
-		if cancelErr := m.workerCancellationLocked(runCtx); cancelErr != nil {
-			m.mu.Unlock()
-			return m.abortWithError(ctx, cancelErr)
-		}
-		m.setStateLocked(TransferAckPending, TransferErrAckFailed, err.Error())
-		cp := m.buildCheckpointLocked()
+	return m.finishTransferACK(m.sendCompletionACK(runCtx, mode, sessionID, pubKey, nil))
+}
+
+// Closing the desktop cancels the transport context. It cannot invalidate a
+// successful server reply or turn a lost reply into a second WS 591 with a
+// contradictory reason. Only Cancel owns an explicit user cancellation.
+func (m *PhoneTransferManager) finishTransferACK(ackErr error) (TransferSnapshot, error) {
+	m.mu.Lock()
+	if m.state == TransferCancelling || m.state == TransferCancelled {
+		s := m.snapshotLocked()
 		m.mu.Unlock()
-		_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
-		m.emitSnapshot()
-		return m.Snapshot(), &TransferError{Code: TransferErrAckFailed, Message: "retry ACK failed", Err: errors.Join(ErrTransferAckFailed, err)}
+		return s, ErrTransferCancelled
+	}
+	m.ackSent = ackErr == nil
+	m.activeCancel = nil
+	cp := m.buildCheckpointLocked()
+	cp.State, cp.LastErrorCode, cp.LastError = TransferCompleted, TransferErrNone, ""
+	if ackErr != nil {
+		cp.State, cp.LastErrorCode = TransferAckPending, TransferErrAckFailed
+		cp.LastError = transferFailureStep(ackErr.Error())
+		ackErr = &TransferError{Code: TransferErrAckFailed, Message: "local import committed; completion ACK failed", Err: errors.Join(ErrTransferAckFailed, ackErr)}
+	}
+	if record := summaryOfPhoneResult(cp); record != nil {
+		cp.PhoneResults[phoneResultSlot(cp.Mode)] = record
+	}
+	m.mu.Unlock()
+	// Retry the local write only. Repeating the session disposal would
+	// send a second ACK even though the first one was accepted.
+	if err := m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+		if err = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil && cp.AckSent {
+			cp.State, cp.LastErrorCode = TransferFailed, TransferErrResultNotSaved
+			ackErr = &TransferError{Code: TransferErrResultNotSaved, Message: "save acknowledged transfer result failed", Err: err}
+		}
 	}
 	m.mu.Lock()
-	if err := m.workerCancellationLocked(runCtx); err != nil {
-		m.mu.Unlock()
-		return m.abortWithError(ctx, err)
-	}
-	m.ackSent = true
-	m.setStateLocked(TransferCompleted, TransferErrNone, "")
-	cp := m.buildCheckpointLocked()
+	m.setStateLocked(cp.State, cp.LastErrorCode, cp.LastError)
 	m.mu.Unlock()
-	_ = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp)
 	m.emitSnapshot()
-	return m.Snapshot(), nil
+	return m.Snapshot(), ackErr
 }
 
 // Cancel explicitly cancels an in-flight transfer or backup upload, notifies the
@@ -3782,7 +3775,7 @@ func (m *PhoneTransferManager) Cancel(ctx context.Context, reason string) (resul
 		return TransferSnapshot{}, ErrTransferPipelineIncomplete
 	}
 	m.mu.Lock()
-	if m.cancelInProgress {
+	if m.cancelInProgress || m.workerActive && m.state == TransferAcking && m.activeCancel == nil {
 		snap := m.snapshotLocked()
 		m.mu.Unlock()
 		return snap, nil
@@ -3859,7 +3852,7 @@ func (m *PhoneTransferManager) Cancel(ctx context.Context, reason string) (resul
 		reason = "user_cancel"
 	}
 	m.setStateLocked(TransferCancelled, TransferErrCancelled, reason)
-	if serverErr != nil && mode == ModePhoneTransferV2 && sessionID != "" && !m.importedCommitted {
+	if serverErr != nil && mode == ModePhoneTransferV2 && sessionID != "" && !m.ackSent {
 		m.markDisposePendingLocked(SyncDisposeUserCancel)
 	}
 	cp := m.buildCheckpointLocked()
@@ -3901,7 +3894,7 @@ func (m *PhoneTransferManager) recoverSavedTransfer(parent context.Context) (*Tr
 		return nil, &TransferError{Code: TransferErrAccountMismatch, Message: "saved transfer checkpoint belongs to another account", Err: ErrTransferAccountMismatch}
 	}
 	interrupted := isActiveTransferState(cp.State) && !cp.ImportedCommitted && !cp.AckSent
-	if (interrupted || cp.DisposePending) && !cp.ImportedCommitted && !cp.AckSent && (cp.Mode == ModePhoneTransferV1 || cp.Mode == ModePhoneTransferV2) {
+	if (interrupted || cp.DisposePending) && !cp.needsCompletionACK() && !cp.AckSent && (cp.Mode == ModePhoneTransferV1 || cp.Mode == ModePhoneTransferV2) {
 		expired := staleV2Cleanup(cp, time.Now())
 		if expired {
 			cp.DisposePending = false
@@ -3941,11 +3934,9 @@ func (m *PhoneTransferManager) recoverSavedTransfer(parent context.Context) (*Tr
 		}
 		return &cp, nil
 	}
-	if cp.ImportedCommitted && !cp.AckSent {
+	if cp.needsCompletionACK() {
 		m.mu.Lock()
 		m.restoreTransferProgressLocked(cp)
-		m.importedCommitted = true
-		m.ackSent = false
 		m.setStateLocked(TransferAckPending, TransferErrAckFailed, "recovered uncommitted ACK after restart")
 		m.mu.Unlock()
 	}
@@ -3963,7 +3954,7 @@ func (m *PhoneTransferManager) RunPCBackupUpload(ctx context.Context, opts PCBac
 		return m.failIdle(ErrTransferPipelineIncomplete)
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	if err := m.beginTransferWorker(runCtx, cancel); err != nil {
+	if err := m.beginTransferWorker(runCtx, cancel, false); err != nil {
 		cancel()
 		return m.Snapshot(), err
 	}
@@ -5563,6 +5554,12 @@ func (m *PhoneTransferManager) resolveSessionKey(encryptedKey string) ([]byte, e
 }
 
 func (m *PhoneTransferManager) sendCompletionACK(ctx context.Context, mode TransferMode, sessionID, pubPEM string, mediaSyncActions []any) error {
+	m.mu.Lock()
+	stopped := m.workerCancellationLocked(ctx)
+	m.mu.Unlock()
+	if stopped != nil {
+		return stopped
+	}
 	switch mode {
 	case ModePhoneTransferV1:
 		m.traceCall("delete_mobile_snapshot")
@@ -5638,11 +5635,11 @@ func (m *PhoneTransferManager) buildCheckpointLocked() TransferCheckpoint {
 	return cp
 }
 
-func (m *PhoneTransferManager) transition(st TransferState) {
+func (m *PhoneTransferManager) transition(st TransferState) error {
 	m.mu.Lock()
 	if m.state == TransferCancelling || m.state == TransferCancelled {
 		m.mu.Unlock()
-		return
+		return ErrTransferCancelled
 	}
 	if st == TransferRequesting {
 		m.requestStarted = time.Now()
@@ -5655,17 +5652,18 @@ func (m *PhoneTransferManager) transition(st TransferState) {
 	m.mu.Unlock()
 	m.emitSnapshot()
 	if persist {
-		m.persistRuntimeCheckpoint()
+		return m.persistRuntimeCheckpoint()
 	}
+	return nil
 }
 
 // A terminal state can be observed before its worker has finished callbacks,
 // checkpoint writes and deferred cleanup. Keep ownership until the final defer
 // so neither an eager restart nor a cancelled competing start can mutate it.
-func (m *PhoneTransferManager) beginTransferWorker(ctx context.Context, cancel context.CancelFunc) error {
+func (m *PhoneTransferManager) beginTransferWorker(ctx context.Context, cancel context.CancelFunc, retryACK bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.recoveryPending || m.recoveryFailed || m.disposePending || m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) {
+	if m.recoveryPending || m.recoveryFailed || m.disposePending || m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) || (m.state == TransferAckPending && !retryACK) {
 		return &TransferError{Code: TransferErrAlreadyRunning, Message: "transfer worker is still active", Err: ErrTransferAlreadyRunning}
 	}
 	gen, reserved := ctx.Value(transferStartGenerationKey{}).(uint64)
@@ -5727,6 +5725,11 @@ func (m *PhoneTransferManager) abortWithError(ctx context.Context, err error) (T
 	sessionID := m.sessionID
 	pubKey := m.pubKeyEncoded
 	alreadyCancelled := m.state == TransferCancelled || m.state == TransferCancelling
+	if !alreadyCancelled && m.importedCommitted && !m.ackSent && mode == ModePhoneTransferV2 &&
+		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		m.mu.Unlock()
+		return m.finishTransferACK(err)
+	}
 	m.activeCancel = nil
 	if !alreadyCancelled {
 		if code == TransferErrCancelled || errors.Is(err, context.Canceled) {

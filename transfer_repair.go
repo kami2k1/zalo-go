@@ -51,7 +51,8 @@ func (z *zaloTransferAPI) legacyPhoneBindings(ctx context.Context, a *archive, k
 	if a == nil || z == nil || z.c == nil || z.c.SelfID() != a.owner || a.owner == "" {
 		return nil, ErrTransferAccountMismatch
 	}
-	var direct, group []string
+	var direct []string
+	hasGroups := false
 	for _, id := range keys {
 		if len(id) < 2 {
 			continue
@@ -59,18 +60,19 @@ func (z *zaloTransferAPI) legacyPhoneBindings(ctx context.Context, a *archive, k
 		if id[0] == 'u' {
 			direct = append(direct, id.String()[1:])
 		} else if id[0] == 'g' {
-			group = append(group, id.String()[1:])
+			hasGroups = true
 		}
 	}
 	users, err := z.ResolveGlobalUserIDs(ctx, direct)
 	var groups map[string]model.ID
 	var hidden hiddenSnapshot
-	if len(group) > 0 {
+	if hasGroups {
 		var e error
 		if e = a.readSetting(hiddenKey, &hidden); e == nil {
-			groups, e = z.ResolveGlobalGroupIDs(ctx, group)
+			groups, e = z.globalGroupDirectory(ctx)
 		}
 		if e != nil {
+			groups = nil // a partial directory cannot rule out a collision
 			err = errors.Join(err, e)
 		}
 	}
@@ -94,6 +96,12 @@ func (z *zaloTransferAPI) legacyPhoneBindings(ctx context.Context, a *archive, k
 		case 'g':
 			to = groups[raw]
 			if !validID(to) || left[to] || hidden.Threads[to] {
+				continue
+			}
+			// Old clients could strip one literal g each at request,
+			// partition parsing and archive insertion. A competing full
+			// ID vetoes a repair, never supplies a guessed destination.
+			if groups["g"+raw] != "" || groups["gg"+raw] != "" || groups["ggg"+raw] != "" {
 				continue
 			}
 		}

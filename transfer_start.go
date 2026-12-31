@@ -18,7 +18,7 @@ func (m *PhoneTransferManager) reserveTransferStart(parent context.Context, mode
 	}
 	ctx, cancel := context.WithCancel(parent)
 	m.mu.Lock()
-	if m.recoveryPending || m.recoveryFailed || m.disposePending || m.uiStartPending || m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) {
+	if m.recoveryPending || m.recoveryFailed || m.disposePending || m.uiStartPending || m.workerActive || m.cancelInProgress || m.state == TransferAckPending || isActiveTransferState(m.state) {
 		m.mu.Unlock()
 		cancel()
 		return nil, 0, false

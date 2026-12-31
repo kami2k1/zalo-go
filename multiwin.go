@@ -160,6 +160,7 @@ var (
 	// SDL can re-enter the main hit-test callback while a child owns W/H and dpiScale.
 	mainHitWidth, mainHitHeight int
 	mainHitDPI                  float64
+	mainHitForward              rect
 
 	// Singleton secondary OS windows for Photo Viewer ("Zalo Photo"), Call ("Zalo Call"),
 	// and Incoming Call ("ZCalleeWindow").
@@ -591,6 +592,17 @@ func (sub *sdlSubWindow) setTitle(title string) {
 	}
 }
 
+func (sub *sdlSubWindow) applyLogicalSize(w, h int) bool {
+	changed := sub.w != w || sub.h != h
+	sub.w, sub.h = w, h
+	// Caption clicks can synchronously resize the native window while its
+	// renderer is bound. Do not write the previous size back on return.
+	if activePaintSub == sub {
+		W, H = w, h
+	}
+	return changed
+}
+
 func (sub *sdlSubWindow) syncSize() bool {
 	if sub == nil || sub.win == 0 || api.GetWindowSize == nil {
 		return false
@@ -602,9 +614,7 @@ func (sub *sdlSubWindow) syncSize() bool {
 			lw := int(math.Ceil(float64(rw) / s))
 			lh := int(math.Ceil(float64(rh) / s))
 			if lw > 0 && lh > 0 {
-				changed := sub.w != lw || sub.h != lh
-				sub.w, sub.h = lw, lh
-				return changed
+				return sub.applyLogicalSize(lw, lh)
 			}
 		}
 	}
@@ -617,9 +627,7 @@ func (sub *sdlSubWindow) syncSize() bool {
 	if lw <= 0 || lh <= 0 {
 		return false
 	}
-	changed := sub.w != lw || sub.h != lh
-	sub.w, sub.h = lw, lh
-	return changed
+	return sub.applyLogicalSize(lw, lh)
 }
 
 func (sub *sdlSubWindow) syncDPI() bool {
@@ -746,6 +754,7 @@ func withRenderTarget(sub *sdlSubWindow, fn func()) {
 		mainRendererRef = renderer
 		mainWinRef = win
 		mainHitWidth, mainHitHeight, mainHitDPI = W, H, dpiScale
+		mainHitForward = forwardCaptionOverlap(sheet, W, H)
 	} else {
 		// Flush outer sub-window live state before nesting into a different sub-window.
 		outer := activePaintSub
@@ -1333,6 +1342,19 @@ func handleSubWindowEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		return false
 	}
 	evType := binary.LittleEndian.Uint32(ev[:4])
+	// Ignore stale input but allow a click to activate a visible viewer.
+	if sub.kind == subWinPhoto {
+		switch evType {
+		case 0x300, 0x302, 0x303:
+			if !sub.focused || sub.hidden || sub.minimized || sub.hiddenByLock {
+				return false
+			}
+		case 0x400, 0x401, 0x403:
+			if sub.hidden || sub.minimized || sub.hiddenByLock {
+				return false
+			}
+		}
+	}
 	if evType == 0x403 && sub.kind != subWinChat {
 		mx, my, ticks, _ := sub.wheel.read(&ev, sub, sub.mouseX, sub.mouseY)
 		sub.mouseX, sub.mouseY = mx, my
@@ -1846,6 +1868,9 @@ func handlePhotoSubWindowEvent(sub *sdlSubWindow, ev [64]byte) bool {
 			changed = photoViewerMotion(lx, ly, leftHeld)
 		case 0x401: // SDL_MOUSEBUTTONDOWN
 			lx, ly := subWindowToLogicalPx(sub, val(20)), subWindowToLogicalPx(sub, val(24))
+			if lx < 0 || ly < 0 || lx >= sub.w || ly >= sub.h {
+				return
+			}
 			sub.mouseX, sub.mouseY = lx, ly
 			if sheet != nil {
 				sheet.entry.selecting = false
@@ -1861,7 +1886,7 @@ func handlePhotoSubWindowEvent(sub *sdlSubWindow, ev [64]byte) bool {
 				}
 				double := clicks >= 2
 				// Double-click on detached header drag area toggles OS Maximize/Restore.
-				if double && ly < viewerHeaderH && lx < W-132 && (viewer == nil || !viewer.videoFullscreen) && len(menuItems) == 0 && modalTitle == "" && sheet == nil {
+				if double && ly < viewerHeaderH && photoSubWindowHitTest(sub, lx, ly) == sdlHitTestDraggable && len(menuItems) == 0 && modalTitle == "" && sheet == nil {
 					sub.toggleMaximize()
 					changed = true
 					return

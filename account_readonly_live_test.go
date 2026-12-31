@@ -383,6 +383,10 @@ func TestLiveMyDocumentsReadOnly(t *testing.T) {
 		}
 		t.Log("checking isolated rehearsal")
 	}
+	if os.Getenv("LIVE_DOCS_IDENTITY_PROBE") == "1" {
+		checkDocumentIdentityReadOnly(t, c, a)
+		return
+	}
 	compareMyDocumentsHistory(t, c, a)
 	if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_WHEEL") == "1" {
 		checkDocumentWheelSDL(t, a, cloudOfMeThreadID(c), os.Getenv("LIVE_DOCS_WHEEL_VISIBLE") == "1")
@@ -514,12 +518,13 @@ func compareMyDocumentsHistory(t *testing.T, c *zalo.Client, a *archive) {
 	}
 	for b.more && !seen[b.next] && pages < maxPages && ctx.Err() == nil {
 		seen[b.next] = true
-		b, err = fetchCloudHistoryPage(ctx, c, id, b.next, nil)
+		next, err := fetchCloudHistoryPage(ctx, c, id, b.next, nil)
 		if err != nil {
 			f := classifyAuthError(err)
 			t.Errorf("My Documents older failed category=%s code=%d", f.Kind, f.ErrorCode)
 			break
 		}
+		b = next
 		pages++
 		for _, m := range b.messages {
 			older++

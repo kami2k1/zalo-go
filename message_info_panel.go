@@ -34,7 +34,7 @@ func (p *messageInfoPanel) current() (inbox.Row, bool) {
 func (p *messageInfoPanel) showPeers() bool {
 	row, ok := p.current()
 	return ok && !p.restricted && p.msg.Self && !p.snap.recalled && !p.snap.expired && !p.msg.Transient &&
-		!p.msg.DeletedForMe && validID(model.ID(p.msg.ID)) && !isCloudThreadSlot(selected) && canShowReceiptPeers(p.owner, row)
+		!p.msg.DeletedForMe && !p.msg.HasProvisionalID() && validID(model.ID(p.msg.ID)) && !isCloudThreadSlot(selected) && canShowReceiptPeers(p.owner, row)
 }
 
 func openMessageInfoPanel(row inbox.Row, m inbox.Message, snap messageInfoSnapshot) {
