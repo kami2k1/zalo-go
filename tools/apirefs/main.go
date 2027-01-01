@@ -20,6 +20,9 @@ import (
 )
 
 const core = "github.com/kami2k1/zalo-api"
+const implementation = core + "/client"
+
+func isCore(path string) bool { return path == core || path == implementation }
 
 type pkg struct {
 	Dir, ImportPath, Export string
@@ -46,7 +49,7 @@ func (g graph) sorted(key string) []string {
 // an app interface stay unclassified unless Go resolves them to the core.
 func method(obj types.Object) string {
 	fn, ok := obj.(*types.Func)
-	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != core {
+	if !ok || fn.Pkg() == nil || !isCore(fn.Pkg().Path()) {
 		return ""
 	}
 	recv := fn.Signature().Recv()
@@ -86,7 +89,7 @@ func interfaceSites(fs *token.FileSet, app *types.Package, info *types.Info, can
 		if !ok {
 			continue
 		}
-		services = append(services, types.NewPointer(obj.Type()))
+		services = append(services, types.NewPointer(types.Unalias(obj.Type())))
 	}
 	cache := map[*types.Interface][]types.Type{}
 	for selector, sel := range info.Selections {
@@ -106,10 +109,14 @@ func interfaceSites(fs *token.FileSet, app *types.Package, info *types.Info, can
 			obj, _, _ := types.LookupFieldOrMethod(svc, false, api, sel.Obj().Name())
 			if ref := method(obj); ref != "" {
 				pos := fs.PositionFor(selector.Sel.Pos(), false)
-				candidates.add(ref, fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line))
+				candidates.add(ref, desktopRef(pos))
 			}
 		}
 	}
+}
+
+func desktopRef(pos token.Position) string {
+	return fmt.Sprintf("internal/desktop/%s:%d", filepath.Base(pos.Filename), pos.Line)
 }
 
 func analyze(p pkg, exports map[string]string, direct, edges, candidates graph) error {
@@ -130,12 +137,12 @@ func analyze(p pkg, exports map[string]string, direct, edges, candidates graph) 
 	if err != nil {
 		return err
 	}
-	if p.ImportPath != core {
+	if !isCore(p.ImportPath) {
 		interfaceSites(fs, checked, &info, candidates)
 		for id, obj := range info.Uses {
 			if ref := method(obj); ref != "" {
 				pos := fs.PositionFor(id.Pos(), false)
-				direct.add(ref, fmt.Sprintf("%s:%d", filepath.Base(pos.Filename), pos.Line))
+				direct.add(ref, desktopRef(pos))
 			}
 		}
 		return nil
@@ -193,7 +200,7 @@ func index(direct, edges graph) map[string]references {
 }
 
 func run() error {
-	cmd := exec.Command("go", "list", "-export", "-deps", "-json=Dir,ImportPath,GoFiles,Export", ".")
+	cmd := exec.Command("go", "list", "-export", "-deps", "-json=Dir,ImportPath,GoFiles,Export", "./internal/desktop")
 	cmd.Stderr = os.Stderr
 	raw, err := cmd.Output()
 	if err != nil {
@@ -211,9 +218,13 @@ func run() error {
 		}
 		exports[p.ImportPath] = p.Export
 		switch p.ImportPath {
-		case core:
+		case implementation:
 			api = p
-		case "zalo-go":
+		case core:
+			if api.Dir == "" {
+				api = p
+			}
+		case "zalo-go/internal/desktop":
 			app = p
 		}
 	}

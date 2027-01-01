@@ -99,7 +99,7 @@ out_bytes = (
     + meta_gz
     + struct.pack("<I4s", len(meta_gz), b"ZEM1")
 )
-(root / "assets/emoji.pack").write_bytes(out_bytes)
+(root / "internal/resources/assets/emoji.pack").write_bytes(out_bytes)
 print(
     f"{len(keys)} codes, {len(offsets)} 32x32 PNGs, "
     f"{len(curated_order)} curated ({SECTION_OFFSETS[1]} Zalo), "

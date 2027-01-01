@@ -86,15 +86,19 @@ try {
 
     Invoke-GoBuildStep run ./tools/icons
     if (!$SkipTests) {
-        Invoke-GoBuildStep test -count=1 ./internal/...
+        $unitPackages = @(Invoke-GoBuildStep list ./internal/... ./tools/... | Where-Object { $_ -ne "zalo-go/internal/desktop" })
+        Invoke-GoBuildStep test -count=1 @unitPackages
         Invoke-GoBuildStep vet ./...
-        Invoke-GoBuildStep test -c -o dist/ui-check.exe .
+        Invoke-GoBuildStep test -c -o dist/ui-check.exe ./internal/desktop
         $oldTest, $oldAudio = $env:TEST_GPU, $env:SDL_AUDIODRIVER
         try {
             $env:TEST_GPU = "1"
             $env:SDL_AUDIODRIVER = "dummy"
-            & .\dist\ui-check.exe '-test.count=1' '-test.v=true' '-test.timeout=360s'
-            if ($LASTEXITCODE -ne 0) { throw "SDL tests failed" }
+            Push-Location -LiteralPath internal/desktop
+            try {
+                & ..\..\dist\ui-check.exe '-test.count=1' '-test.v=true' '-test.timeout=780s'
+                if ($LASTEXITCODE -ne 0) { throw "SDL tests failed" }
+            } finally { Pop-Location }
         } finally { $env:TEST_GPU, $env:SDL_AUDIODRIVER = $oldTest, $oldAudio }
     }
 

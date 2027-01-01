@@ -7,6 +7,8 @@
 
 [Đóng góp](CONTRIBUTING.md) · [Bản đồ JS ↔ Go](map.md) · [Đối chiếu JavaScript của Zalo PC](docs/PC-REFERENCE.md) · [Báo lỗi bảo mật](SECURITY.md) · [MIT](LICENSE)
 
+[Sơ đồ mã nguồn](docs/ARCHITECTURE.md)
+
 ## Bắt đầu từ mã nguồn
 
 Cần Go 1.27.1 trở lên và SDL2. Thử ngoại tuyến trước bằng chế độ `sample`.
@@ -15,7 +17,7 @@ Cần Go 1.27.1 trở lên và SDL2. Thử ngoại tuyến trước bằng chế
 git clone https://github.com/kami2k1/zalo-go.git
 cd zalo-go
 go mod download
-go test ./internal/...
+go test ./internal/inbox ./internal/storage ./internal/syncwire ./internal/photo ./internal/search
 go build -trimpath .
 ```
 
@@ -24,11 +26,11 @@ Trên Windows, chạy `.\build.ps1` bằng PowerShell với Python 3 để lấy
 Sau khi build trên Windows, biên dịch bộ kiểm thử giao diện vào cùng thư mục với `SDL2.dll`. Các bài dùng tài khoản thật cần bật riêng.
 
 ```powershell
-go test -count=1 ./internal/...
-go test -c -o dist/ui-check.exe .
+go test -count=1 ./internal/inbox ./internal/storage ./internal/syncwire ./internal/photo ./internal/search
+go test -c -o dist/ui-check.exe ./internal/desktop
 $env:TEST_GPU='1'
 $env:SDL_AUDIODRIVER='dummy'
-& .\dist\ui-check.exe -test.count=1 -test.timeout=780s
+& .\dist\ui-check.exe '-test.count=1' '-test.timeout=780s'
 ```
 
 Bản này dùng trực tiếp [bộ tài nguyên trong repo](docs/LOCAL-ASSETS.md), gồm logo, phông chữ, biểu tượng, ảnh mẫu, emoji, âm báo và WASM cho đồng bộ V2. Không cần cài Zalo PC hay chép thêm tài nguyên để build. Trên Windows, `.\build.ps1` tạo cả biểu tượng EXE. Nếu tự chạy `go build`, chạy `go run ./tools/icons` trước để tạo tài nguyên Windows.

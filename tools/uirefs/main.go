@@ -137,7 +137,7 @@ func read(file string, raw any) ([]ref, error) {
 }
 
 func main() {
-	files, err := filepath.Glob("*.go")
+	files, err := filepath.Glob("internal/desktop/*.go")
 	if err != nil || len(files) == 0 {
 		fmt.Fprintln(os.Stderr, "run from the app root")
 		os.Exit(1)
@@ -147,7 +147,7 @@ func main() {
 		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
-		items, err := read(file, nil)
+		items, err := read(filepath.ToSlash(file), nil)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

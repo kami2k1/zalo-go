@@ -2,29 +2,29 @@
 
 ## Lượt rà ngày 31/12/2026
 
-- [Trình xem ảnh](../photo_viewer_identity_test.go) vẫn chọn đúng mục khi URL của album thay đổi và khi hai tin dùng cùng ảnh thu nhỏ. Kiểm tra màu pixel sau khi chuyển nhanh giữa hai ảnh có vùng trong suốt, dọn texture theo thứ tự, dùng lại ảnh HD đang tải hoặc đã có.
-- [Bản xem trước](../photo_square_tile_test.go) vẽ nguồn hiện có trong lúc tải phiên bản rõ hơn. [Kiểm tra thư viện](../library_thread_test.go) không lấy nhầm ảnh của nhóm khác trong cùng kết quả.
-- [Ảnh đang xử lý](../photo_processing_test.go) chỉ thử lại trong cửa sổ thời gian được phép và khi ảnh còn trên màn hình. [Cấu hình tài khoản](../photo_processing_config_test.go) có thể thay đổi thời hạn, khoảng chờ và số lần thử. Nguồn cũ đã hết hạn vẫn có thể không xem được.
-- [Kiểm thử video cục bộ](../call_desktop_decode_test.go) dùng H.264 giả lập để kiểm tra cả hai mép khung chia sẻ và vạch rộng hai điểm ảnh. [Cửa sổ nhỏ](../call_video_frames_test.go) kiểm tra dải sáng với khung trắng, đen và ba màu cơ bản. Chưa đo chất lượng đầu nhận trên thiết bị khác.
+- [Trình xem ảnh](../internal/desktop/photo_viewer_identity_test.go) vẫn chọn đúng mục khi URL của album thay đổi và khi hai tin dùng cùng ảnh thu nhỏ. Kiểm tra màu pixel sau khi chuyển nhanh giữa hai ảnh có vùng trong suốt, dọn texture theo thứ tự, dùng lại ảnh HD đang tải hoặc đã có.
+- [Bản xem trước](../internal/desktop/photo_square_tile_test.go) vẽ nguồn hiện có trong lúc tải phiên bản rõ hơn. [Kiểm tra thư viện](../internal/desktop/library_thread_test.go) không lấy nhầm ảnh của nhóm khác trong cùng kết quả.
+- [Ảnh đang xử lý](../internal/desktop/photo_processing_test.go) chỉ thử lại trong cửa sổ thời gian được phép và khi ảnh còn trên màn hình. [Cấu hình tài khoản](../internal/desktop/photo_processing_config_test.go) có thể thay đổi thời hạn, khoảng chờ và số lần thử. Nguồn cũ đã hết hạn vẫn có thể không xem được.
+- [Kiểm thử video cục bộ](../internal/desktop/call_desktop_decode_test.go) dùng H.264 giả lập để kiểm tra cả hai mép khung chia sẻ và vạch rộng hai điểm ảnh. [Cửa sổ nhỏ](../internal/desktop/call_video_frames_test.go) kiểm tra dải sáng với khung trắng, đen và ba màu cơ bản. Chưa đo chất lượng đầu nhận trên thiết bị khác.
 
-- [Ảnh HD khi đã mở ảnh thường](../photo_viewer_refresh_hd_test.go) tái hiện đường dẫn HD hết hạn. Với máy chủ thử nghiệm, lần bấm HD tiếp theo phải nâng ảnh từ 80 lên 640 pixel và giữ mức phóng 275%. Trường hợp chỉ đổi thumbnail, sai mã, khác tác giả hoặc khác hội thoại không được dùng để đổi nguồn.
-- [Duy trì nguồn ảnh](../photo_source_continuity_test.go) kiểm tra khi trang tải lại thiếu một số biến thể, khi cùng ảnh nhận được địa chỉ mới và khi dữ liệu cũ đến sau sự kiện xóa.
-- [Cuộn My Documents](../document_view_duplicates_test.go) kiểm tra bản chính nằm ở trang kế tiếp, bản tạm ở rìa danh sách và hai tệp khác nhau có cùng mã thiết bị. Kiểm thử giữ cả bản gốc trong kho.
-- [Gợi ý sticker](../sticker_suggestion_recovery_test.go) kiểm tra thiếu dữ liệu chuyển động khi dùng bộ đệm từ khóa và tải lại ảnh xem trước. Dữ liệu thực tế phụ thuộc bộ sticker được máy chủ trả về.
+- [Ảnh HD khi đã mở ảnh thường](../internal/desktop/photo_viewer_refresh_hd_test.go) tái hiện đường dẫn HD hết hạn. Với máy chủ thử nghiệm, lần bấm HD tiếp theo phải nâng ảnh từ 80 lên 640 pixel và giữ mức phóng 275%. Trường hợp chỉ đổi thumbnail, sai mã, khác tác giả hoặc khác hội thoại không được dùng để đổi nguồn.
+- [Duy trì nguồn ảnh](../internal/desktop/photo_source_continuity_test.go) kiểm tra khi trang tải lại thiếu một số biến thể, khi cùng ảnh nhận được địa chỉ mới và khi dữ liệu cũ đến sau sự kiện xóa.
+- [Cuộn My Documents](../internal/desktop/document_view_duplicates_test.go) kiểm tra bản chính nằm ở trang kế tiếp, bản tạm ở rìa danh sách và hai tệp khác nhau có cùng mã thiết bị. Kiểm thử giữ cả bản gốc trong kho.
+- [Gợi ý sticker](../internal/desktop/sticker_suggestion_recovery_test.go) kiểm tra thiếu dữ liệu chuyển động khi dùng bộ đệm từ khóa và tải lại ảnh xem trước. Dữ liệu thực tế phụ thuộc bộ sticker được máy chủ trả về.
 
 ## Lượt rà ngày 30/12/2026
 
-- [Tin đơn và album](../internal/inbox/photo_sources_regression_test.go) giữ riêng nguồn thường, HD và gốc nếu máy chủ cung cấp đủ. [Kho ảnh](../library_refresh_test.go) cũng giữ nguồn gốc khi làm mới. Nguồn thiếu hoặc trùng không tạo thêm một mức ảnh.
-- [Ảnh xem trước khi chờ ảnh gốc](../photo_placeholder_test.go) kiểm tra từng khung hình trong chat và kho ảnh. Nếu các nguồn đầu đã lỗi nhưng ảnh gốc còn đang tải, ô ảnh vẫn giữ bản xem trước. Khi tất cả nguồn đã lỗi, ứng dụng hiện trạng thái lỗi để thử lại.
+- [Tin đơn và album](../internal/inbox/photo_sources_regression_test.go) giữ riêng nguồn thường, HD và gốc nếu máy chủ cung cấp đủ. [Kho ảnh](../internal/desktop/library_refresh_test.go) cũng giữ nguồn gốc khi làm mới. Nguồn thiếu hoặc trùng không tạo thêm một mức ảnh.
+- [Ảnh xem trước khi chờ ảnh gốc](../internal/desktop/photo_placeholder_test.go) kiểm tra từng khung hình trong chat và kho ảnh. Nếu các nguồn đầu đã lỗi nhưng ảnh gốc còn đang tải, ô ảnh vẫn giữ bản xem trước. Khi tất cả nguồn đã lỗi, ứng dụng hiện trạng thái lỗi để thử lại.
 
-- [Mở, xoay và thử lại ảnh](../photo_viewer_parity_test.go) kiểm tra ảnh nhỏ giữ đúng kích thước ban đầu. Ảnh thu nhỏ lưu trong ô chat không được dùng để che lỗi tải ảnh lớn. Nhấp vào biểu tượng lỗi để thử lại khi nguồn chưa hết hạn.
-- [Dải ảnh quanh tin đang mở](../photo_neighbors_test.go) dùng hội thoại gốc sau khi đổi chat. Việc quét chạy ở nền theo hai hướng và có giới hạn thời gian 2,5 giây. Đã thử khoảng cách hơn 540 tin chữ, nhiều ảnh cùng mili giây và ảnh bị xóa khi đang xem. Xóa riêng chuyển sang ảnh kế tiếp còn xem được hoặc ảnh trước nếu đã ở cuối. Thu hồi và hết hạn đóng ảnh. Chưa bảo đảm tìm đủ mọi ảnh trên ổ chậm.
-- [Nhận dạng chữ](../photo_ocr_test.go) phụ thuộc cờ tài khoản và bộ nhận dạng sẵn có trên máy. Thử Windows.Media.Ocr với ảnh mẫu, kiểm tra vùng chọn từ khi xoay ảnh, đổi ảnh trong khi đang quét và thu hồi quyền xem. Có thể dùng Tesseract cục bộ. Chất lượng phụ thuộc bộ nhận dạng và dữ liệu ngôn ngữ đã cài.
-- [Kho ảnh và bảng thông tin](../library_paging_test.go) dùng mốc riêng cho máy chủ và dữ liệu cục bộ. Bộ lọc người gửi dựa vào mã tài khoản. Kiểm tra tính liên tục qua ba trang có cùng thời điểm, trang đầu toàn ảnh ẩn và trường hợp người gửi chỉ xuất hiện ở trang sau.
+- [Mở, xoay và thử lại ảnh](../internal/desktop/photo_viewer_parity_test.go) kiểm tra ảnh nhỏ giữ đúng kích thước ban đầu. Ảnh thu nhỏ lưu trong ô chat không được dùng để che lỗi tải ảnh lớn. Nhấp vào biểu tượng lỗi để thử lại khi nguồn chưa hết hạn.
+- [Dải ảnh quanh tin đang mở](../internal/desktop/photo_neighbors_test.go) dùng hội thoại gốc sau khi đổi chat. Việc quét chạy ở nền theo hai hướng và có giới hạn thời gian 2,5 giây. Đã thử khoảng cách hơn 540 tin chữ, nhiều ảnh cùng mili giây và ảnh bị xóa khi đang xem. Xóa riêng chuyển sang ảnh kế tiếp còn xem được hoặc ảnh trước nếu đã ở cuối. Thu hồi và hết hạn đóng ảnh. Chưa bảo đảm tìm đủ mọi ảnh trên ổ chậm.
+- [Nhận dạng chữ](../internal/desktop/photo_ocr_test.go) phụ thuộc cờ tài khoản và bộ nhận dạng sẵn có trên máy. Thử Windows.Media.Ocr với ảnh mẫu, kiểm tra vùng chọn từ khi xoay ảnh, đổi ảnh trong khi đang quét và thu hồi quyền xem. Có thể dùng Tesseract cục bộ. Chất lượng phụ thuộc bộ nhận dạng và dữ liệu ngôn ngữ đã cài.
+- [Kho ảnh và bảng thông tin](../internal/desktop/library_paging_test.go) dùng mốc riêng cho máy chủ và dữ liệu cục bộ. Bộ lọc người gửi dựa vào mã tài khoản. Kiểm tra tính liên tục qua ba trang có cùng thời điểm, trang đầu toàn ảnh ẩn và trường hợp người gửi chỉ xuất hiện ở trang sau.
 
 - Ảnh đã được người dùng lưu có thể hiển thị sau khi mở lại ứng dụng. Chỉ mục gắn với tài khoản, hội thoại, mã tin và thời điểm. Chương trình kiểm tra quyền hiển thị tin, nhận dạng tệp và nội dung trước khi dùng lại. Không quét thư mục ảnh của người dùng.
 - Ô ảnh và cửa sổ xem thử cả nguồn gốc trước khi chỉ còn ảnh thu nhỏ. Nếu máy chủ trả về 404 hoặc lỗi tạm thời, người dùng có thể thử lại. Chỉ hiện hết hạn khi các nguồn khả dụng đều báo 410.
-- [Test khôi phục và thao tác trên SDL](../photo_timeline_failure_test.go) kiểm tra ba ảnh đã lưu khi mở lại với 0 yêu cầu mạng. [Test chỉ mục](../photo_saved_index_test.go) kiểm tra ảnh bị thay thế, sai tài khoản và tin đã thu hồi. Kết quả với ảnh mẫu không bảo đảm nguồn ảnh cũ trên máy chủ còn truy cập được.
+- [Test khôi phục và thao tác trên SDL](../internal/desktop/photo_timeline_failure_test.go) kiểm tra ba ảnh đã lưu khi mở lại với 0 yêu cầu mạng. [Test chỉ mục](../internal/desktop/photo_saved_index_test.go) kiểm tra ảnh bị thay thế, sai tài khoản và tin đã thu hồi. Kết quả với ảnh mẫu không bảo đảm nguồn ảnh cũ trên máy chủ còn truy cập được.
 
 ## Kiểm tra trước đó
 
@@ -69,7 +69,7 @@ $env:GOWORK = 'off'
 $env:CGO_ENABLED = '0'
 $env:TEST_GPU = '1'
 $env:SDL_AUDIODRIVER = 'dummy'
-go test -c -o dist/ui-check.exe .
+go test -c -o dist/ui-check.exe ./internal/desktop
 & .\dist\ui-check.exe '-test.run=^Test(Photo|EmbeddedPhoto|SavedPhoto|Library|Album|Timeline|RightPanel|QuickMsg|F5)' '-test.v' '-test.count=1'
 ```
 

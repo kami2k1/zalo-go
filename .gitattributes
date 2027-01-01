@@ -1,6 +1,6 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
-assets/** binary
+internal/resources/assets/** binary
 tools/app.ico binary
 *.png binary
 *.jpg binary

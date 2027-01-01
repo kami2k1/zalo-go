@@ -24,7 +24,8 @@ APP = Path(__file__).resolve().parents[1]
 
 
 def functions(root: Path):
-    for f in sorted(root.glob("*.go")):
+    source = root / "client" if (root / "client/client.go").is_file() else root
+    for f in sorted(source.glob("*.go")):
         if f.name.endswith("_test.go"):
             continue
         lines = f.read_text(encoding="utf-8").splitlines()
@@ -34,7 +35,7 @@ def functions(root: Path):
                 match = RECEIVER.match(line)
                 method = (match[1].removesuffix("Service") + "." + match[2]) if match else ""
             if not line.lstrip().startswith("//"):
-                yield f.name, lines, i, method
+                yield f.relative_to(root).as_posix(), lines, i, method
 
 
 def go_calls(core):
@@ -58,7 +59,7 @@ def go_calls(core):
             verb = "GET"
         elif re.search(r"\b(?:SessionPost\w*|post|PostPlainForm|MethodPost)\b", line):
             verb = "POST"
-        elif filename in ("service_file.go", "conversation_delete.go") and "path" in line:
+        elif Path(filename).name in ("service_file.go", "conversation_delete.go") and "path" in line:
             verb = "POST"
         cmd = re.search(r'"/api/[\w./-]+",\s*(\d+)\b', line)
         if not cmd and i + 1 < len(lines) and "path " in line:

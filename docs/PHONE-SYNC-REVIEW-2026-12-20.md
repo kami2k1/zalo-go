@@ -24,7 +24,7 @@ Quy tắc xác minh được:
 - Mặc định upstream: V2 global tắt, Settings/Auto source bật; V1 `offFeature=false`, các source gate nói trên bật, nhưng không có giá trị mặc định bật global V1. Thiếu global flag phải được phân biệt với server trả về `false`.
 - Remote-config V2 đọc `setttings.features` trước `settings.features` — cách viết ba chữ `t` là có thật. Legacy còn hỗ trợ `settings.cross_setting`.
 
-Mã hiện tại: [phone_sync_mode.go](../phone_sync_mode.go), `configuredPhoneTransferMode`/`ResolvePhoneTransferMode`; core [phone_sync_config.go](https://github.com/kami2k1/zalo-api/blob/main/phone_sync_config.go), dòng 19, 36, 56. Settings gọi source riêng tại [settings_modal.go](../settings_modal.go), khoảng dòng 2766. Upstream Settings: pretty dòng 351783–351840; nguồn config: dòng 35099–35117, 334824–334829, 579222–579241. Các gate controller nằm trong block `isEnableBySrc` và `Yhe.isFeatureEnabledBySyncSource` của `main-startup.e7df64fe0566d4b30368.js:1`.
+Mã hiện tại: [phone_sync_mode.go](../internal/desktop/phone_sync_mode.go), `configuredPhoneTransferMode`/`ResolvePhoneTransferMode`; core [phone_sync_config.go](https://github.com/kami2k1/zalo-api/blob/main/client/phone_sync_config.go), dòng 19, 36, 56. Settings gọi source riêng tại [settings_modal.go](../internal/desktop/settings_modal.go), khoảng dòng 2766. Upstream Settings: pretty dòng 351783–351840; nguồn config: dòng 35099–35117, 334824–334829, 579222–579241. Các gate controller nằm trong block `isEnableBySrc` và `Yhe.isFeatureEnabledBySyncSource` của `main-startup.e7df64fe0566d4b30368.js:1`.
 
 Probe chỉ đọc do parent thực hiện đã thấy cả hai global flag có mặt: legacy bật, offFeature tắt, Manual/FirstLogin bật; V2 bật, Settings/Auto bật; cả hai trường `EnabledSet=true`. Đây là kết quả tại thời điểm probe, không phải mặc định cố định cho mọi phiên.
 
@@ -38,7 +38,7 @@ Probe chỉ đọc do parent thực hiện đã thấy cả hai global flag có 
 - Wire `syncType=0` và `ussidx` bắt đầu từ 0 khớp upstream. Chỉ số tăng ở các request tiếp theo.
 - Adapter bỏ lớp `data` đầu vào, core bọc lại đúng một lần; `requestSocketSub` thêm `reqId` cùng cấp với `data`. Đường này không dùng HTTP request-sync cũ.
 
-Bằng chứng Go: [phone_transfer.go](../phone_transfer.go), `RequestTransferSyncV2` khoảng dòng 1247 và `requestSyncV2Session` khoảng dòng 4539; [service_cloud.go](https://github.com/kami2k1/zalo-api/blob/main/service_cloud.go), dòng 779, 822, 903; [socket_requests.go](https://github.com/kami2k1/zalo-api/blob/main/socket_requests.go), dòng 181–225. Upstream: pretty dòng 711031–711042; `shared-worker.f32c58b63b6f4273a8a4.js:1`, các block `requestSync`, `nextIndex`, `createConversationDatabase`/`createMessageDatabase`; `main-startup...js:1`, block `RequestSyncToServerHandler`.
+Bằng chứng Go: [phone_transfer.go](../internal/desktop/phone_transfer.go), `RequestTransferSyncV2` khoảng dòng 1247 và `requestSyncV2Session` khoảng dòng 4539; [service_cloud.go](https://github.com/kami2k1/zalo-api/blob/main/client/service_cloud.go), dòng 779, 822, 903; [socket_requests.go](https://github.com/kami2k1/zalo-api/blob/main/client/socket_requests.go), dòng 181–225. Upstream: pretty dòng 711031–711042; `shared-worker.f32c58b63b6f4273a8a4.js:1`, các block `requestSync`, `nextIndex`, `createConversationDatabase`/`createMessageDatabase`; `main-startup...js:1`, block `RequestSyncToServerHandler`.
 
 ## 3. Sau đăng nhập: còn thiếu tích hợp
 
@@ -47,19 +47,19 @@ Upstream lọc `transfer_msg/transfer_after_login` theo thiết bị, chọn s�
 - V1 giữ hint tạm thời, vào `run.auto_backup`, chờ tín hiệu thiếu tin hoặc timeout kiểm tra; có thể bỏ lượt chuyển khi xác định không thiếu tin. Khi cần mới gọi request chuyển từ điện thoại.
 - V2 giữ hint và chờ `MESSAGE_READY`/`MESSAGE_NOT_READY`. Đủ lịch sử thì bỏ qua; thiếu thì chờ migration hoàn tất nếu cần và khởi chạy Auto.
 
-Go hiện chưa hoàn chỉnh phần này: [phone_transfer.go](../phone_transfer.go), `HandleControlEvent` khoảng dòng 2745 chưa có nhánh xử lý hint này; `startBackgroundPhoneTransferFrom` khoảng dòng 2130 chỉ truyền mode vào options. Chưa tìm thấy dịch vụ readiness tổng hợp tương đương để quyết định nhận hoặc bỏ lượt chuyển. **Không tự khởi chạy mọi hint khi chưa có quyết định readiness.**
+Go hiện chưa hoàn chỉnh phần này: [phone_transfer.go](../internal/desktop/phone_transfer.go), `HandleControlEvent` khoảng dòng 2745 chưa có nhánh xử lý hint này; `startBackgroundPhoneTransferFrom` khoảng dòng 2130 chỉ truyền mode vào options. Chưa tìm thấy dịch vụ readiness tổng hợp tương đương để quyết định nhận hoặc bỏ lượt chuyển. **Không tự khởi chạy mọi hint khi chưa có quyết định readiness.**
 
 Bằng chứng upstream: pretty dòng 27834–27838, 299474, 577119–577124; các block `handleTransferAfterLoginCtrlEvents`, `validateTransferWhenLoginEvents`, `processTransferWhenLogin`, `checkAndTriggerAutoSync`, `triggerAutoSyncAfterMigrate` trong `main-startup...js:1`.
 
 ## 4. Tải preview khác với điện thoại đóng gói lịch sử
 
-[profiles.go](../profiles.go), dòng 255–269 gọi `GetLastMsgs` để cập nhật preview gần nhất; [sync.go](../sync.go), dòng 1812 và 2410 theo dõi kết quả lượt tải đó. Thành công chỉ chứng minh tải preview, không chứng minh lịch sử cá nhân/nhóm đã đủ hoặc điện thoại đã nhận yêu cầu đóng gói. Tương tự, [background_sync.go](../background_sync.go), `tickBackground` khoảng dòng 432 phản ánh tiến độ tải nhóm qua cloud, không phải readiness của phone sync.
+[profiles.go](../internal/desktop/profiles.go), dòng 255–269 gọi `GetLastMsgs` để cập nhật preview gần nhất; [sync.go](../internal/desktop/sync.go), dòng 1812 và 2410 theo dõi kết quả lượt tải đó. Thành công chỉ chứng minh tải preview, không chứng minh lịch sử cá nhân/nhóm đã đủ hoặc điện thoại đã nhận yêu cầu đóng gói. Tương tự, [background_sync.go](../internal/desktop/background_sync.go), `tickBackground` khoảng dòng 432 phản ánh tiến độ tải nhóm qua cloud, không phải readiness của phone sync.
 
 ## 5. Lỗi đã tái hiện và sửa
 
-- **Backup chặn yêu cầu điện thoại:** cả V1 và V2 chờ `GetBackupMsgInfo` trả về trước khi gửi yêu cầu. Bắt lỗi trả về là nonfatal vẫn không giúp khi API chưa trả về. Đã bỏ truy vấn này khỏi hai luồng phone sync; PC backup restore giữ nguyên. Test transport cố ý chặn API backup đã lỗi trước sửa, qua sau sửa: [phone_sync_bootstrap_test.go](../phone_sync_bootstrap_test.go).
-- **Sự kiện của lượt cũ tác động lượt mới:** kiểm tra danh tính rồi nhả khóa trước khi chọn queue tạo khoảng trống khi thay phiên. Đã kiểm tra và enqueue dưới cùng khóa, loại control sai phiên/thiết bị/trạng thái. Queue đầy trả lỗi rõ ràng cho đúng lượt: [sync_v1_controls_test.go](../sync_v1_controls_test.go).
-- **Mất refresh nhóm chưa mở:** reconnect/invalidation trong lúc `GetLastMsgs` đang chạy bị bỏ qua. Đã giữ tối đa một lượt chờ, tôn trọng cooldown 3 giây, không retry vô hạn do lỗi: [preview_refresh_reconnect_test.go](../preview_refresh_reconnect_test.go). Hai test đỏ trước sửa, xanh sau sửa; lặp 10 lần đều qua.
+- **Backup chặn yêu cầu điện thoại:** cả V1 và V2 chờ `GetBackupMsgInfo` trả về trước khi gửi yêu cầu. Bắt lỗi trả về là nonfatal vẫn không giúp khi API chưa trả về. Đã bỏ truy vấn này khỏi hai luồng phone sync; PC backup restore giữ nguyên. Test transport cố ý chặn API backup đã lỗi trước sửa, qua sau sửa: [phone_sync_bootstrap_test.go](../internal/desktop/phone_sync_bootstrap_test.go).
+- **Sự kiện của lượt cũ tác động lượt mới:** kiểm tra danh tính rồi nhả khóa trước khi chọn queue tạo khoảng trống khi thay phiên. Đã kiểm tra và enqueue dưới cùng khóa, loại control sai phiên/thiết bị/trạng thái. Queue đầy trả lỗi rõ ràng cho đúng lượt: [sync_v1_controls_test.go](../internal/desktop/sync_v1_controls_test.go).
+- **Mất refresh nhóm chưa mở:** reconnect/invalidation trong lúc `GetLastMsgs` đang chạy bị bỏ qua. Đã giữ tối đa một lượt chờ, tôn trọng cooldown 3 giây, không retry vô hạn do lỗi: [preview_refresh_reconnect_test.go](../internal/desktop/preview_refresh_reconnect_test.go). Hai test đỏ trước sửa, xanh sau sửa; lặp 10 lần đều qua.
 - **Bỏ sót OA và tên archive:** thêm `pageMsgs` vào preload; restore tên còn thiếu mà không ghi đè preview mới hơn. Không đồng nhất lỗi OA với lỗi nhóm thường.
 - **Trạng thái giao diện:** hiện pha và số gói/tin thực nhận, chặn bấm trùng, giữ tiến trình khi đóng sheet, giữ ACK chưa hoàn tất. Retry giữ nguồn gọi và chọn lại giao thức theo cấu hình. Không tạo phần trăm giả.
 

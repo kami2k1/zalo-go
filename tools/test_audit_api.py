@@ -90,5 +90,17 @@ class AuditTests(unittest.TestCase):
                              [("/api/demo/get", "GET", "13580", "service.go", 3, "Demo.Get")])
 
 
+    def test_client_implementation_uses_module_relative_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "client").mkdir()
+            (root / "client/client.go").touch()
+            (root / "client/service_file.go").write_text(
+                'func (s *FileService) Share() {\npath := "/api/demo/share"\n}\n', encoding="utf-8")
+            (root / "facade.go").write_text('var dummy = "/api/demo/alias"', encoding="utf-8")
+            self.assertEqual(list(audit.go_calls(root)),
+                             [("/api/demo/share", "POST", "", "client/service_file.go", 2, "File.Share")])
+
+
 if __name__ == "__main__":
     unittest.main()

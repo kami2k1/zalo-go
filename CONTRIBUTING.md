@@ -2,10 +2,12 @@
 
 Đây là dự án cộng đồng độc lập, không chính thức. Hãy đọc [cách báo lỗi bảo mật](SECURITY.md) nếu vấn đề có thể làm lộ dữ liệu.
 
+[Sơ đồ mã nguồn](docs/ARCHITECTURE.md)
+
 ## Chọn đúng repo
 
-- [zalo-api](https://github.com/kami2k1/zalo-api) xử lý kết nối, sự kiện, các dịch vụ và kiểu dữ liệu. Bắt đầu từ `client_events.go`, `event/`, `model/` hoặc `service_*.go`.
-- [zalo-go](https://github.com/kami2k1/zalo-go) xử lý giao diện SDL, kho cục bộ, đồng bộ và cuộc gọi. Bắt đầu từ `sync.go`, `offline_reload.go`, `internal/inbox/` hoặc `calls.go`.
+- [zalo-api](https://github.com/kami2k1/zalo-api) xử lý kết nối, sự kiện, các dịch vụ và kiểu dữ liệu. Bắt đầu từ `client/client_events.go`, `event/`, `model/` hoặc `client/service_*.go`.
+- [zalo-go](https://github.com/kami2k1/zalo-go) xử lý giao diện SDL, kho cục bộ, đồng bộ và cuộc gọi. Bắt đầu từ `internal/desktop/sync.go`, `internal/desktop/offline_reload.go`, `internal/inbox/` hoặc `internal/desktop/calls.go`.
 
 ## Chuẩn bị và kiểm thử
 
@@ -18,7 +20,7 @@ git remote add upstream https://github.com/kami2k1/zalo-go.git
 git switch -c fix/offline-reload
 go mod verify
 go vet ./...
-go test -count=1 -timeout=360s ./...
+go test -count=1 ./internal/inbox ./internal/storage ./internal/syncwire ./internal/photo ./internal/search
 go build -trimpath .
 ```
 
@@ -29,7 +31,7 @@ Muốn sửa đồng thời hai dự án, clone cả hai cạnh nhau rồi chạ
 ```sh
 go work init ./zalo-api ./zalo-go
 go -C zalo-go list -m github.com/kami2k1/zalo-api
-go -C zalo-go test ./internal/...
+go -C zalo-go test ./internal/inbox ./internal/storage ./internal/syncwire ./internal/photo ./internal/search
 ```
 
 Giữ `go.work` và `go.work.sum` trên máy. Khi gửi PR, thử lại với `GOWORK=off` để phát hiện phụ thuộc chỉ có trên máy. Nếu thay đổi cần bản core mới, hãy gửi PR core trước và ghi rõ phiên bản cần cập nhật trong PR ứng dụng. Xem [Go workspaces](https://go.dev/doc/tutorial/workspaces).

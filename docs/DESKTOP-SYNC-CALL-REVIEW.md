@@ -4,7 +4,7 @@
 
 ## Chuyển nguồn hình khi gọi
 
-Khi dừng chia sẻ, ứng dụng đọc lại trạng thái camera hiện tại. Nếu người dùng tắt camera trong lúc dừng bộ mã hóa, ứng dụng phải giữ camera tắt. Mỗi lần tắt hoặc thay nguồn hình làm mất hiệu lực các khung cũ còn chờ. Cả cuộc gọi riêng và nhóm đều kiểm tra nguồn trước khi gửi từng gói. Thử nghiệm [ở ứng dụng](../call_camera_privacy_test.go) và [ở core](https://github.com/kami2k1/zalo-api/blob/main/call_video_source_test.go) dùng nguồn giả lập và UDP nội bộ. Chưa kiểm tra với thiết bị thật ở đầu bên kia.
+Khi dừng chia sẻ, ứng dụng đọc lại trạng thái camera hiện tại. Nếu người dùng tắt camera trong lúc dừng bộ mã hóa, ứng dụng phải giữ camera tắt. Mỗi lần tắt hoặc thay nguồn hình làm mất hiệu lực các khung cũ còn chờ. Cả cuộc gọi riêng và nhóm đều kiểm tra nguồn trước khi gửi từng gói. Thử nghiệm [ở ứng dụng](../internal/desktop/call_camera_privacy_test.go) và [ở core](https://github.com/kami2k1/zalo-api/blob/main/client/call_video_source_test.go) dùng nguồn giả lập và UDP nội bộ. Chưa kiểm tra với thiết bị thật ở đầu bên kia.
 
 ## Tải bù khi mở lại và theo dõi đồng bộ
 
@@ -12,15 +12,15 @@ Khi dừng chia sẻ, ứng dụng đọc lại trạng thái camera hiện tạ
 
 Ba loại dữ liệu được xử lý riêng. `get-last-msgs` lấy thông tin mới theo mã tin của mỗi hội thoại. Trang lịch sử dùng `globalMsgId`. Xác nhận đã xem phải dựa trên dữ liệu người đọc hoặc trên tin đã thật sự hiện trong cửa sổ đang nhận thao tác. Mã tạm do nhập từ điện thoại không được dùng làm giới hạn đã đọc.
 
-- Mã trạng thái 4 trong lịch sử PC biểu thị trạng thái đọc trên thiết bị. Mã của giao thức điện thoại còn có bảng giá trị riêng. Bản nhập lại không tự biến tin gửi đi thành đã xem. Xem [kiểm thử trạng thái](../read_status_sources_test.go) và [kiểm thử khởi động lại](../receipt_restore_guard_test.go).
-- Tin đã được người dùng nhìn thấy có thể cần gửi lại xác nhận khi mất mạng. Hàng đợi lưu theo tài khoản, xét thời hạn và mã lỗi, kiểm tra lại quyền trước mỗi lần gửi. Đóng cửa sổ và đăng xuất được xử lý riêng. Xem [điều kiện thử lại](../seen_retry_guard_test.go).
-- V2 lưu riêng phần đã ghi vào kho và phần máy chủ đã xác nhận. Sau sự cố, ứng dụng chỉ gửi lại phần còn thiếu nếu mốc lưu đủ tin cậy. Nếu cả hai lần ghi trạng thái sau xác nhận cùng thất bại, lần mở lại vẫn có thể thấy mốc cũ. Xem [kiểm thử gián đoạn](../phone_transfer_restart_ack_test.go).
+- Mã trạng thái 4 trong lịch sử PC biểu thị trạng thái đọc trên thiết bị. Mã của giao thức điện thoại còn có bảng giá trị riêng. Bản nhập lại không tự biến tin gửi đi thành đã xem. Xem [kiểm thử trạng thái](../internal/desktop/read_status_sources_test.go) và [kiểm thử khởi động lại](../internal/desktop/receipt_restore_guard_test.go).
+- Tin đã được người dùng nhìn thấy có thể cần gửi lại xác nhận khi mất mạng. Hàng đợi lưu theo tài khoản, xét thời hạn và mã lỗi, kiểm tra lại quyền trước mỗi lần gửi. Đóng cửa sổ và đăng xuất được xử lý riêng. Xem [điều kiện thử lại](../internal/desktop/seen_retry_guard_test.go).
+- V2 lưu riêng phần đã ghi vào kho và phần máy chủ đã xác nhận. Sau sự cố, ứng dụng chỉ gửi lại phần còn thiếu nếu mốc lưu đủ tin cậy. Nếu cả hai lần ghi trạng thái sau xác nhận cùng thất bại, lần mở lại vẫn có thể thấy mốc cũ. Xem [kiểm thử gián đoạn](../internal/desktop/phone_transfer_restart_ack_test.go).
 
 ### Tin bị xóa và bản tạm trong My Documents
 
-Một dòng lệnh `chat.delete` có thể mang cùng mã thiết bị với tin đích. Nó không phải bằng chứng gửi thành công. [Bộ lọc hiển thị](../document_controls.go) đối chiếu từng phần tử lệnh với chính tài khoản, hội thoại, tác giả, mã tin và mã thiết bị. Không suy diễn từ nhãn chung của ảnh, tên tệp hay thời điểm gần nhau. Những hàng cũ bị lọc vẫn nằm trong kho.
+Một dòng lệnh `chat.delete` có thể mang cùng mã thiết bị với tin đích. Nó không phải bằng chứng gửi thành công. [Bộ lọc hiển thị](../internal/desktop/document_controls.go) đối chiếu từng phần tử lệnh với chính tài khoản, hội thoại, tác giả, mã tin và mã thiết bị. Không suy diễn từ nhãn chung của ảnh, tên tệp hay thời điểm gần nhau. Những hàng cũ bị lọc vẫn nằm trong kho.
 
-Để kiểm tra sai khác khi cuộn, [bài thử SDL](../document_scroll_test.go) yêu cầu mỗi bản chính phải xuất hiện theo cả hai chiều. Mỗi bản tạm được gộp phải khớp một bản chính đã vẽ. [Phép đối chiếu chỉ đọc](../document_identity_probe_test.go) đọc cả dòng thô và phân biệt từng loại lệnh, không cần gửi tin, xóa hội thoại hoặc phát xác nhận đã xem.
+Để kiểm tra sai khác khi cuộn, [bài thử SDL](../internal/desktop/document_scroll_test.go) yêu cầu mỗi bản chính phải xuất hiện theo cả hai chiều. Mỗi bản tạm được gộp phải khớp một bản chính đã vẽ. [Phép đối chiếu chỉ đọc](../internal/desktop/document_identity_probe_test.go) đọc cả dòng thô và phân biệt từng loại lệnh, không cần gửi tin, xóa hội thoại hoặc phát xác nhận đã xem.
 
 ### Lấy lại tin sau khi tắt ứng dụng
 
@@ -43,11 +43,11 @@ Một dòng lệnh `chat.delete` có thể mang cùng mã thiết bị với tin
 
 ### Nhóm V2 và đồng bộ chưa đầy đủ
 
-Ở bản PC 26.12.20, trình xử lý hội thoại trong `shared-worker` tra mã nhóm trước khi yêu cầu tin. Các lần tra bổ sung chỉ xét mã còn thiếu, chờ lần lượt 0,5 giây, 1,5 giây và 3 giây. Hai lần liên tiếp không tìm thêm được mã nào thì dừng. Bản Go [đối chiếu danh sách nhóm](../transfer_v2_groups.go) và cho phép làm mới danh sách cũ một lần nếu chưa có lần tải mới trong lượt đó. Lỗi tải danh sách ban đầu được báo riêng. Ứng dụng giữ nguyên phần mã sau `group/` và `oneone/`, kể cả khi mã bắt đầu bằng g hoặc u rồi đến chữ số.
+Ở bản PC 26.12.20, trình xử lý hội thoại trong `shared-worker` tra mã nhóm trước khi yêu cầu tin. Các lần tra bổ sung chỉ xét mã còn thiếu, chờ lần lượt 0,5 giây, 1,5 giây và 3 giây. Hai lần liên tiếp không tìm thêm được mã nào thì dừng. Bản Go [đối chiếu danh sách nhóm](../internal/desktop/transfer_v2_groups.go) và cho phép làm mới danh sách cũ một lần nếu chưa có lần tải mới trong lượt đó. Lỗi tải danh sách ban đầu được báo riêng. Ứng dụng giữ nguyên phần mã sau `group/` và `oneone/`, kể cả khi mã bắt đầu bằng g hoặc u rồi đến chữ số.
 
 Khi nhận xong nhưng chưa ghép được nhóm, ứng dụng báo **Đồng bộ chưa đầy đủ**. Trong chẩn đoán, `unmapped_groups` đếm nhóm bị bỏ qua trước khi yêu cầu tin và `unmapped_rows` đếm tin đã nhận nhưng chưa xác định được nhóm. Không thể suy ra số tin của nhóm chưa yêu cầu. Hai số này được ghi riêng trong kết quả của từng lượt mới, kể cả sau khi mở lại. Xác nhận cuối chỉ cho biết đã hoàn thành phiên truyền. Ứng dụng không tự gán lịch sử theo tên nhóm hoặc theo người gửi.
 
-Xem [kiểm thử hai giai đoạn, danh sách cũ và màn hình kết quả](../transfer_v2_groups_test.go) cùng [kiểm thử mã giống nhau và số tin đã thu hồi](../transfer_v2_identity_regression_test.go). Các ca này dùng dữ liệu mô phỏng. Kết quả lưu từ phiên bản cũ không có các bộ đếm mới.
+Xem [kiểm thử hai giai đoạn, danh sách cũ và màn hình kết quả](../internal/desktop/transfer_v2_groups_test.go) cùng [kiểm thử mã giống nhau và số tin đã thu hồi](../internal/desktop/transfer_v2_identity_regression_test.go). Các ca này dùng dữ liệu mô phỏng. Kết quả lưu từ phiên bản cũ không có các bộ đếm mới.
 
 ### Tiếp tục sau lỗi hoặc gián đoạn
 
@@ -61,7 +61,7 @@ Thay số tin mẫu bằng biến `ZALOGO_STRESS_PHONE_COUNT` trong khoảng 100
 
 ### Kiểm tra lại đường nhập V2 ngày 01/01/2027
 
-[Bài thử tải](../transfer_responsiveness_test.go) đi qua bước tạo, đọc và kiểm tra bản tin V2, gồm cả tin chưa có mã máy chủ. Trên Windows với SDL phần mềm và `GOMAXPROCS=4`, mỗi lượt ghi 1.527.008 tin mẫu trong 60 nhóm và nhận thêm 1.024 tin. Sau khi mở lại, cả hai kho có đủ 1.528.032 hàng, gồm 1.531 tin dùng mã tạm.
+[Bài thử tải](../internal/desktop/transfer_responsiveness_test.go) đi qua bước tạo, đọc và kiểm tra bản tin V2, gồm cả tin chưa có mã máy chủ. Trên Windows với SDL phần mềm và `GOMAXPROCS=4`, mỗi lượt ghi 1.527.008 tin mẫu trong 60 nhóm và nhận thêm 1.024 tin. Sau khi mở lại, cả hai kho có đủ 1.528.032 hàng, gồm 1.531 tin dùng mã tạm.
 
 | Cùng bộ dữ liệu | Toàn lượt | Số mẫu giao diện | 95% mẫu hoàn tất trong | Lần vẽ chậm nhất |
 | --- | ---: | ---: | ---: | ---: |
@@ -93,7 +93,7 @@ Trong lần chạy chung với bộ kiểm thử toàn ứng dụng, có một m
 
 ### Nội dung trích dẫn tự xóa
 
-Tin trả lời có thể còn tồn tại sau khi tin được trích dẫn hết hạn. Khi nhập mới, [V1](../transfer_v1_quote_expiry_test.go) và [V2](../sync_v2_quote_expiry_test.go) giữ tin trả lời nhưng bỏ nội dung trích dẫn có thời hạn riêng. Kho hiện tại chưa có lịch xóa riêng từng trích dẫn như bản PC. Trong khoảng trước khi hết hạn, bản Go vì thế có thể hiển thị ít thông tin hơn. Thay đổi áp dụng cho các lượt nhập mới, không sửa lại lịch sử đã lưu trước đó.
+Tin trả lời có thể còn tồn tại sau khi tin được trích dẫn hết hạn. Khi nhập mới, [V1](../internal/desktop/transfer_v1_quote_expiry_test.go) và [V2](../internal/desktop/sync_v2_quote_expiry_test.go) giữ tin trả lời nhưng bỏ nội dung trích dẫn có thời hạn riêng. Kho hiện tại chưa có lịch xóa riêng từng trích dẫn như bản PC. Trong khoảng trước khi hết hạn, bản Go vì thế có thể hiển thị ít thông tin hơn. Thay đổi áp dụng cho các lượt nhập mới, không sửa lại lịch sử đã lưu trước đó.
 
 ## Đọc trạng thái đồng bộ điện thoại
 
@@ -110,9 +110,9 @@ Mục **Lần đồng bộ gần nhất** hoặc **Lần trước** lưu riêng 
 
 **Sao chép chẩn đoán** lấy tối đa 24 sự kiện gần nhất trong bộ nhớ, kèm thời điểm, lệnh, mã số, giới hạn chờ nếu có và bộ đếm. Báo cáo bỏ qua nội dung tin, tên thiết bị, ID tài khoản, mã phiên, khóa, URL và nội dung lỗi thô. Nút này chỉ chép vào clipboard. Ứng dụng không tự gửi báo cáo.
 
-V1 đọc JSON, SQLite và, trên Windows x64, container `$zdb/ZDB4` khi đã cài sẵn bộ đọc tương thích của Zalo PC 26.12.20 hoặc 26.12.10 và Node.js 24.21.0 x64. Hai thành phần này không được đóng gói theo ứng dụng. Chương trình kiểm tra chữ ký và SHA-256 theo [danh sách phiên bản](../transfer_v1_host_windows.go), chạy bộ đọc trong tiến trình phụ và dọn dữ liệu tạm trước khi xác nhận hoàn tất. Thiếu thành phần tương thích thì ứng dụng báo ở bước mở gói. Có thể chọn V2 nếu tài khoản cho phép.
+V1 đọc JSON, SQLite và, trên Windows x64, container `$zdb/ZDB4` khi đã cài sẵn bộ đọc tương thích của Zalo PC 26.12.20 hoặc 26.12.10 và Node.js 24.21.0 x64. Hai thành phần này không được đóng gói theo ứng dụng. Chương trình kiểm tra chữ ký và SHA-256 theo [danh sách phiên bản](../internal/desktop/transfer_v1_host_windows.go), chạy bộ đọc trong tiến trình phụ và dọn dữ liệu tạm trước khi xác nhận hoàn tất. Thiếu thành phần tương thích thì ứng dụng báo ở bước mở gói. Có thể chọn V2 nếu tài khoản cho phép.
 
-Đường nhập V1 dùng lệnh 12390 để chuyển hai danh sách mã tài khoản và mã nhóm, kiểm tra độ dài kết quả và đối chiếu thành viên nhóm. Xem [mã ánh xạ](../transfer_v1_identity.go) và [test nhập dữ liệu](../transfer_v1_import_test.go). Đã chạy test dữ liệu mẫu và kiểm tra bộ đọc cài sẵn với tệp thử. Vẫn cần một lượt V1 mới từ điện thoại để xác nhận toàn bộ quá trình với gói thật.
+Đường nhập V1 dùng lệnh 12390 để chuyển hai danh sách mã tài khoản và mã nhóm, kiểm tra độ dài kết quả và đối chiếu thành viên nhóm. Xem [mã ánh xạ](../internal/desktop/transfer_v1_identity.go) và [test nhập dữ liệu](../internal/desktop/transfer_v1_import_test.go). Đã chạy test dữ liệu mẫu và kiểm tra bộ đọc cài sẵn với tệp thử. Vẫn cần một lượt V1 mới từ điện thoại để xác nhận toàn bộ quá trình với gói thật.
 
 Khi chẩn đoán, hãy phân biệt ba trường hợp.
 
@@ -140,9 +140,9 @@ Dùng máy chủ giả, kho tạm trên Windows và core công khai 5308b66. M�
 | 25 nhóm, 12.500 tin, có SDL, số lần kho đánh thức giao diện | 35–36 | 10–14 |
 | 25 nhóm, 12.500 tin, có SDL, thời gian trung vị | 0,962 giây | 0,849 giây |
 
-Số lần đánh thức khác với tỷ lệ sử dụng CPU. [Kiểm tra riêng](../preview_batch_test.go) bảo đảm giữ các mốc giao nhận khi khởi động và không trì hoãn tin trực tiếp.
+Số lần đánh thức khác với tỷ lệ sử dụng CPU. [Kiểm tra riêng](../internal/desktop/preview_batch_test.go) bảo đảm giữ các mốc giao nhận khi khởi động và không trì hoãn tin trực tiếp.
 
-[Thử nhập lớn](../transfer_responsiveness_test.go) ghi 1.527.008 tin giả lập cùng 1.024 tin mới, mở lại SQLite và kiểm tra số dòng cùng tin cuối của hai luồng. Hai lượt mất 183 và 190 giây. Lượt hai có 2.370 mẫu, 95% lần cập nhật và vẽ trạng thái hoàn thành trong 10,7 ms. Lần vẽ chậm nhất mất 54,5 ms. Đọc thử trang lịch sử riêng có lần mất 102,6 ms. Lượt đầu chưa tách các bước, độ trễ tổng cộng cao nhất là 351,3 ms. Đây là thử tải trên máy, không đo thời gian đóng gói và truyền từ điện thoại.
+[Thử nhập lớn](../internal/desktop/transfer_responsiveness_test.go) ghi 1.527.008 tin giả lập cùng 1.024 tin mới, mở lại SQLite và kiểm tra số dòng cùng tin cuối của hai luồng. Hai lượt mất 183 và 190 giây. Lượt hai có 2.370 mẫu, 95% lần cập nhật và vẽ trạng thái hoàn thành trong 10,7 ms. Lần vẽ chậm nhất mất 54,5 ms. Đọc thử trang lịch sử riêng có lần mất 102,6 ms. Lượt đầu chưa tách các bước, độ trễ tổng cộng cao nhất là 351,3 ms. Đây là thử tải trên máy, không đo thời gian đóng gói và truyền từ điện thoại.
 
 ### Lượt thử ngày 27/12/2026
 
@@ -165,7 +165,7 @@ Phép đo trước đây trên `2002f7d` với cùng kịch bản ghi nhận 157
 $env:CGO_ENABLED = '0'
 $env:TEST_GPU = '1'
 $env:SDL_AUDIODRIVER = 'dummy'
-go test -c -o dist/reload-check.exe .
+go test -c -o dist/reload-check.exe ./internal/desktop
 & .\dist\reload-check.exe '-test.run=^$' '-test.bench=^BenchmarkOfflineReload(Archive|SDL)$' '-test.benchtime=1x' '-test.count=3' '-test.benchmem'
 ```
 

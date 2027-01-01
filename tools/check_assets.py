@@ -11,7 +11,7 @@ from PIL import Image
 
 root = Path(__file__).resolve().parents[1]
 pc = Path(sys.argv[1]).resolve(strict=True) if len(sys.argv) > 1 else root.parent / "app/resources/upstream-ui/pc-dist"
-assets = root / "assets"
+assets = root / "internal/resources/assets"
 
 EXPECTED_FONTS = {
     "zalo-font.ttf",
@@ -94,7 +94,7 @@ def exact(target, originals):
 
 
 def check_style_gen():
-    sg = (root / "style_gen.go").read_text(encoding="utf-8")
+    sg = (root / "internal/desktop/style_gen.go").read_text(encoding="utf-8")
     header = sg.splitlines()[0]
     refs = re.findall(r"(?:compact-app-pc|login-startup)\.[0-9a-f]+\.(?:css|js)", header)
     if len(refs) < 3:
@@ -109,7 +109,7 @@ def check_style_gen():
     if not asset_entries:
         raise ValueError("style_gen.go missing pcAssets manifest")
     for name, rel in asset_entries:
-        p = root / rel
+        p = assets.parent / rel
         if not p.is_file():
             raise ValueError(f"pcAssets[{name!r}] points to missing file {rel}")
     print(f"style_gen.go  header verified ({len(refs)} bundles), {icon_count} icons, {len(asset_entries)} asset manifest entries")
