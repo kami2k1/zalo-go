@@ -24,6 +24,11 @@ type savedPhotoCache struct {
 	mu      sync.Mutex
 	entries map[savedPhotoKey]*savedPhotoFile
 	order   []savedPhotoKey
+	// The renderer may consult these opaque keys without waiting for the
+	// file reads, archive lookups or settings writes protected by life/mu.
+	tiles sync.Map // savedPhotoMessage -> savedRenditions
+	// Last Save As folder in this login. Accessed only on the SDL thread.
+	dialogDir string
 }
 
 type savedPhotoFile struct {
@@ -104,12 +109,14 @@ func (c *savedPhotoCache) rememberFor(ctx context.Context, sourceURL, path strin
 	}
 	if _, exists := c.entries[key]; !exists {
 		if len(c.order) == savedPhotoLimit {
+			c.setTile(c.order[0], false)
 			delete(c.entries, c.order[0])
 			c.order = slices.Delete(c.order, 0, 1)
 		}
 		c.order = append(c.order, key)
 	}
 	c.entries[key] = saved
+	c.setTile(key, true)
 	c.persistLocked()
 }
 
@@ -151,6 +158,7 @@ func (c *savedPhotoCache) load(ctx context.Context, sourceURL string) []byte {
 		return nil
 	}
 	if data == nil {
+		c.setTile(key, false)
 		delete(c.entries, key)
 		if i := slices.Index(c.order, key); i >= 0 {
 			c.order = slices.Delete(c.order, i, i+1)

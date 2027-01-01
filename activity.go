@@ -635,8 +635,8 @@ drain:
 				}
 				if v.kind == leftGroup {
 					markLeft(v.id)
-					delete(n.pins, v.id)
 				} else if groups != nil && groups.store != nil {
+					dismissGroupDeparture(v.id)
 					n.forgetGroupPolicy(v.id)
 					groups.store.SetLeft(v.id, false)
 					n.applyPeerMembership(v.groupControl)

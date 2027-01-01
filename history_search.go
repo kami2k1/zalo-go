@@ -25,6 +25,7 @@ var (
 )
 
 func resetInChatSearchState() {
+	inChatPanel.reset()
 	inChatSearchState = inChatSearchIdle
 	inChatSearchQuery = ""
 	inChatSearchThread = ""
@@ -56,70 +57,7 @@ func pasteFindClipboard() bool {
 		return false
 	}
 	findPreedit = ""
-	runes := []rune(findText + clean)
-	if len(runes) > 120 {
-		runes = runes[:120]
-	}
-	findText = string(runes)
-	inChatSearchState = inChatSearchIdle
-	return true
-}
-
-func drawInChatSearchEmptyPanel() {
-	inChatSearchCard = shellRect{}
-	if !searchInChat || social != nil || sheet != nil || modalTitle != "" || len(menuItems) > 0 {
-		return
-	}
-	if selectedBlocked() || selected < 0 || len(people) == 0 || isFullWidthNavTab(currentNavTab()) {
-		return
-	}
-	if isCompactLayout(W) && !compactShowChat {
-		return
-	}
-	var curID model.ID
-	if groups != nil && selected >= 0 && selected < len(groups.rows) {
-		curID = groups.rows[selected].ID
-	}
-	q := strings.TrimSpace(findText)
-	showNoKeyword := q == "" && findPreedit == ""
-	showNoResult := q != "" && inChatSearchState == inChatSearchNoResult && inChatSearchQuery == findText && (inChatSearchThread == "" || inChatSearchThread == curID)
-	if !showNoKeyword && !showNoResult {
-		return
-	}
-	p := theme
-	cardW := 334
-	cardH := 228
-	x := max(chatLeft()+8, split()-342)
-	y := top + networkBannerHeight() + 54
-	if y+cardH > H-composerHeight()-8 {
-		cardH = max(140, H-composerHeight()-8-y)
-	}
-	if cardH < 140 {
-		return
-	}
-	inChatSearchCard = shellRect{X: x, Y: y, W: cardW, H: cardH}
-	shadowBox(x, y, cardW, cardH, 8, shadowOverlay)
-	box(x, y, cardW, cardH, 8, p.bg)
-	strokeBoxAlpha(x, y, cardW, cardH, 8, p.borderAlpha.rgb, p.borderAlpha.a)
-
-	cx := x + cardW/2
-	imgH := min(116, max(72, cardH-96))
-	imgW := imgH * 300 / 311
-	imgY := y + 18
-	if showNoKeyword {
-		if !drawPCAsset("search_empty_keyword_state.png", cx-imgW/2, imgY, imgW, imgH) {
-			ico("outline-search", cx, imgY+imgH/2, 42, p.border)
-		}
-		drawLoginCenteredWrapped(cx, imgY+imgH+18, cardW-44, pcFontSmall, 0, 18, 3,
-			"Hãy nhập từ khóa để bắt đầu tìm kiếm tin nhắn và file trong trò chuyện", p.sub)
-		return
-	}
-	if !drawPCAsset("search_empty_state.png", cx-imgW/2, imgY, imgW, imgH) {
-		ico("outline-search", cx, imgY+imgH/2, 42, p.border)
-	}
-	titleY := imgY + imgH + 18
-	center(cx, titleY, pcFontBody, "Không tìm thấy kết quả", p.fg, 1)
-	center(cx, titleY+22, pcFontSmall, "Vui lòng thử lại từ khóa khác", p.sub, 0)
+	return inChatSearchText(clean)
 }
 
 var historySearchTimeout = 20 * time.Second

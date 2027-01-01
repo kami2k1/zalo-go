@@ -27,7 +27,9 @@ func photoNeighborFixture(t *testing.T) (*photoViewer, *archive, *sync.WaitGroup
 			viewer.cleanupResources()
 		}
 		wg.Wait()
-		a.Close()
+		if err := a.Close(); err != nil {
+			t.Error(err)
+		}
 		s.Close()
 		viewer, gallery, expandedPhoto = savedViewer, oldGallery, oldExpanded
 	})
@@ -125,6 +127,23 @@ func TestPhotoNeighborsRejectExpiredAnchor(t *testing.T) {
 	es, i := v.neighborEntries()
 	if len(es) != 0 || i != -1 {
 		t.Fatal("expired item shown")
+	}
+	if v.nearby != nil {
+		t.Fatal("expired item scheduled a history read")
+	}
+}
+
+func TestPhotoNeighborsExpiredSelectionDropsCachedRail(t *testing.T) {
+	v, _, wg := photoNeighborFixture(t)
+	v.neighborEntries()
+	wg.Wait()
+	pollPhotoLocked()
+	if es, i := v.neighborEntries(); i < 0 || len(es) != 5 {
+		t.Fatal("missing cached photo rail")
+	}
+	v.entry.message.Expires = time.Now().Add(-time.Millisecond).UnixMilli()
+	if es, i := v.neighborEntries(); i != -1 || len(es) != 0 || len(v.railEntries) != 0 || v.nearby != nil {
+		t.Fatalf("cached rail survived selection expiry, count=%d index=%d", len(es), i)
 	}
 }
 

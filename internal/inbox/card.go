@@ -288,6 +288,7 @@ type Card struct {
 	URL, Thumbnail, HDURL, AnimURL                   string
 	OriginalURL                                      string // distinct oriUrl when HD and standard also exist
 	PreviewThumb                                     string // tiny inline placeholder, never a download URL
+	PhotoOrientation                                 uint8  // EXIF-equivalent transform, 0 = inspect file, 1 = explicitly upright
 	FileName, MIME, FileExt, Checksum                string
 	Domain                                           string
 	Width, Height                                    int
@@ -296,6 +297,8 @@ type Card struct {
 	ContactID, PollID, TopicID, ProductID, CatalogID model.ID
 	AlbumID                                          string
 	AlbumIndex, AlbumTotal                           int
+	AlbumItemID                                      model.ID
+	AlbumItemExpires                                 int64
 	IsAlbum                                          bool
 	Latitude, Longitude                              float64
 	HasLocation, IsUserLocation                      bool
@@ -623,8 +626,13 @@ func photoSources(current string, objects ...map[string]json.RawMessage) (string
 			current = standard
 		}
 	}
-	if original == current || original == hd {
-		original = ""
+	// Resolve the standard image before de-duplicating. The journal may
+	// have saved oriUrl as its primary URL even when href still exists.
+	if original == "" || original == current || original == hd {
+		original = urlFor(hd, "rawUrl")
+		if original == current {
+			original = ""
+		}
 	}
 	return current, hd, original
 }
@@ -699,6 +707,7 @@ func (x Extra) Card(m Message) Card {
 	}
 	if c.Type == model.MsgTypePhoto || c.Type == MsgTypeDoodle {
 		c.URL, c.HDURL, c.OriginalURL = photoSources(c.URL, a, p, z)
+		c.PhotoOrientation = photoOrientation(p, a, z)
 	}
 	if !m.Expired && !m.DeletedForMe && (c.Type == model.MsgTypePhoto || c.Type == MsgTypeDoodle || c.Type == model.MsgTypeVideo) {
 		c.PreviewThumb = inlinePhotoThumb(text("previewThumb", "preview_thumb"))
@@ -800,7 +809,7 @@ func (x Extra) Card(m Message) Card {
 	case model.MsgTypePhoto, MsgTypeDoodle, MsgTypePhotoGroup:
 		if c.Type == MsgTypePhotoGroup {
 			c.IsAlbum = true
-			if items := parsePhotoGroupItems(a, p); len(items) > 0 {
+			if items := parsePhotoGroupItems(a, p, rawArr); len(items) > 0 {
 				c.Items = items
 				if c.AlbumTotal == 0 {
 					c.AlbumTotal = len(items)
@@ -1046,7 +1055,7 @@ func extractAlbumID(a, p map[string]json.RawMessage) string {
 	return ""
 }
 
-func parsePhotoGroupItems(a, p map[string]json.RawMessage) []Card {
+func parsePhotoGroupItems(a, p map[string]json.RawMessage, rawArray []json.RawMessage) []Card {
 	rawItems := payloadArray(a["items"])
 	if len(rawItems) == 0 {
 		rawItems = payloadArray(a["photos"])
@@ -1058,6 +1067,12 @@ func parsePhotoGroupItems(a, p map[string]json.RawMessage) []Card {
 		rawItems = payloadArray(p["photos"])
 	}
 	if len(rawItems) == 0 {
+		rawItems = payloadArray(a["message"])
+	}
+	if len(rawItems) == 0 {
+		rawItems = rawArray
+	}
+	if len(rawItems) == 0 {
 		return nil
 	}
 	out := make([]Card, 0, min(len(rawItems), 128))
@@ -1067,24 +1082,76 @@ func parsePhotoGroupItems(a, p map[string]json.RawMessage) []Card {
 		}
 		obj := payloadObject(raw)
 		if obj == nil {
+			// Viewer and selection indices refer to the unfiltered wire array.
+			out = append(out, Card{Type: model.MsgTypeUndo, Recalled: true, IsAlbum: true, AlbumIndex: idx, AlbumTotal: len(rawItems)})
 			continue
 		}
-		subP := payloadObject(obj["params"])
+		// A grouped PC message can contain full message records, or just
+		// inline attachment objects. Keep each position, including tombstones.
+		body := payloadObject(obj["message"])
+		if body == nil {
+			body = payloadObject(obj["content"])
+		}
+		subP := payloadObject(body["params"])
+		if subP == nil {
+			subP = payloadObject(obj["params"])
+		}
 		get := func(keys ...string) string {
 			if s := payloadText(obj, keys...); s != "" {
 				return s
 			}
+			if s := payloadText(body, keys...); s != "" {
+				return s
+			}
 			return payloadText(subP, keys...)
+		}
+		flag := func(keys ...string) bool {
+			for _, field := range keys {
+				for _, src := range [...]map[string]json.RawMessage{obj, body, subP} {
+					if yes, _ := payloadBool(src, field); yes {
+						return true
+					}
+				}
+			}
+			return false
 		}
 		num := func(keys ...string) int64 { n, _ := strconv.ParseInt(get(keys...), 10, 64); return n }
 		durMS := num("durationMs", "durationMS", "duration_ms", "duration")
 		itemType := model.MsgTypePhoto
-		if rawType := get("msgType", "type"); rawType != "" {
-			switch model.MsgType(rawType) {
-			case model.MsgTypeVideo:
+		messageType := model.MsgType(get("msgType"))
+		rawType := messageType
+		if rawType == "" {
+			rawType = model.MsgType(get("type"))
+		}
+		id := model.ID(get("msgId", "msg_id"))
+		recalled := rawType == model.MsgTypeUndo || rawType == "20" || flag("recalled", "isRecalled", "isUndo")
+		deleted := rawType == MsgTypeDeleteAll || rawType == model.MsgTypeDelete || rawType == "-27" ||
+			flag("deletedForEveryone", "deletedForMe", "isDeleted", "deleted")
+		expired := flag("expired", "isExpired", "is_expired", "mediaExpired", "cloudExpired", "expiredMedia")
+		if recalled || deleted || expired {
+			out = append(out, Card{Type: model.MsgTypeUndo, AlbumItemID: id, AlbumIndex: idx, AlbumTotal: len(rawItems),
+				IsAlbum: true, Recalled: recalled || deleted, DeletedForEveryone: deleted, Expired: expired})
+			continue
+		}
+		expiry := num("expired_time", "expiredTime", "expireTime")
+		if expiry > 0 && expiry < 1_000_000_000_000 {
+			expiry *= 1000
+		}
+		if rawType != "" {
+			switch rawType {
+			case model.MsgTypePhoto, "2", "11", "photo", "chat.photo.2":
+			case model.MsgTypeVideo, "18", "video":
 				itemType = model.MsgTypeVideo
-			case MsgTypeDoodle:
+			case MsgTypeDoodle, "5":
 				itemType = MsgTypeDoodle
+			default:
+				// A full message may be a service event, file or text with
+				// its own href. Never reinterpret it as a photo. Inline
+				// attachment "type" fields have a different meaning.
+				if messageType != "" {
+					out = append(out, Card{Type: messageType, AlbumItemID: id, IsAlbum: true, AlbumIndex: idx, AlbumTotal: len(rawItems)})
+					continue
+				}
 			}
 		} else if get("videoUrl") != "" || durMS > 0 {
 			itemType = model.MsgTypeVideo
@@ -1092,24 +1159,33 @@ func parsePhotoGroupItems(a, p map[string]json.RawMessage) []Card {
 		source, hd := get("href", "url", "videoUrl", "normalUrl", "oriUrl"), get("hd", "hdUrl", "hd_url", "oriUrl", "originalUrl")
 		var original string
 		if itemType == model.MsgTypePhoto || itemType == MsgTypeDoodle {
-			source, hd, original = photoSources(source, obj, subP)
+			source, hd, original = photoSources(source, obj, body, subP)
+		}
+		albumID := extractAlbumID(obj, subP)
+		if albumID == "" {
+			albumID = extractAlbumID(body, subP)
 		}
 		out = append(out, Card{
-			Type:         itemType,
-			URL:          source,
-			HDURL:        hd,
-			OriginalURL:  original,
-			Thumbnail:    get("thumb", "thumbUrl", "thumbnail", "poster"),
-			PreviewThumb: inlinePhotoThumb(get("previewThumb", "preview_thumb")),
-			Caption:      get("caption", "title", "description"),
-			Width:        int(num("width", "w")),
-			Height:       int(num("height", "h")),
-			DurationMS:   durMS,
-			Size:         num("fileSize", "totalSize", "size", "fSize"),
-			AlbumID:      extractAlbumID(obj, subP),
-			AlbumIndex:   idx,
-			AlbumTotal:   len(rawItems),
-			IsAlbum:      true,
+			Type:             itemType,
+			URL:              source,
+			HDURL:            hd,
+			OriginalURL:      original,
+			PhotoOrientation: photoOrientation(subP, body, obj),
+			Thumbnail:        get("thumb", "thumbUrl", "thumbnail", "poster"),
+			PreviewThumb:     inlinePhotoThumb(get("previewThumb", "preview_thumb")),
+			Caption:          get("caption", "title", "description"),
+			FileName:         get("fileName", "filename", "file_name"),
+			Checksum:         get("checksum", "oriCheckSum", "md5"),
+			AlbumItemID:      id,
+			AlbumItemExpires: expiry,
+			Width:            int(num("width", "w")),
+			Height:           int(num("height", "h")),
+			DurationMS:       durMS,
+			Size:             num("fileSize", "totalSize", "size", "fSize"),
+			AlbumID:          albumID,
+			AlbumIndex:       idx,
+			AlbumTotal:       max(len(rawItems), int(num("totalItemInGroup", "total_item_in_group", "total"))),
+			IsAlbum:          true,
 		})
 	}
 	return out

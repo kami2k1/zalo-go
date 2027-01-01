@@ -198,11 +198,15 @@ type winMsg struct {
 	pt      winPoint
 }
 
+func supportsVersionedNotifications() bool {
+	return windows.RtlGetVersion().MajorVersion >= 10
+}
+
 type winPopupPayload struct {
-	seq         uint64
-	id          string
-	spec        notifRenderSpec
-	noAutoClose bool
+	seq          uint64
+	id           string
+	spec         notifRenderSpec
+	dismissAfter time.Duration
 }
 
 type winPopupAvatarPayload struct {
@@ -224,12 +228,15 @@ type winShellHost struct {
 	trayHwnd  uintptr
 	hInst     uintptr
 
-	// Popup state (owned by Win32 UI thread except pendingPopup/hideSeq guarded by popupMu).
+	// Submissions up to hideSeq are protected by popupMu. The visible
+	// sequence and bitmap below it belong to the Win32 UI thread.
 	popupMu       sync.Mutex
 	popupSeq      uint64
 	pendingPopup  *winPopupPayload
 	pendingAvatar *winPopupAvatarPayload
+	dispatchedID  string
 	hideSeq       uint64
+	activeSeq     uint64
 	activeID      string
 	activeSpec    notifRenderSpec
 	activeMetrics notifMetrics
@@ -605,6 +612,8 @@ func (h *winShellHost) hidePopupWindow(hwnd uintptr) {
 	h.trackingLeave = false
 	h.closeHovered = false
 	h.activeID = ""
+	h.activeSeq = 0
+	h.activeSpec = notifRenderSpec{}
 	if len(h.dibBits) > 0 {
 		clear(h.dibBits)
 	}
@@ -669,23 +678,30 @@ func winPopupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		h.popupMu.Lock()
 		p := h.pendingPopup
 		h.pendingPopup = nil
+		if p != nil && p.seq > h.hideSeq {
+			h.dispatchedID = p.id
+		}
 		hideSeq := h.hideSeq
 		h.popupMu.Unlock()
 		if p == nil || p.seq <= hideSeq {
 			return 0
 		}
+		h.activeSeq = p.seq
 		h.activeID = p.id
 		h.activeSpec = p.spec
 		h.closeHovered = false
 		h.commitPopupBitmap(hwnd, true)
 		_, _, _ = procKillTimer.Call(hwnd, winPopupTimerID)
-		if start, delay := h.timer.Show(time.Now(), p.noAutoClose); start {
-			_, _, _ = procSetTimer.Call(hwnd, winPopupTimerID, uintptr(max(100, int(delay.Milliseconds()))), 0)
+		h.timer.Show(time.Now(), p.dismissAfter)
+		if p.dismissAfter > 0 {
+			_, _, _ = procSetTimer.Call(hwnd, winPopupTimerID, uintptr(max(1, p.dismissAfter.Milliseconds())), 0)
 		}
 		return 0
 
 	case winWMAppHideNotif:
-		h.hidePopupWindow(hwnd)
+		if h.shouldHidePopup() {
+			h.hidePopupWindow(hwnd)
+		}
 		return 0
 
 	case winWMAppAvatarNotif:
@@ -710,9 +726,6 @@ func winPopupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		x := int(int16(lParam & 0xFFFF))
 		y := int(int16((lParam >> 16) & 0xFFFF))
-		if h.timer.HoverEnter(time.Now()) {
-			_, _, _ = procKillTimer.Call(hwnd, winPopupTimerID)
-		}
 		if !h.trackingLeave {
 			tme := winTrackMouseEvent{
 				cbSize:    uint32(unsafe.Sizeof(winTrackMouseEvent{})),
@@ -737,12 +750,12 @@ func winPopupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				h.commitPopupBitmap(hwnd, false)
 			}
 		}
-		if start, delay := h.timer.HoverLeave(time.Now()); start {
-			_, _, _ = procSetTimer.Call(hwnd, winPopupTimerID, uintptr(max(100, int(delay.Milliseconds()))), 0)
-		}
 		return 0
 
 	case winWMLButtonUp:
+		if !h.timer.visible {
+			return 0
+		}
 		x := int(int16(lParam & 0xFFFF))
 		y := int(int16((lParam >> 16) & 0xFFFF))
 		pt := image.Pt(x, y)
@@ -761,7 +774,12 @@ func winPopupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 
 	case winWMTimer:
 		if wParam == winPopupTimerID {
-			h.hidePopupWindow(hwnd)
+			now := time.Now()
+			if h.timer.expired(now) {
+				h.hidePopupWindow(hwnd)
+			} else if remaining := h.timer.remainingMS(now); remaining > 0 {
+				_, _, _ = procSetTimer.Call(hwnd, winPopupTimerID, uintptr(remaining), 0)
+			}
 		}
 		return 0
 
@@ -852,11 +870,12 @@ func (d *winPopupNotifyDriver) Show(_ context.Context, n osNotification) (string
 	h.popupMu.Lock()
 	h.popupSeq++
 	seq := h.popupSeq
+	h.pendingAvatar = nil
 	h.pendingPopup = &winPopupPayload{
-		seq:         seq,
-		id:          n.ID,
-		spec:        spec,
-		noAutoClose: n.NoAutoClose,
+		seq:          seq,
+		id:           n.ID,
+		spec:         spec,
+		dismissAfter: n.lifetime(),
 	}
 	hwnd := h.popupHwnd
 	h.popupMu.Unlock()
@@ -867,7 +886,16 @@ func (d *winPopupNotifyDriver) Show(_ context.Context, n osNotification) (string
 	return n.ID, nil
 }
 
-func (d *winPopupNotifyDriver) Close(_ context.Context, _ string) error {
+// Win32 can process a queued Show before an older Hide. Only dismiss
+// a visible payload covered by the latest targeted cancellation.
+func (h *winShellHost) shouldHidePopup() bool {
+	h.popupMu.Lock()
+	hideSeq := h.hideSeq
+	h.popupMu.Unlock()
+	return h.activeSeq != 0 && h.activeSeq <= hideSeq
+}
+
+func (d *winPopupNotifyDriver) Close(_ context.Context, id string) error {
 	d.mu.Lock()
 	h := d.host
 	d.mu.Unlock()
@@ -875,6 +903,16 @@ func (d *winPopupNotifyDriver) Close(_ context.Context, _ string) error {
 		return nil
 	}
 	h.popupMu.Lock()
+	latest := h.dispatchedID
+	if h.pendingPopup != nil {
+		latest = h.pendingPopup.id
+	}
+	if id != "" && id != latest {
+		h.popupMu.Unlock()
+		return nil
+	}
+	h.dispatchedID = ""
+	h.pendingAvatar = nil
 	h.popupSeq++
 	h.hideSeq = h.popupSeq
 	h.pendingPopup = nil

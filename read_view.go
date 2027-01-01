@@ -55,7 +55,7 @@ func presentedChatTop(low int, stack rect) int {
 // a presented frame, so only the focused child's controls are relevant here.
 func (pc *popoutChatWindow) timelineCovered() bool {
 	c := &pc.comp
-	return c.sheet != nil || len(c.menuItems) > 0 || c.dragDropOverlay.active ||
+	return pc.search.open || c.sheet != nil || len(c.menuItems) > 0 || c.dragDropOverlay.active ||
 		pc.tl.pinOpen && len(pc.tl.board) > 0 ||
 		c.mentionPop.open || c.quickPop.open || c.composerBarPop.open || c.quickEmojiPop.open || c.rtfBar.subPop != ""
 }

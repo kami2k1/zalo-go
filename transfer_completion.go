@@ -55,13 +55,15 @@ func (n *network) refreshPhoneHistory(mgr *PhoneTransferManager, retry bool, don
 	api, ok := mgr.api.(*zaloTransferAPI)
 	a := n.currentArchive()
 	if !ok || api.c == nil || api.c != n.c || a == nil || s.State != TransferCompleted ||
-		(s.Mode != ModePhoneTransferV1 && s.Mode != ModePhoneTransferV2) || cloudOfMeThreadID(api.c) == "" {
+		(s.Mode != ModePhoneTransferV1 && s.Mode != ModePhoneTransferV2) {
 		n.refreshTransferredHistoryWithDone(done)
 		return
 	}
 	ctx := n.backgroundSyncContext()
 	n.wg.Go(func() {
-		cause := a.syncDocumentHistory(ctx, api.c, !retry)
+		// The ACK already queued a fresh cursor. Only an account that
+		// acquired SendToMe late needs to start one here.
+		cause := a.syncDocumentHistory(ctx, api.c, !retry && mgr.documentTarget() == "")
 		n.postTransferCompletion(func() {
 			if n.currentArchive() != a || n.c != api.c {
 				done(errors.New("phiên dữ liệu đã thay đổi"))
@@ -102,20 +104,23 @@ func (n *network) refreshTransferredHistoryWithDone(done func(error)) {
 	var load func(bool)
 	load = func(directory bool) {
 		id := transferViewThread(g)
+		children := captureTransferredChildren(n)
 		var anchor inbox.Message
 		if id != "" {
 			anchor = g.transferPageAnchor()
 		}
 		n.wg.Go(func() {
 			var directoryErr, pageErr error
-			var newest, older []inbox.Message
+			var pages importedWindow
 			if directory {
 				directoryErr = a.restoreDirectory(ctx, aStore)
 			}
 			if directoryErr == nil && id != "" {
-				newest, pageErr = a.page(ctx, id, inbox.Message{})
-				if pageErr == nil && anchor.ID != "" {
-					older, pageErr = a.page(ctx, id, anchor)
+				pageErr = pages.read(ctx, a, id, anchor)
+			}
+			if directoryErr == nil {
+				for i := range children {
+					children[i].read(ctx, a)
 				}
 			}
 			n.postTransferCompletion(func() {
@@ -129,23 +134,26 @@ func (n *network) refreshTransferredHistoryWithDone(done func(error)) {
 					g.refresh()
 					if directory {
 						refreshPopoutPins(n, "")
+						n.refreshConversationPins()
 					}
 					if directory && done != nil {
 						n.refreshPreviews()
 					}
+					retryChildren, childErr := applyTransferredChildren(n, a, children)
 					// A chat switch or paging away from the original window can
 					// invalidate the read. Retarget the page without repeating
 					// the directory scan or moving the user's scroll position.
-					if transferViewThread(g) != id || id != "" && pageErr == nil && g.transferPageAnchor().ID != "" && !g.hasTransferAnchor(anchor) {
+					if retryChildren || transferViewThread(g) != id || id != "" && pageErr == nil && g.transferPageAnchor().ID != "" && !g.hasTransferAnchor(anchor) {
 						load(false)
 						return
 					}
 					if pageErr == nil && id != "" {
-						pageErr = g.showTransferredPage(a, id, newest, anchor, older)
+						pageErr = g.showTransferredPage(a, id, pages, anchor)
 						if pageErr == nil && g.atLatest() && n.current == id && n.before.ID == "" && !n.newer {
 							n.schedule(id)
 						}
 					}
+					pageErr = errors.Join(pageErr, childErr)
 				}
 				err := errors.Join(directoryErr, pageErr)
 				if done != nil {
@@ -180,15 +188,16 @@ func (g *groupView) transferPageAnchor() inbox.Message {
 }
 
 func (g *groupView) hasTransferAnchor(anchor inbox.Message) bool {
-	return anchor.ID != "" && slices.ContainsFunc(g.page, func(m inbox.Message) bool { return m.ID == anchor.ID && m.At == anchor.At })
+	current := g.transferPageAnchor()
+	return anchor.ID != "" && current.ID == anchor.ID && current.At == anchor.At
 }
 
-func (g *groupView) showTransferredPage(a *archive, id model.ID, newest []inbox.Message, anchor inbox.Message, older []inbox.Message) error {
+func (g *groupView) showTransferredPage(a *archive, id model.ID, pages importedWindow, anchor inbox.Message) error {
 	// A local delete or recall can race the read. Keep the same protections
 	// as the normal history path, including live messages received meanwhile.
-	newest = a.afterDeletion(id, newest)
+	newest := a.afterDeletion(id, pages.newest)
 	g.store.ApplyChanges(selected, newest)
-	g.history = mergeHistory(newest, a.afterDeletion(id, g.history))
+	g.history = mergeLatestArchive(a, newest, a.afterDeletion(id, g.history))
 	if len(g.history) > 256 {
 		g.history = g.history[:256]
 	}
@@ -202,9 +211,9 @@ func (g *groupView) showTransferredPage(a *archive, id model.ID, newest []inbox.
 	// leave pagination, the pixel offset and the live unread counter alone.
 	if g.hasTransferAnchor(anchor) {
 		g.captureScrollAnchor()
-		older = a.afterDeletion(id, older)
-		g.store.ApplyChanges(selected, older)
-		g.page = mergeHistory(g.page, older)
+		g.page = pages.around(a, id, g.page, anchor)
+		g.store.ApplyChanges(selected, g.page)
+		g.page = slices.DeleteFunc(g.page, func(m inbox.Message) bool { return m.DeletedForMe })
 		g.reconcileScrollAnchor()
 	}
 	return nil

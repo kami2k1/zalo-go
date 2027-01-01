@@ -34,15 +34,17 @@ func TestReadViewCoveredTimeline(t *testing.T) {
 		if child {
 			window = "popout"
 		}
-		for _, cover := range []string{"drag", "pins", "composer"} {
+		for _, cover := range []string{"drag", "pins", "composer", "search"} {
 			t.Run(window+"/"+cover, func(t *testing.T) {
 				testSocialState(t)
 				oldWin, oldLive, oldFocus, oldHidden, oldMin, oldChats := win, sdlWindowLive, windowFocused, windowHidden, windowMinimized, popoutChats
 				oldDrag, oldPin, oldBar := dragDropOverlay, pinOpen, composerBarPop
+				oldSearch := searchInChat
 				down := connectionDown.Swap(false)
 				defer func() {
 					win, sdlWindowLive, windowFocused, windowHidden, windowMinimized, popoutChats = oldWin, oldLive, oldFocus, oldHidden, oldMin, oldChats
 					dragDropOverlay, pinOpen, composerBarPop = oldDrag, oldPin, oldBar
+					searchInChat = oldSearch
 					connectionDown.Store(down)
 				}()
 				win, sdlWindowLive, windowFocused, windowHidden, windowMinimized, popoutChats = 1, true, !child, child, false, nil
@@ -77,10 +79,12 @@ func TestReadViewCoveredTimeline(t *testing.T) {
 						pc.comp.dragDropOverlay.active = open && cover == "drag"
 						pc.tl.pinOpen, pc.tl.board = open && cover == "pins", board
 						pc.comp.composerBarPop.open = open && cover == "composer"
+						pc.search.open = open && cover == "search"
 					} else {
 						dragDropOverlay.active = open && cover == "drag"
 						pinOpen, groups.board = open && cover == "pins", board
 						composerBarPop.open = open && cover == "composer"
+						searchInChat = open && cover == "search"
 					}
 				}
 				setCover(true)

@@ -585,6 +585,7 @@ type avatarResult struct {
 	status      int // final HTTP response, zero for local images and transport errors
 	permanent   bool
 	nativeStill bool
+	orientation uint8
 }
 type avatarFailure struct {
 	attempts  int
@@ -827,12 +828,28 @@ func fetchImageSizedStatus(ctx context.Context, c *http.Client, raw string, medi
 	}
 	if media {
 		raw = photoCompatibilityURL(raw)
-		if cache := sessionPhotos(ctx); cache != nil {
+		cache := sessionPhotos(ctx)
+		var local *savedPhotoTile
+		if ctx != nil {
+			local, _ = ctx.Value(savedPhotoOnly{}).(*savedPhotoTile)
+		}
+		if local != nil && cache.tile(ctx, raw) != local {
+			return nil, true
+		}
+		if cache != nil {
 			if data := cache.load(ctx, raw); len(data) > 0 {
 				if im := decodePreviewContext(ctx, data, side, nativeStill); im != nil {
 					return im, false
 				}
 			}
+		}
+		if local != nil {
+			// A failed local read must neither restart HTTP nor repeat on
+			// each paint. A subsequent Save As publishes a different ticket.
+			if ctx.Err() == nil {
+				local.disabled.Store(true)
+			}
+			return nil, true
 		}
 	}
 	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
@@ -950,7 +967,7 @@ func startImagesWithClient(ctx context.Context, wg *sync.WaitGroup, media bool, 
 					select {
 					case <-ctx.Done():
 						return
-					case a.done <- avatarResult{url: req.url, gen: req.gen, im: im, permanent: permanent, status: status, previewSide: req.previewSide, nativeStill: nativeStill}:
+					case a.done <- avatarResult{url: req.url, gen: req.gen, im: im, permanent: permanent, status: status, previewSide: req.previewSide, nativeStill: nativeStill, orientation: suppliedPhotoOrientation(reqCtx)}:
 						wakeUI()
 					}
 				}
@@ -1059,10 +1076,16 @@ func decodePreviewContext(ctx context.Context, data []byte, side int, nativeStil
 		*nativeStill = scale == 1 && (format == "jpeg" || format == "png" || format == "webp" && !animated)
 	}
 	w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+	var im *image.NRGBA
 	if large && scale < 1 {
-		return scalePhonePreview(src, w, h)
+		im = scalePhonePreview(src, w, h)
+	} else {
+		im = scaleImageHighQuality(src, b, w, h)
 	}
-	return scaleImageHighQuality(src, b, w, h)
+	if im == nil || animated {
+		return im
+	}
+	return orientPhotoPixels(ctx, im, filePhotoOrientation(ctx, data))
 }
 
 func previewTexture(link string) *tex {
@@ -1384,14 +1407,21 @@ func (a *avatarCache) enqueueImageRequest(link string, reqCtx context.Context) b
 }
 
 func (a *avatarCache) enqueueImageSized(link string, reqCtx context.Context, side int) bool {
+	return a.enqueueImageSource(link, reqCtx, side, nil)
+}
+
+func (a *avatarCache) enqueueImageSource(link string, reqCtx context.Context, side int, local *savedPhotoTile) bool {
 	if a == nil || a.want == nil || !a.allowed(link) {
+		return false
+	}
+	if local != nil && (!a.media || reqCtx != nil || a.imageContext == nil) {
 		return false
 	}
 	if _, inFlight := a.pending[link]; inFlight {
 		return false
 	}
 	now := a.clock()
-	if f, failed := a.failures[link]; failed {
+	if f, failed := a.failures[link]; failed && local == nil {
 		if (f.permanent || f.exhausted) && !(reqCtx == nil && f.status == http.StatusNotFound && a.photoRetryDue(link)) {
 			return false
 		}
@@ -1413,9 +1443,14 @@ func (a *avatarCache) enqueueImageSized(link string, reqCtx context.Context, sid
 	}
 	gen := a.seq + 1
 	var cancel context.CancelFunc
+	var savedKey string
 	if a.media && reqCtx == nil && a.imageContext != nil {
 		reqCtx, cancel = context.WithCancel(a.imageContext)
 		reqCtx = a.savedPreview.contextFor(reqCtx, link)
+		if local != nil {
+			reqCtx = context.WithValue(reqCtx, savedPhotoOnly{}, local)
+			savedKey = local.texture
+		}
 	}
 	select {
 	case a.want <- avatarRequest{url: link, gen: gen, ctx: reqCtx, previewSide: side}:
@@ -1425,7 +1460,7 @@ func (a *avatarCache) enqueueImageSized(link string, reqCtx context.Context, sid
 			if a.foregroundImages == nil {
 				a.foregroundImages = make(map[string]imagePrefetchRequest)
 			}
-			a.foregroundImages[link] = imagePrefetchRequest{gen: gen, cancel: cancel}
+			a.foregroundImages[link] = imagePrefetchRequest{gen: gen, cancel: cancel, savedKey: savedKey}
 			a.previewPressure = len(a.pending) > previewWorkers
 		}
 		return true
@@ -1510,8 +1545,17 @@ func (a *avatarCache) collect() bool {
 			if !ok || wantGen != result.gen {
 				continue
 			}
+			foreground := a.foregroundImages[result.url]
 			a.finishImagePrefetch(result.url, result.gen)
 			delete(a.pending, result.url)
+			if foreground.gen == result.gen && foreground.savedKey != "" {
+				// Keep both failed remote status and local pixels isolated.
+				if result.im == nil {
+					dirty = true
+					continue
+				}
+				result.url = foreground.savedKey
+			}
 			now := a.clock()
 			if result.im == nil {
 				terminal := a.recordHTTPFailure(result.url, result.permanent, result.status, now)
@@ -1528,6 +1572,7 @@ func (a *avatarCache) collect() bool {
 			a.uploadImage(k, result.im)
 			if a.media && textures[k] != nil {
 				textures[k].nativeStill = result.nativeStill
+				textures[k].photoOrientation = result.orientation
 			}
 			if a.recentlyUsed == nil {
 				a.recentlyUsed = map[string]int{}

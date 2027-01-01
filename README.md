@@ -21,7 +21,15 @@ go build -trimpath .
 
 Trên Windows, chạy `.\build.ps1` bằng PowerShell với Python 3 để lấy SDL2 đã kiểm tra SHA-256 và tạo gói trong `dist`. Chạy `.\dist\Du-lieu-mau.cmd` để thử ngoại tuyến. Trên Linux, cài SDL2 rồi chạy `./zalo-go sample`.
 
-Sau khi có `dist\SDL2.dll` từ bản build, có thể chạy lại `go test -count=1 ./...` trên Windows. Đặt `$env:TEST_GPU='1'` và `$env:SDL_AUDIODRIVER='dummy'` để chạy thêm các bài kiểm thử cửa sổ SDL. Các bài dùng tài khoản thật cần bật riêng.
+Sau khi build trên Windows, biên dịch bộ kiểm thử giao diện vào cùng thư mục với `SDL2.dll`. Các bài dùng tài khoản thật cần bật riêng.
+
+```powershell
+go test -count=1 ./internal/...
+go test -c -o dist/ui-check.exe .
+$env:TEST_GPU='1'
+$env:SDL_AUDIODRIVER='dummy'
+& .\dist\ui-check.exe -test.count=1 -test.timeout=780s
+```
 
 Bản này dùng trực tiếp [bộ tài nguyên trong repo](docs/LOCAL-ASSETS.md), gồm logo, phông chữ, biểu tượng, ảnh mẫu, emoji, âm báo và WASM cho đồng bộ V2. Không cần cài Zalo PC hay chép thêm tài nguyên để build. Trên Windows, `.\build.ps1` tạo cả biểu tượng EXE. Nếu tự chạy `go build`, chạy `go run ./tools/icons` trước để tạo tài nguyên Windows.
 
@@ -35,13 +43,13 @@ Mã do dự án phát triển sử dụng [MIT](LICENSE). Xem [ghi chú tài ngu
 
 Nếu đồng bộ dừng ở 0 byte, chọn **Sao chép chẩn đoán** để xem các lệnh, thời điểm, mã trạng thái và bộ đếm. Xem [cách đọc tín hiệu và các giới hạn](https://github.com/kami2k1/zalo-go/blob/main/docs/DESKTOP-SYNC-CALL-REVIEW.md). V1 đọc được JSON và SQLite `ChatContent`. Trên Windows x64, V1 cũng hỗ trợ `$zdb/ZDB4` qua bộ đọc có sẵn của Zalo PC 26.12.20 hoặc 26.12.10 cùng Node.js 24.21.0 x64. Ứng dụng kiểm tra chữ ký và phiên bản của hai thành phần trước khi chạy. Nếu thiếu bộ đọc tương thích, có thể chọn V2. WASM cho V2 đã có sẵn trong repo.
 
-**Tin cũ và My Documents.** V1 tải gói sao lưu từ điện thoại. V2 lấy danh sách hội thoại rồi nhận tin theo từng lô. Ứng dụng kiểm tra các lô, lưu dữ liệu và gửi xác nhận. Trước khi báo thành công trên màn hình, ứng dụng còn cập nhật danh sách chat, trang tin đang mở và lịch sử My Documents. Tải lại phần hiển thị không gửi lại xác nhận đồng bộ.
+**Tin cũ và My Documents.** V1 tải gói sao lưu từ điện thoại. V2 lấy danh sách hội thoại rồi nhận tin theo từng lô. Ứng dụng kiểm tra các lô, lưu dữ liệu và gửi xác nhận. Nếu điện thoại khai báo phạm vi thời gian, ứng dụng kiểm tra các khoảng còn thiếu trước khi xác nhận. Khi không có phạm vi này, PC chỉ có thể kiểm tra những gói đã nhận. Trước khi báo thành công trên màn hình, ứng dụng còn cập nhật danh sách chat, trang tin đang mở và lịch sử My Documents. Tải lại phần hiển thị không gửi lại xác nhận đồng bộ.
 
 Số gói đã nhận và số tin đã lưu có thể tăng khi điện thoại vẫn đang truyền. Nếu thiếu số thứ tự gói hoặc chưa nhận được dấu kết thúc cần thiết, PC giữ các tin đã ghi và báo phần còn thiếu. Xác nhận hoàn tất chỉ áp dụng cho phạm vi điện thoại trả về trong lượt đó.
 
 Khi đăng nhập, ứng dụng tự kiểm tra dữ liệu V2 từ các bản cũ. Nếu tin được lưu theo mã điện thoại thay vì mã hội thoại trên PC, ứng dụng sẽ ghép lại trong nền theo từng trang. Kho lớn có thể mất nhiều phút. Có thể đóng ứng dụng và mở lại để tiếp tục. Nhóm chưa xác minh được tư cách thành viên vẫn được giữ riêng. Quá trình này tôn trọng mốc xóa hội thoại và tin đã thu hồi.
 
-Ghim một **hội thoại** lên đầu danh sách và ghim một **tin nhắn** bên trong cuộc trò chuyện là hai thao tác độc lập. Trong My Documents, menu của tin nhắn có **Xóa** và không có **Thu hồi**.
+Ghim một **hội thoại** lên đầu danh sách và ghim một **tin nhắn** bên trong cuộc trò chuyện là hai thao tác độc lập. Bấm tin ghim để tới tin gốc. Nếu tin gốc không còn trong lịch sử và bảng ghim vẫn có nội dung, ứng dụng mở bản xem trước. Trong My Documents, menu của tin nhắn có **Xóa** và không có **Thu hồi**.
 
 [Theo dõi lỗi V1/V2](https://github.com/kami2k1/zalo-go/issues/1) · [Theo dõi lỗi GetLastMsgs](https://github.com/kami2k1/zalo-api/issues/1)
 

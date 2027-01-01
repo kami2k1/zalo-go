@@ -15,9 +15,10 @@ import (
 )
 
 type cloudCheckpoint struct {
-	id     model.ID
-	next   cloudCursor
-	direct bool
+	id        model.ID
+	next      cloudCursor
+	direct    bool
+	documents *documentHistoryJob
 }
 
 func validCheckpointMID(mid string) bool {
@@ -40,6 +41,14 @@ func (a *archive) writeCheckpoint(tx *sql.Tx, c cloudCheckpoint) error {
 	}
 	if c.direct {
 		groupID = "u" + groupID
+	}
+	if c.documents != nil {
+		if !c.direct || c.documents.Target != groupID {
+			return ErrTransferAccountMismatch
+		}
+		if err := c.documents.advance(a, tx, c.next); err != nil {
+			return err
+		}
 	}
 	key := a.checkpointKey(groupID)
 	if c.next.mid == "" {

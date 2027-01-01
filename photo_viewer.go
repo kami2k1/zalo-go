@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"io"
 	"math"
 	"net/http"
@@ -98,6 +97,8 @@ type photoEntry struct {
 	albumIndex      int
 	albumTotal      int
 	itemIndex       int
+	itemID          model.ID
+	orientation     uint8
 }
 
 func (e photoEntry) primaryKey() string {
@@ -107,14 +108,18 @@ func (e photoEntry) primaryKey() string {
 	if e.stdURL != "" {
 		return e.stdURL
 	}
-	return e.hdURL
+	if e.hdURL != "" {
+		return e.hdURL
+	}
+	return e.originalURL
 }
 
 // The slider selects a message, not a signed thumbnail URL. Inline albums
-// add an item index because all their children share one server message.
+// add a slot and, where supplied, each child's own message ID.
 func (e photoEntry) sameSelection(other photoEntry) bool {
 	a, b := e.message, other.message
 	if e.itemIndex != other.itemIndex || a.GlobalMsgID() != b.GlobalMsgID() ||
+		e.itemID != "" && other.itemID != "" && e.itemID != other.itemID ||
 		a.ThreadID != "" && b.ThreadID != "" && !sameViewerThread(a.ThreadID, b.ThreadID) ||
 		a.ClientID != "" && b.ClientID != "" && a.ClientID != b.ClientID ||
 		a.UID != "" && b.UID != "" && a.UID != b.UID && !(a.Self && b.Self && (a.UID == "0" || b.UID == "0")) ||
@@ -158,7 +163,7 @@ func (e photoEntry) hasDistinctHD() bool {
 	if e.isVideo() {
 		return false
 	}
-	return mediaURL(e.hdURL) && e.hdURL != e.stdURL && (mediaURL(e.stdURL) || mediaURL(e.thumb))
+	return mediaURL(e.hdURL) && mediaURL(e.stdURL) && photoCompatibilityURL(e.hdURL) != photoCompatibilityURL(e.stdURL)
 }
 
 // Some video records repeat the stream in the poster field. Use the same
@@ -189,6 +194,9 @@ func (e photoEntry) fetchURL(hd bool) string {
 	if mediaURL(e.hdURL) {
 		return e.hdURL
 	}
+	if mediaURL(e.originalURL) {
+		return e.originalURL
+	}
 	if mediaURL(e.thumb) {
 		return e.thumb
 	}
@@ -214,10 +222,25 @@ func (e photoEntry) downloadURL(hd bool) string {
 	if mediaURL(e.hdURL) {
 		return e.hdURL
 	}
-	if mediaURL(e.thumb) {
+	if mediaURL(e.originalURL) {
+		return e.originalURL
+	}
+	if (e.kind == model.MsgTypeGIF || e.kind == model.MsgTypeSticker) && mediaURL(e.thumb) {
 		return e.thumb
 	}
 	return ""
+}
+
+func (v *photoViewer) downloadEntryURL(e photoEntry) string {
+	// The HD switch describes only the current image. A neighboring
+	// slide may share its thumbnail while having different full sources.
+	if v == nil || !v.entry.sameSelection(e) {
+		return e.downloadURL(true)
+	}
+	if !e.isVideo() && v.hdLoaded == v.hdMode && e.originalURL != "" && e.originalURL == v.loadedSource {
+		return v.loadedSource
+	}
+	return e.downloadURL(v.hdMode)
 }
 
 type viewerAction struct {
@@ -267,10 +290,14 @@ type photoViewer struct {
 	railEntries            []photoEntry
 	railEntryIndex         int
 	railExpires            int64
+	railChildStore         *inbox.Store
+	railChildRevision      uint64
+	railHasChildren        bool
 	nearby                 *photoNeighbors
 	ocr                    *photoOCR
 	dlCancel               context.CancelFunc
 	dlPending              <-chan viewerDownloadResult
+	dlChoosing             bool
 	dlStatus               string
 	lastSavedPath          string
 	animation              *gifPlayer
@@ -401,12 +428,16 @@ func (v *photoViewer) cleanupResources() {
 	if v == nil {
 		return
 	}
+	if pendingPhotoCopy != nil && pendingPhotoCopy.view == v {
+		cancelPhotoCopy()
+	}
 	v.processing = viewerProcessing{}
 	if v.nearby != nil {
 		v.nearby.cancel()
 		v.nearby = nil
 	}
 	v.stopOCR()
+	v.dlChoosing = false
 	if v.cancel != nil {
 		v.cancel()
 		v.cancel = nil
@@ -491,10 +522,24 @@ func buildPhotoEntry(m inbox.Message, itemIndex int) (photoEntry, bool) {
 // child makes opening a large gallery quadratic on the SDL thread.
 func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (photoEntry, bool) {
 	if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) > 0 {
-		if itemIndex < 0 || itemIndex >= len(c.Items) {
-			itemIndex = 0
+		if itemIndex < 0 {
+			// Opening the group as a whole starts at the first usable
+			// child. A click on a specific tile must never jump to a sibling.
+			for i := range c.Items {
+				if e, ok := buildPhotoEntryFromCard(m, c, i); ok {
+					return e, true
+				}
+			}
+			return photoEntry{}, false
+		}
+		if itemIndex >= len(c.Items) {
+			return photoEntry{}, false
 		}
 		sub := c.Items[itemIndex]
+		if !albumItemAvailable(sub, viewerNowFn().UnixMilli()) {
+			return photoEntry{}, false
+		}
+		m.Expires = albumItemExpiry(m.Expires, sub.AlbumItemExpires)
 		e := photoEntry{
 			message:     m,
 			kind:        sub.Type,
@@ -507,6 +552,8 @@ func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (phot
 			albumIndex:  itemIndex,
 			albumTotal:  len(c.Items),
 			itemIndex:   itemIndex,
+			itemID:      sub.AlbumItemID,
+			orientation: sub.PhotoOrientation,
 		}
 		if e.caption == "" {
 			e.caption = viewerCaption(m, c)
@@ -516,7 +563,7 @@ func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (phot
 		} else if e.thumb == "" {
 			e.thumb = e.stdURL
 		}
-		if e.primaryKey() == "" {
+		if !mediaURL(e.thumb) && !mediaURL(e.stdURL) && !mediaURL(e.hdURL) && !mediaURL(e.originalURL) {
 			return photoEntry{}, false
 		}
 		return e, true
@@ -542,6 +589,7 @@ func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (phot
 		albumIndex:  c.AlbumIndex,
 		albumTotal:  c.AlbumTotal,
 		itemIndex:   -1,
+		orientation: c.PhotoOrientation,
 	}
 	if e.thumb == "" {
 		e.thumb = m.Thumb
@@ -556,7 +604,7 @@ func buildPhotoEntryFromCard(m inbox.Message, c inbox.Card, itemIndex int) (phot
 }
 
 func openPhoto(m inbox.Message) {
-	openPhotoAt(m, 0)
+	openPhotoAt(m, -1)
 }
 
 func openPhotoVideo(m inbox.Message, link string) {
@@ -781,17 +829,16 @@ func (v *photoViewer) useNativePreview(link string, hd bool) bool {
 	if previews == nil || renderer == 0 || v.isVideo() || !mediaURL(link) {
 		return false
 	}
-	source := textures
-	if activePaintSub != nil {
-		source = mainTexturesRef
+	src, chosen := v.entry.cachedNativePhoto(link, hd && v.full == nil)
+	if chosen != link {
+		link, hd = chosen, chosen != v.entry.stdURL
 	}
-	tx := source[previews.key(link)]
-	if tx == nil || !tx.nativeStill || tx.srcNRGBA == nil {
+	if src == nil {
 		return false
 	}
 	// cleanupResources clears private viewer memory on close. Sharing that
 	// backing array would wipe the chat preview and every child renderer.
-	img := *tx.srcNRGBA
+	img := *src
 	img.Pix = bytes.Clone(img.Pix)
 	v.setPixels(&img)
 	if v.failed {
@@ -875,6 +922,7 @@ func (v *photoViewer) startPhotoRequest() {
 	}
 	remaining := viewerLoadTimeout - viewerNowFn().Sub(v.loadStarted)
 	ctx, stop := context.WithTimeout(withSavedPhotoMessage(online.ctx, v.threadID(), v.entry.message), remaining)
+	ctx = withPhotoOrientation(ctx, v.entry.orientation)
 	ch := make(chan viewerFetchResult, 1)
 	v.cancel, v.pending = stop, ch
 	client := http.DefaultClient
@@ -907,7 +955,7 @@ func fetchViewerPhoto(ctx context.Context, client *http.Client, link string, hd 
 	link = photoCompatibilityURL(link)
 	if cache := sessionPhotos(ctx); cache != nil {
 		if data := cache.load(ctx, link); len(data) > 0 {
-			if photo := loadPhotoResult(data); photo.pixels != nil {
+			if photo := loadPhotoResultContext(ctx, data); photo.pixels != nil {
 				res.photoResult = photo
 				return res
 			}
@@ -940,7 +988,7 @@ func fetchViewerPhoto(ctx context.Context, client *http.Client, link string, hd 
 		res.tooBig = true
 		return res
 	}
-	pr := loadPhotoResult(raw)
+	pr := loadPhotoResultContext(ctx, raw)
 	if pr.pixels == nil {
 		res.err = errors.New("unsupported or oversized image")
 		res.tooBig = viewerImageExceedsBounds(raw)
@@ -959,7 +1007,11 @@ func viewerImageExceedsBounds(data []byte) bool {
 }
 
 func decodeViewerImage(data []byte) *image.NRGBA {
-	if len(data) == 0 || len(data) > maxViewerBytes {
+	return decodeViewerImageContext(context.Background(), data)
+}
+
+func decodeViewerImageContext(ctx context.Context, data []byte) *image.NRGBA {
+	if ctx.Err() != nil || len(data) == 0 || len(data) > maxViewerBytes {
 		return nil
 	}
 	if isAnimatedPhotoWebP(data) {
@@ -973,12 +1025,7 @@ func decodeViewerImage(data []byte) *image.NRGBA {
 	if err != nil {
 		return nil
 	}
-	if im, ok := src.(*image.NRGBA); ok && im.Rect.Min == (image.Point{}) {
-		return im
-	}
-	im := image.NewNRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
-	draw.Draw(im, im.Rect, src, src.Bounds().Min, draw.Src)
-	return im
+	return orientPhotoPixels(ctx, src, filePhotoOrientation(ctx, data))
 }
 
 func (v *photoViewer) setPixels(im *image.NRGBA) {
@@ -1102,7 +1149,7 @@ func (v *photoViewer) railPreview(e photoEntry) *tex {
 	if e.isVideo() {
 		sources = [4]string{e.fetchURL(false)}
 	} else {
-		previews.bindSavedPhotoMessage(e.message, inbox.Card{Type: e.kind, URL: e.stdURL, HDURL: e.hdURL, Thumbnail: e.thumb, OriginalURL: e.originalURL})
+		previews.bindSavedPhotoMessage(e.message, e.previewCard())
 		defer previews.clearPhotoBinding()
 	}
 	if tx, _, _ := previews.cachedPhotoTile(sources[:], viewerThumbSide); tx != nil {
@@ -1138,7 +1185,7 @@ func (v *photoViewer) railPreview(e photoEntry) *tex {
 		return nil
 	}
 	if first != "" && !v.ownsPhotoLoad(first) {
-		v.enqueueRailThumb(first)
+		v.enqueueRailThumbOriented(first, e.orientation)
 	}
 	return nil
 }
@@ -1159,6 +1206,8 @@ func (v *photoViewer) stagePreview() *tex {
 		}
 		return previewTexture(poster)
 	}
+	previews.bindSavedPhotoMessage(v.entry.message, v.entry.previewCard())
+	defer previews.clearPhotoBinding()
 	for _, link := range []string{v.entry.fetchURL(v.hdMode), v.entry.stdURL, v.entry.originalURL, v.link} {
 		if !mediaURL(link) {
 			continue
@@ -1174,6 +1223,10 @@ func (v *photoViewer) stagePreview() *tex {
 }
 
 func (v *photoViewer) enqueueRailThumb(link string) {
+	v.enqueueRailThumbOriented(link, 0)
+}
+
+func (v *photoViewer) enqueueRailThumbOriented(link string, orientation uint8) {
 	if v == nil || link == "" || !mediaURL(link) {
 		return
 	}
@@ -1209,7 +1262,7 @@ func (v *photoViewer) enqueueRailThumb(link string) {
 		v.railThumbCtx, v.railThumbCancel = context.WithCancel(parent)
 	}
 	v.railThumbPending[link] = true
-	baseCtx := v.railThumbCtx
+	baseCtx := withPhotoOrientation(v.railThumbCtx, orientation)
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
@@ -1413,7 +1466,8 @@ func (r viewerFetchResult) withFallback(alt viewerFetchResult) viewerFetchResult
 }
 
 func (v *photoViewer) fetchFailed(res viewerFetchResult) {
-	if v.scheduleProcessing(res) {
+	res.expired = res.expired || v.missingPhotoExpired(res)
+	if !res.expired && v.scheduleProcessing(res) {
 		return
 	}
 	v.processing = viewerProcessing{}
@@ -1466,8 +1520,11 @@ func pollPhotoLocked() bool {
 	if v == nil {
 		return true
 	}
+	if pendingPhotoCopy != nil && pendingPhotoCopy.view == v && pendingPhotoCopy.waitViewer {
+		defer v.finishWaitingCopy()
+	}
 	now := viewerNowFn()
-	if v.message.Expire(now.UnixMilli()) || v.nearby != nil && !v.nearby.active(conversationSlotForMessage(v.message)) {
+	if !v.hasLiveAnchor(now.UnixMilli()) || v.nearby != nil && !v.nearby.active(conversationSlotForMessage(v.message)) {
 		closePhoto()
 		return true
 	}
@@ -1490,6 +1547,14 @@ func pollPhotoLocked() bool {
 	if changed && v.message.DeletedForMe {
 		closePhoto()
 		return true
+	}
+	// A child can disappear while the parent message remains intact.
+	// Recheck even when the slider is hidden and no navigation occurs.
+	if v.entry.itemIndex >= 0 && v.entry.albumTotal > 0 {
+		if _, at := v.neighborEntries(); at < 0 {
+			closePhoto()
+			return true
+		}
 	}
 	if v.pollOCR() {
 		changed = true
@@ -1531,7 +1596,7 @@ func pollPhotoLocked() bool {
 			v.dlPending = nil
 			v.dlCancel = nil
 			if !ok || dl.err != nil || dl.path == "" {
-				v.dlStatus = "Tải xuống thất bại"
+				v.dlStatus = mediaSaveError(dl.err)
 			} else {
 				v.dlStatus = "Đã lưu: " + filepath.Base(dl.path)
 				if dl.key != "" {
@@ -1540,7 +1605,7 @@ func pollPhotoLocked() bool {
 						v.lastSavedPath = dl.path
 					}
 				}
-				notice("Đã lưu trong Downloads/ZaloGo · " + filepath.Base(dl.path))
+				notice("Đã lưu về máy")
 			}
 			changed = true
 		default:
@@ -1605,6 +1670,7 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 	var list []photoEntry
 	at := -1
 	removed := false
+	inlineParentPresent := false
 	appendMessage := func(m inbox.Message, albumPos, albumTotal int) {
 		if current.message.ThreadID != "" && m.ThreadID != "" && !sameViewerThread(m.ThreadID, current.message.ThreadID) {
 			return
@@ -1616,6 +1682,13 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 			return
 		}
 		c := m.Card()
+		if c.Type == inbox.MsgTypePhotoGroup && current.itemIndex >= 0 && current.albumTotal > 0 &&
+			m.GlobalMsgID() != "" && m.GlobalMsgID() == current.message.GlobalMsgID() &&
+			(m.ClientID == "" || current.message.ClientID == "" || m.ClientID == current.message.ClientID) {
+			// The live parent is authoritative. Re-appending an older copy
+			// here would restore a revoked or replaced child (and siblings).
+			inlineParentPresent = true
+		}
 		if !isViewerMediaType(c.Type) && !mediaURL(m.Thumb) {
 			return
 		}
@@ -1633,7 +1706,7 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 			return
 		}
 		e, ok := buildPhotoEntryFromCard(m, c, -1)
-		if !ok || (!mediaURL(e.thumb) && !mediaURL(e.stdURL) && !mediaURL(e.hdURL)) {
+		if !ok || (!mediaURL(e.thumb) && !mediaURL(e.stdURL) && !mediaURL(e.hdURL) && !mediaURL(e.originalURL)) {
 			return
 		}
 		if albumTotal >= 2 {
@@ -1658,7 +1731,7 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 		appendMessage(page[j], 0, 0)
 	}
 
-	if removed || current.message.DeletedForMe || current.message.Recalled || current.message.Expired || current.message.Expire(now) {
+	if removed || inlineParentPresent && at < 0 || current.message.DeletedForMe || current.message.Recalled || current.message.Expired || current.message.Expire(now) {
 		return nil, -1
 	}
 	if at < 0 && current.primaryKey() != "" {
@@ -1704,8 +1777,25 @@ func (v *photoViewer) neighborEntries() ([]photoEntry, int) {
 	if v == nil {
 		return nil, -1
 	}
+	now := viewerNowFn().UnixMilli()
+	if !v.hasLiveAnchor(now) {
+		if v.nearby != nil {
+			if v.nearby.cancel != nil {
+				v.nearby.cancel()
+			}
+			v.nearby = nil
+		}
+		v.railPage, v.railEntries, v.railEntryIndex = nil, nil, -1
+		v.railStore, v.railChildStore = nil, nil
+		return nil, -1
+	}
 	if v.panelSource != nil {
-		return v.panelSource.neighbors(v.entry)
+		entries, at := v.panelSource.neighbors(v.entry)
+		if len(entries) != len(v.railEntries) || len(entries) > 0 && &entries[0] != &v.railEntries[0] {
+			v.preserveRailPosition(v.railEntries, entries)
+			v.railEntries = entries
+		}
+		return entries, at
 	}
 	var page []inbox.Message
 	var source *inbox.Store
@@ -1738,18 +1828,23 @@ func (v *photoViewer) neighborEntries() ([]photoEntry, int) {
 	// A timeline can update a record in place after a recall. Comparing
 	// immutable message values also catches this without re-parsing JSON
 	// on mouse motion, zoom and paint.
-	now := viewerNowFn().UnixMilli()
-	if v.railEntries != nil && (v.railExpires == 0 || now < v.railExpires) && slices.Equal(v.railPage, page) {
+	var childStore *inbox.Store
+	var childRevision uint64
+	if groups != nil && groups.store != nil && origin >= 0 {
+		childStore = groups.store
+		childRevision = childStore.Revision()
+	}
+	if v.railEntries != nil && (v.railExpires == 0 || now < v.railExpires) &&
+		(!v.railHasChildren || v.railChildStore == childStore && v.railChildRevision == childRevision) &&
+		slices.Equal(v.railPage, page) {
 		return v.railEntries, v.railEntryIndex
 	}
 	v.railPage = slices.Clone(page)
-	v.railExpires = v.entry.message.Expires
-	for _, m := range page {
-		if m.Expires > now && (v.railExpires == 0 || m.Expires < v.railExpires) {
-			v.railExpires = m.Expires
-		}
-	}
-	v.railEntries, v.railEntryIndex = collectPhotoEntries(page, v.entry)
+	v.railChildStore, v.railChildRevision = childStore, childRevision
+	entries, at := collectPhotoEntries(page, v.entry)
+	entries, at, v.railExpires, v.railHasChildren = checkRailChildren(entries, at, childStore, origin)
+	v.preserveRailPosition(v.railEntries, entries)
+	v.railEntries, v.railEntryIndex = entries, at
 	return v.railEntries, v.railEntryIndex
 }
 
@@ -1841,11 +1936,7 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
 		return
 	}
-	link := e.downloadURL(v.hdMode)
-	if !e.isVideo() && e.savedKey() == v.entry.savedKey() && v.hdLoaded == v.hdMode &&
-		e.originalURL != "" && e.originalURL == v.loadedSource {
-		link = v.loadedSource
-	}
+	link := v.downloadEntryURL(e)
 	if !mediaURL(link) {
 		v.dlStatus = "Không có liên kết để tải"
 		return
@@ -1859,10 +1950,22 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 		}
 		return
 	}
-	if v.dlPending != nil {
+	if v.dlPending != nil || v.dlChoosing {
 		return
 	}
-	c := e.mediaMessage().Card()
+	c := e.message.Card()
+	if c.Type == inbox.MsgTypePhotoGroup && e.itemIndex >= 0 && e.itemIndex < len(c.Items) {
+		c = c.Items[e.itemIndex]
+	}
+	if c.Type == model.MsgTypePhoto || c.Type == model.MsgTypeVideo || c.Type == inbox.MsgTypeDoodle || c.Type == model.MsgTypeGIF {
+		f, ok := selectedFileForCard(e.message, c, e.itemIndex, false, viewerNowFn().UnixMilli())
+		if !ok {
+			return
+		}
+		f.links = sourceChoices(c.Type, append([]string{link}, f.links...)...)
+		saveMediaAs(f, v.threadID(), v, e.savedKey())
+		return
+	}
 	name := c.FileName
 	if name == "" {
 		switch c.Type {
@@ -1913,25 +2016,10 @@ func (v *photoViewer) forwardCurrent() {
 }
 
 func (v *photoViewer) copyCurrentImage() bool {
-	if v == nil {
+	if v == nil || v.isVideo() {
 		return false
 	}
-	if v.isBlockSharing() {
-		notice("Cuộc trò chuyện này đang bật chặn chia sẻ")
-		return false
-	}
-	if v.lastPixels != nil {
-		fn := copyNRGBAToOSClipboard
-		if viewerCopyPixelsFn != nil {
-			fn = viewerCopyPixelsFn
-		}
-		if err := fn(v.lastPixels); err == nil {
-			notice("Đã sao chép hình ảnh")
-			return true
-		}
-	}
-	copyMessageImageAction(v.message)
-	return true
+	return copyPhotoEntry(v.entry, v)
 }
 
 func (v *photoViewer) canvasWidth(total int) int {
@@ -2022,7 +2110,7 @@ func (v *photoViewer) toolbar() []viewerAction {
 		{id: "forward", icon: "Share_24_Line", tooltip: "Chia sẻ", group: 0, disabled: noFwd},
 		{id: "download", icon: "Download_24_Line", tooltip: "Lưu về máy (S)", group: 0, disabled: noDL},
 		{id: "rot_left", icon: "Rotation_24_Line", tooltip: "Xoay trái (Shift+R)", group: 1, disabled: noImage},
-		{id: "ocr", icon: "ScanText_24_Line", tooltip: "Trích xuất văn bản", group: 1, disabled: noImage || blockShare || v.ocr != nil},
+		{id: "ocr", icon: "ScanText_24_Line", tooltip: "Trích xuất văn bản", group: 1, disabled: noImage || blockShare || v.lastPixels == nil || v.ocr != nil},
 		{id: "zoom_in", icon: "Zoomin_24_Line", tooltip: "Phóng to (+)", group: 2, disabled: noZoomIn},
 		{id: "zoom_out", icon: "ZoomOut_24_Line", tooltip: "Thu nhỏ (-)", group: 2, disabled: noZoomOut},
 	}
@@ -3075,7 +3163,7 @@ func (v *photoViewer) click(x, y int, double bool) {
 		pt := image.Pt(x, y)
 		reactR, sliderR, moreR, hasReact, hasSlider := v.layoutFooterRight(fy, total)
 		if pt.In(moreR) {
-			showActionForPhotoViewItem(v.entry, moreR.Min.X, fy-4)
+			showActionForPhotoViewItem(v.entry, moreR.Min.X, fy-4, false)
 			return
 		}
 		if hasSlider && pt.In(sliderR) {
@@ -3429,15 +3517,15 @@ func photoViewerRightClick(x, y int) bool {
 	// Rail thumbnail right-click targets that specific entry.
 	if idx, entry, ok := v.hitRailEntry(x, y); ok {
 		if v.sample >= 0 {
-			showActionForPhotoViewItem(photoEntry{message: inbox.Message{Image: idx + 1}}, x, y)
+			showActionForPhotoViewItem(photoEntry{message: inbox.Message{Image: idx + 1}}, x, y, false)
 		} else {
-			showActionForPhotoViewItem(entry, x, y)
+			showActionForPhotoViewItem(entry, x, y, false)
 		}
 		return true
 	}
 	// Main canvas right-click targets current item.
 	if y >= viewerHeaderH && y < H-viewerFooterH {
-		showActionForPhotoViewItem(v.entry, x, y)
+		showActionForPhotoViewItem(v.entry, x, y, true)
 		return true
 	}
 	return false

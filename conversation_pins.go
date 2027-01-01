@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -86,31 +87,160 @@ type pinControlState struct {
 	mu        sync.Mutex
 	fetchedAt int64
 	latest    map[model.ID]int64
+	flight    chan struct{}
+	again     bool
+	fresh     bool
+	failures  int
+	next      time.Time
 }
 
-func (n *network) loadPinned(ctx context.Context) {
-	s := n.pinStore
-	if s == nil || n.c == nil || n.c.Conv == nil || n.closed.Load() {
-		return
+// PinDataManager retries a timed-out GET after 5s, 10s, ..., 25s. A
+// disconnected client waits for reconnect. Code 212 means the account has
+// no server snapshot; never upload the local cache from this read path.
+func pinRetryDelay(err error, failures int) time.Duration {
+	if failures < 1 || failures > 5 || errors.Is(err, context.Canceled) {
+		return 0
 	}
-	req, stop := context.WithTimeout(ctx, 12*time.Second)
-	defer stop()
-	started := time.Now().UnixMilli()
-	revision := s.PinRevision()
-	raw, err := n.c.Conv.ListPinned(req)
-	if err != nil {
-		return
+	code := apiErrorCode(err)
+	if code == -69 || code == 212 {
+		return 0
 	}
-	ids, ok := decodeConversationPins(raw)
-	if !ok || req.Err() != nil || n.closed.Load() {
-		return
+	var timeout interface{ Timeout() bool }
+	if code == 112 || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
+		return time.Duration(failures) * 5 * time.Second
+	}
+	return time.Hour
+}
+
+func (n *network) pinListDeadline() time.Time {
+	if n.closed.Load() || n.backgroundSyncContext().Err() != nil {
+		return time.Time{}
 	}
 	p := &n.pinEvents
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if started < p.fetchedAt {
+	return p.next
+}
+
+// The boot task can load synchronously. Reconnect, import and the SDL
+// timer always schedule a worker. A newer invalidation supersedes the GET
+// in progress; all concurrent invalidations share a single follow-up GET.
+func (n *network) beginPinList(force bool, due time.Time) (<-chan struct{}, bool) {
+	p := &n.pinEvents
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if n.pinStore == nil || n.c == nil || n.c.Conv == nil || n.closed.Load() || n.backgroundSyncContext().Err() != nil {
+		return nil, false
+	}
+	if !due.IsZero() && (p.next.IsZero() || due.Before(p.next)) {
+		return nil, false
+	}
+	if force {
+		p.failures = 0
+	} else if due.IsZero() && p.fresh {
+		return nil, false
+	}
+	if p.flight != nil {
+		p.again = p.again || force
+		return p.flight, false
+	}
+	p.flight = make(chan struct{})
+	p.next, p.fresh = time.Time{}, false
+	return p.flight, true
+}
+
+func (n *network) loadPinned(ctx context.Context) {
+	if ctx.Err() != nil {
 		return
 	}
+	if _, start := n.beginPinList(true, time.Time{}); start {
+		n.fetchConversationPins(ctx)
+	}
+}
+
+func (n *network) refreshConversationPins() {
+	n.queuePinList(true, time.Time{})
+}
+
+func (n *network) queuePinList(force bool, due time.Time) <-chan struct{} {
+	if n == nil || n.wg == nil || n.ctx == nil {
+		return nil
+	}
+	// close takes bindMu before releasing the session and waiting for workers.
+	n.bindMu.Lock()
+	defer n.bindMu.Unlock()
+	if n.closed.Load() || n.ctx.Err() != nil {
+		return nil
+	}
+	done, start := n.beginPinList(force, due)
+	if start {
+		n.wg.Go(func() { n.fetchConversationPins(n.backgroundSyncContext()) })
+	}
+	return done
+}
+
+func (n *network) fetchConversationPins(ctx context.Context) {
+	p, s := &n.pinEvents, n.pinStore
+	for {
+		req, stop := context.WithTimeout(ctx, 12*time.Second)
+		started := time.Now().UnixMilli()
+		revision := s.PinRevision()
+		var raw json.RawMessage
+		err := req.Err()
+		if err == nil && !n.closed.Load() {
+			raw, err = n.c.Conv.ListPinned(req)
+		}
+		if req.Err() != nil {
+			err = req.Err()
+		}
+		stop()
+		ids, ok := decodeConversationPins(raw)
+		p.mu.Lock()
+		live := ctx.Err() == nil && !n.closed.Load() && n.backgroundSyncContext().Err() == nil
+		if live && p.again {
+			p.again = false
+			p.mu.Unlock()
+			continue
+		}
+		if live && err == nil && ok && started >= p.fetchedAt {
+			n.installPinListLocked(ids, revision, started)
+			p.fresh, p.failures = true, 0
+			p.next = time.Now().Add(24 * time.Hour)
+		} else if live {
+			p.failures++
+			if d := pinRetryDelay(err, p.failures); d > 0 {
+				p.next = time.Now().Add(d)
+			}
+		}
+		close(p.flight)
+		p.flight, p.again = nil, false
+		p.mu.Unlock()
+		wakeUI() // include the new retry/refresh deadline even on failure
+		return
+	}
+}
+
+// Called by the operation worker, never by SDL. Wait for an existing
+// request instead of racing a stale cache against an update on the phone.
+func (n *network) prepareConversationPin(ctx context.Context, op operation) (bool, error) {
+	if done := n.queuePinList(false, time.Time{}); done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	p := &n.pinEvents
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.fresh || n.closed.Load() || ctx.Err() != nil || n.backgroundSyncContext().Err() != nil {
+		return false, errors.New("không tải được danh sách ghim hội thoại")
+	}
+	return slices.Contains(n.pinStore.PinnedIDs(), op.id) != (op.action == "threadPin"), nil
+}
+
+func (n *network) installPinListLocked(ids []model.ID, revision uint64, started int64) {
+	p, s := &n.pinEvents, n.pinStore
 	p.fetchedAt = started
 	// A control may arrive after the list request left the PC. Preserve
 	// that edit even if an unpin referred to a row not yet in the cache.

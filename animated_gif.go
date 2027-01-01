@@ -162,6 +162,10 @@ func newGIFPlayerFromGIF(g *gif.GIF, now time.Time) *gifPlayer {
 }
 
 func loadPhotoResult(data []byte) photoResult {
+	return loadPhotoResultContext(context.Background(), data)
+}
+
+func loadPhotoResultContext(ctx context.Context, data []byte) photoResult {
 	if isAnimatedPhotoWebP(data) {
 		return loadViewerWebP(data)
 	}
@@ -172,7 +176,7 @@ func loadPhotoResult(data []byte) photoResult {
 			}
 		}
 	}
-	return photoResult{pixels: decodeViewerImage(data)}
+	return photoResult{pixels: decodeViewerImageContext(ctx, data)}
 }
 
 func (a *gifPlayer) computeBytes() int64 {

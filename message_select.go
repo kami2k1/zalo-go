@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -1018,60 +1016,6 @@ func (s *messageSelection) canRecallAll() bool {
 	return true
 }
 
-func selectionMediaTarget(m inbox.Message) (link, name, checksum string, ok bool) {
-	c := m.Card()
-	switch messageKind(m) {
-	case model.MsgTypePhoto:
-		link = c.HDURL
-		if link == "" {
-			link = c.URL
-		}
-		if link == "" {
-			link = c.Thumbnail
-		}
-		name = c.FileName
-		if name == "" {
-			name = "image.jpg"
-		}
-	case model.MsgTypeVideo:
-		link = c.URL
-		name = c.FileName
-		if name == "" {
-			name = "video.mp4"
-		}
-	case model.MsgTypeGIF:
-		link = c.AnimURL
-		if link == "" {
-			link = c.URL
-		}
-		if link == "" {
-			link = c.Thumbnail
-		}
-		name = "animation.gif"
-	case model.MsgTypeFile:
-		link = c.URL
-		name = c.FileName
-		if name == "" {
-			name = c.Title
-		}
-		if name == "" {
-			name = "attachment.bin"
-		}
-	case model.MsgTypeVoice:
-		link = c.URL
-		if link == "" && c.Voice != nil {
-			link = c.Voice.URL
-		}
-		name = "voice.m4a"
-	default:
-		return "", "", "", false
-	}
-	if !mediaURL(link) {
-		return "", "", "", false
-	}
-	return link, name, c.Checksum, true
-}
-
 func (s *messageSelection) hasDownloadableMedia() bool {
 	if s == nil || len(s.items) == 0 {
 		return false
@@ -1079,10 +1023,7 @@ func (s *messageSelection) hasDownloadableMedia() bool {
 	blocked := blockSharingActive(s.thread)
 	now := time.Now().UnixMilli()
 	for _, m := range s.items {
-		if !canSaveMedia(m, blocked, now) {
-			continue
-		}
-		if _, _, _, ok := selectionMediaTarget(m); ok {
+		if (m.ThreadID == "" || sameViewerThread(m.ThreadID, s.thread.String())) && canSaveMedia(m, blocked, now) {
 			return true
 		}
 	}
@@ -1090,73 +1031,11 @@ func (s *messageSelection) hasDownloadableMedia() bool {
 }
 
 func (s *messageSelection) download() {
-	if blockSharingActive(s.thread) {
+	if blockSharingActive(s.thread) && !s.hasDownloadableMedia() {
 		notice(blockSharingBlockedNotice)
 		return
 	}
 	downloadSelectedMedia(s.ordered(), s.thread, func() { groups.selection = nil })
-}
-
-func downloadSelectedMedia(items []inbox.Message, thread model.ID, started func()) {
-	if len(items) == 0 {
-		return
-	}
-	type dlTask struct {
-		link, name, checksum string
-		kind                 model.MsgType
-		message              inbox.Message
-	}
-	now := time.Now().UnixMilli()
-	blocked := blockSharingActive(thread)
-	var tasks []dlTask
-	for _, m := range items {
-		if m.ThreadID != "" && model.ID(m.ThreadID) != thread || !canSaveMedia(m, blocked, now) {
-			continue
-		}
-		if link, name, sum, ok := selectionMediaTarget(m); ok {
-			tasks = append(tasks, dlTask{link: link, name: name, checksum: sum, kind: messageKind(m), message: m})
-		}
-	}
-	if len(tasks) == 0 {
-		notice("Không có ảnh, video hoặc tệp để tải về")
-		return
-	}
-	if started != nil {
-		started()
-	}
-	if online == nil || online.ctx == nil {
-		notice(fmt.Sprintf("Đã chuẩn bị tải về %d tệp", len(tasks)))
-		return
-	}
-	notice(fmt.Sprintf("Đang tải về %d tệp…", len(tasks)))
-	baseCtx := online.ctx
-	go func() {
-		dir, err := safeDownloadDir()
-		if err != nil {
-			runOnSDLThread(func() { notice("Không thể truy cập thư mục tải xuống") })
-			return
-		}
-		done := 0
-		var lastName string
-		for _, t := range tasks {
-			reqCtx, cancel := context.WithTimeout(withSavedPhotoMessage(baseCtx, thread, t.message), 45*time.Second)
-			path, derr := downloadMediaFile(reqCtx, http.DefaultClient, dir, t.name, t.link, t.kind, t.checksum, nil)
-			cancel()
-			if derr == nil && path != "" {
-				done++
-				lastName = filepath.Base(path)
-			}
-		}
-		runOnSDLThread(func() {
-			if done == 0 {
-				notice("Không thể tải về tệp đã chọn")
-			} else if done == 1 && len(tasks) == 1 {
-				notice("Đã tải về: " + lastName)
-			} else {
-				notice(fmt.Sprintf("Đã tải về %d/%d tệp", done, len(tasks)))
-			}
-		})
-	}()
 }
 
 func (s *messageSelection) isCloudThread() bool {
@@ -1179,7 +1058,7 @@ func (s *messageSelection) buttons() []selectionButton {
 	btns := []selectionButton{
 		{label: "Sao chép", icon: "Copy_24_Line", pick: s.copy, disabled: blocked},
 		{label: "Chia sẻ", icon: "Share_24_Line", pick: s.forward, disabled: blocked},
-		{label: "Tải về", icon: "Download_24_Line", pick: s.download, disabled: blocked || !hasMedia},
+		{label: "Tải về", icon: "Download_24_Line", pick: s.download, disabled: !hasMedia},
 	}
 	// Upstream Zalo PC hides "Thu hồi" in Cloud của tôi.
 	if !s.isCloudThread() {

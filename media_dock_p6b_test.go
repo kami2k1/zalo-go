@@ -772,7 +772,7 @@ func TestP6BEmojiPackNative32All86ZaloEmoticonsKeycapsAndKeepOpen(t *testing.T) 
 	}
 }
 
-func TestP6BGIFCoverCropOneClickSendThreadIDAndChipScroll(t *testing.T) {
+func TestP6BGIFCoverCropOneClickSendThreadIDAndGridScroll(t *testing.T) {
 	resetP6BMediaDockTestState(t)
 	seedP6BTwoThreads(t)
 
@@ -820,28 +820,21 @@ func TestP6BGIFCoverCropOneClickSendThreadIDAndChipScroll(t *testing.T) {
 		t.Fatal("expected 1-click GIF send to close Media Dock")
 	}
 
-	// 2. Horizontal category chip scroll via wheel over chip bar + arrow clicks clamps cleanly.
+	// 2. The whole area below the input scrolls the GIF grid, as in PC.
 	g2 := newEmbeddedGIFPanel(0, "u-binh", gifQuery{})
-	g2.chipMaxScroll = 180
-	g2.chipBarRect = gifViewportRect{x: 100, y: 120, w: 300, h: 32}
-	g2.chipLeftRect = gifViewportRect{x: 100, y: 120, w: 24, h: 24}
-	g2.chipRightRect = gifViewportRect{x: 376, y: 120, w: 24, h: 24}
+	g2.maxScrollY = 180
 	g2.hover(nil, 200, 132)
 	g2.scroll(nil, 2)
-	if g2.chipScrollX != 72 {
-		t.Fatalf("expected chipScrollX 72 after wheel over chipBar, got %d", g2.chipScrollX)
+	if g2.scrollY != 84 {
+		t.Fatalf("wheel did not scroll the grid: %d", g2.scrollY)
 	}
-	g2.clickBody(nil, 384, 130, false)
-	if g2.chipScrollX != 180 {
-		t.Fatalf("expected chipScrollX clamped to 180 after right chip arrow, got %d", g2.chipScrollX)
-	}
-	g2.clickBody(nil, 110, 130, false)
-	if g2.chipScrollX != 40 {
-		t.Fatalf("expected chipScrollX 40 after left chip arrow, got %d", g2.chipScrollX)
+	g2.scroll(nil, 10)
+	if g2.scrollY != 180 {
+		t.Fatalf("expected limited scroll, got %d", g2.scrollY)
 	}
 	g2.scroll(nil, -10)
-	if g2.chipScrollX != 0 {
-		t.Fatalf("expected chipScrollX clamped to 0, got %d", g2.chipScrollX)
+	if g2.scrollY != 0 {
+		t.Fatalf("expected top of grid, got %d", g2.scrollY)
 	}
 	g2.close()
 }
@@ -977,10 +970,9 @@ func TestP6BMediaDockSDL2RenderAndZeroTextureLeak(t *testing.T) {
 	p.switchMode(d, popoverTabEmoji)
 	d.draw()
 
-	// GIF tab (cover crop + category chips)
+	// GIF tab with cover crop.
 	p.switchMode(d, popoverTabGIF)
 	p.gifs.ctrl.items = []gifItem{{ID: "g1", Title: "Hello", Thumb: "https://media.giphy.com/media/hello/200w.gif", Original: "https://media.giphy.com/media/hello/giphy.gif", Width: 300, Height: 200}}
-	p.gifs.ctrl.categories = []gifCategory{{ID: "c1", Name: "Vui"}, {ID: "c2", Name: "Chào"}, {ID: "c3", Name: "Cảm ơn"}}
 	d.draw()
 
 	// Docked mode render

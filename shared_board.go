@@ -1738,6 +1738,7 @@ func pinnedTopicItem(t boardTopic) inbox.Message {
 		}
 		m.ClientID = field(t.Params, "client_msg_id", "cliMsgId")
 		m.UID = field(t.Params, "senderUid")
+		m.Extra = encodePinDisplay(t)
 		return m
 	}
 	var kind model.MsgType
@@ -2099,8 +2100,8 @@ func renderTopicDetails(d *deskSheet, i int, t boardTopic, pinned bool, role boa
 		d.add("outline-clock", repeatDetailLabel(t.Repeat, t.RepeatRule), nextReminderOccurrence(t, time.Now(), time.Local).Format("15:04 · 02/01/2006"), nil)
 	}
 	d.add("outline-copy", "Copy nội dung", "", func() { copyText(t.Title) })
-	if t.Message != "" {
-		d.add("tab-msg-act", "Xem tin nhắn gốc", "", func() { jumpBoardMessage(i, r.ID, t.Message, t.Title) })
+	if t.hasMessageTarget() {
+		d.add("tab-msg-act", "Xem tin nhắn gốc", "", func() { t.jumpToOriginal(i, r.ID) })
 	}
 	if t.Kind == topicKindPoll && !r.Direct {
 		if n, e := t.ID.Int64(); e == nil && n > 0 {
@@ -2931,8 +2932,8 @@ func (p *pinList) show(i int, selecting bool) {
 		d.add(t.icon(), t.Title, t.subtitle(), func() {
 			x := newSheet(t.Title, back)
 			x.add(t.icon(), "Xem chi tiết", t.subtitle(), func() { topicDetails(i, t, true, back) })
-			if t.Message != "" {
-				x.add("tab-msg-act", "Xem tin nhắn gốc", "", func() { jumpBoardMessage(i, r.ID, t.Message, t.Title) })
+			if t.hasMessageTarget() {
+				x.add("tab-msg-act", "Xem tin nhắn gốc", "", func() { t.jumpToOriginal(i, r.ID) })
 			}
 			if !writable {
 				return

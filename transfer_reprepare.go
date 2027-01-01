@@ -25,6 +25,7 @@ type syncV2Coverage struct {
 	moved     bool
 	answered  map[string]bool
 	scoped    bool
+	windows   map[string]*syncV2Window
 }
 
 func newSyncV2Coverage(parts []string) *syncV2Coverage {
@@ -40,6 +41,14 @@ func newSyncV2Coverage(parts []string) *syncV2Coverage {
 // verified scope (which may explicitly describe an empty conversation).
 // A metadata handshake alone cannot stand in for another chat's response.
 func (c *syncV2Coverage) observe(scopes []event.SyncV2Scope, counts map[string]int, metadata bool) {
+	rows := make(syncV2BatchRows, len(counts))
+	for p, n := range counts {
+		rows[p] = &syncV2PageRows{count: n}
+	}
+	c.observePage(-1, scopes, rows, metadata)
+}
+
+func (c *syncV2Coverage) observePage(index int, scopes []event.SyncV2Scope, counts syncV2BatchRows, metadata bool) {
 	if c == nil {
 		return
 	}
@@ -49,15 +58,22 @@ func (c *syncV2Coverage) observe(scopes []event.SyncV2Scope, counts map[string]i
 		}
 	}
 	accepted := make([]event.SyncV2Scope, 0, len(scopes))
-	for _, s := range scopes {
-		if _, ok := c.cursor[s.Partition]; !ok || s.Partition == "" || s.From < 0 || s.To < 0 || s.To != 0 && s.To < s.From {
+	for i, s := range scopes {
+		if _, ok := c.cursor[s.Partition]; !ok || s.Partition == "" {
 			continue
 		}
 		if _, hasData := counts[s.Partition]; metadata && !hasData {
 			continue
 		}
 		c.scoped = true
+		if s.From < 0 || s.To < 0 || s.To != 0 && s.To < s.From {
+			// An unusable, explicit range is not a legacy response that
+			// omitted scopes. A valid later page can still cover it.
+			c.rangeWindow(s.Partition)
+			continue
+		}
 		c.answered[s.Partition] = true
+		c.recordRange(s, index, i == 0, counts[s.Partition])
 		accepted = append(accepted, s)
 	}
 	c.commit(accepted, counts)
@@ -97,12 +113,13 @@ func (c *syncV2Coverage) record(scopes []event.SyncV2Scope) {
 
 // Apply the original query's per-conversation limit across retries. Only
 // count actual messages in the newly covered range, never unrelated data.
-func (c *syncV2Coverage) commit(scopes []event.SyncV2Scope, counts map[string]int) {
+func (c *syncV2Coverage) commit(scopes []event.SyncV2Scope, counts syncV2BatchRows) {
 	for _, sc := range scopes {
 		before, ok := c.cursor[sc.Partition]
 		if !ok {
 			continue
 		}
+		w := c.rangeWindow(sc.Partition)
 		c.record([]event.SyncV2Scope{sc})
 		if c.cursor[sc.Partition] == before {
 			continue
@@ -111,7 +128,9 @@ func (c *syncV2Coverage) commit(scopes []event.SyncV2Scope, counts map[string]in
 		if !limited {
 			continue
 		}
-		left -= counts[sc.Partition]
+		n, next := counts[sc.Partition].through(w.retryRowEnd)
+		w.retryRowEnd = next
+		left -= n
 		c.remaining[sc.Partition] = left
 		if left <= 0 {
 			c.cursor[sc.Partition] = c.from - 1

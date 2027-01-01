@@ -202,7 +202,9 @@ func loadGroups(ctx context.Context, c *zalo.Client, s *inbox.Store) {
 	// V4 supplies membership IDs even when it contains no names. Do the
 	// individual confirmation reads before optional name/transfer-ID hydration.
 	// An incomplete response to getmg-v2 must not suppress those checks.
-	if authoritative && len(index) > 0 && owner != nil && owner.wg != nil && arch != nil && ctx.Err() == nil {
+	// A valid empty list is possible after leaving the last group elsewhere.
+	// Only an explicit per-group lookup can actually detach a cached row.
+	if authoritative && owner != nil && owner.wg != nil && arch != nil && ctx.Err() == nil {
 		owner.wg.Go(func() { owner.verifyRestoredGroups(ctx, arch, s, index) })
 	}
 	if err != nil || !ok {

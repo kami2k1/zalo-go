@@ -766,11 +766,15 @@ func TestP6BTextInputAndFilterLabelContextMenus(t *testing.T) {
 	closeMenu()
 
 	// Right-click over In-Chat Find box intercepts BEFORE obscured message bubble behind it!
-	searchInChat = true
+	// Bind a fresh conversation just as the header action does. Flipping
+	// the visibility bit alone leaves a stale owner on repeated SDL runs.
+	startFind()
+	t.Cleanup(closeChatSearch)
 	findText = "abc"
 	obscuredMsg := inbox.Message{ID: "901", Text: "Tin bị che", Plain: true, At: time.Now().UnixMilli()}
-	hits = []messageHit{{x: split() - 342, y: top, w: 334, h: 60, m: obscuredMsg}}
-	openContext(split()-280, top+22)
+	field := inChatPanel.layout().input
+	hits = []messageHit{{x: field.X, y: field.Y, w: field.W, h: field.H, m: obscuredMsg}}
+	openContext(field.cx(), field.cy())
 	if !slices.Equal(menusLabels(), wantInput) || menuKindTag != "input:find" {
 		t.Fatalf("in-chat find right-click leaked to bubble: items=%v tag=%q", menusLabels(), menuKindTag)
 	}

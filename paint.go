@@ -24,24 +24,25 @@ import (
 var files embed.FS
 
 type tex struct {
-	id             uintptr
-	w, h           int
-	frame          int
-	src            rect
-	packed         bool
-	pw, ph         int
-	adv            int
-	origX          int
-	baseY          int
-	baseOff        float64
-	precomp        bool
-	pinned         bool
-	srcNRGBA       *image.NRGBA
-	nativeStill    bool // full-resolution static photo, never a reduced tile or animated frame
-	cacheKey       string
-	dynGen         uint64
-	streamFrame    int
-	streamFrameSet bool
+	id               uintptr
+	w, h             int
+	frame            int
+	src              rect
+	packed           bool
+	pw, ph           int
+	adv              int
+	origX            int
+	baseY            int
+	baseOff          float64
+	precomp          bool
+	pinned           bool
+	srcNRGBA         *image.NRGBA
+	nativeStill      bool  // full-resolution static photo, never a reduced tile or animated frame
+	photoOrientation uint8 // message transform used by the preview worker (0 means file EXIF)
+	cacheKey         string
+	dynGen           uint64
+	streamFrame      int
+	streamFrameSet   bool
 }
 type key struct {
 	typ, size, mode int
@@ -2607,15 +2608,27 @@ func drawRoundedRGBA(cacheKey string, img *image.RGBA, dx, dy, dw, dh int, tl, t
 	drawRoundedNRGBA("", rgbaToNRGBA(img), dx, dy, dw, dh, tl, tr, br, bl, cover)
 }
 
+// A hard cap on just one axis changes the aspect ratio passed to the
+// cover crop. Keep a single scale for both axes and corner radii, within
+// the previous 1024² pixel budget and the preview decoder's long edge.
+func roundedPhotoScale(w, h int) float64 {
+	scale := currentDPIScale()
+	if w <= 0 || h <= 0 {
+		return scale
+	}
+	return min(scale, float64(previewMaxOutDim)/float64(max(w, h)),
+		float64(roundedMediaMaxDim)/math.Sqrt(float64(w)*float64(h)))
+}
+
 // drawRoundedNRGBA draws img at logical (dx, dy, dw, dh) clipped with smooth AA
 // per-corner radii [tl, tr, br, bl]. Caches the masked texture by cacheKey.
 func drawRoundedNRGBA(cacheKey string, img *image.NRGBA, dx, dy, dw, dh int, tl, tr, br, bl int, cover bool) {
 	if img == nil || dw < 1 || dh < 1 || renderer == 0 {
 		return
 	}
-	scale := currentDPIScale()
-	pw := min(roundedMediaMaxDim, max(1, int(math.Round(float64(dw)*scale))))
-	ph := min(roundedMediaMaxDim, max(1, int(math.Round(float64(dh)*scale))))
+	scale := roundedPhotoScale(dw, dh)
+	pw := max(1, int(math.Round(float64(dw)*scale)))
+	ph := min(roundedMediaMaxDim*roundedMediaMaxDim/pw, max(1, int(math.Round(float64(dh)*scale))))
 	ptl := int(math.Round(float64(max(0, tl)) * scale))
 	ptr := int(math.Round(float64(max(0, tr)) * scale))
 	pbr := int(math.Round(float64(max(0, br)) * scale))

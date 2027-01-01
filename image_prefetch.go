@@ -19,8 +19,9 @@ const (
 )
 
 type imagePrefetchRequest struct {
-	gen    uint64
-	cancel context.CancelFunc
+	gen      uint64
+	cancel   context.CancelFunc
+	savedKey string // scoped local gallery texture, never a network address
 }
 
 type imagePrefetchWindow struct {
@@ -171,7 +172,7 @@ func (a *avatarCache) tickImagePrefetch() {
 	if len(s.requests) >= imagePrefetchInFlight || len(a.pending) >= imagePrefetchInFlight {
 		return
 	}
-	candidates := imagePrefetchCandidates(w.view.page, w.offset, now.UnixMilli())
+	candidates, orientations := imagePrefetchPhotos(w.view.page, w.offset, now.UnixMilli())
 	s.scanned = true
 	s.more = false
 	for _, link := range candidates {
@@ -190,6 +191,7 @@ func (a *avatarCache) tickImagePrefetch() {
 			ctx = context.Background()
 		}
 		reqCtx, cancel := context.WithCancel(ctx)
+		reqCtx = withPhotoOrientation(reqCtx, orientations[link])
 		if !a.enqueueImageRequest(link, reqCtx) {
 			cancel()
 			// Pending visible requests wake SDL when done. A full queue may
@@ -221,28 +223,30 @@ func (a *avatarCache) tickImagePrefetch() {
 }
 
 func imagePrefetchCandidates(page []inbox.Message, offset int, now int64) []string {
+	links, _ := imagePrefetchPhotos(page, offset, now)
+	return links
+}
+
+func imagePrefetchPhotos(page []inbox.Message, offset int, now int64) ([]string, map[string]uint8) {
 	if len(page) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]string, 0, imagePrefetchWindowLimit)
-	seen := make(map[string]struct{}, imagePrefetchWindowLimit)
+	seen := make(map[string]uint8, imagePrefetchWindowLimit)
 	add := func(c inbox.Card, tile bool) {
-		if c.Recalled || c.Expired || c.CloudExpired || c.Size > previewMaxBytes {
+		if !albumItemAvailable(c, now) || c.Size > previewMaxBytes {
 			return
 		}
 		if c.Type != model.MsgTypePhoto && c.Type != inbox.MsgTypeDoodle {
 			return
 		}
-		sources := [3]string{c.HDURL, c.URL, c.Thumbnail}
-		if tile {
-			sources = [3]string{c.URL, c.HDURL, c.Thumbnail}
-		}
+		sources := photoPreviewSources(c, tile)
 		for _, link := range sources {
 			if !mediaURL(link) {
 				continue
 			}
 			if _, ok := seen[link]; !ok && len(out) < imagePrefetchWindowLimit {
-				seen[link] = struct{}{}
+				seen[link] = c.PhotoOrientation
 				out = append(out, link)
 			}
 			break
@@ -253,7 +257,7 @@ func imagePrefetchCandidates(page []inbox.Message, offset int, now int64) []stri
 		if len(out) >= imagePrefetchWindowLimit {
 			break
 		}
-		if m.Recalled || m.Expired || m.Transient || m.Expires > 0 && m.Expires <= now {
+		if m.Recalled || m.Expired || m.Transient || m.DeletedForMe || m.Expires > 0 && m.Expires <= now {
 			continue
 		}
 		c := m.Card()
@@ -270,5 +274,5 @@ func imagePrefetchCandidates(page []inbox.Message, offset int, now int64) []stri
 			}
 		}
 	}
-	return out
+	return out, seen
 }

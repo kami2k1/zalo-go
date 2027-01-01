@@ -119,6 +119,31 @@ func logSyncFeaturePresence(t *testing.T, stage string, version int, raw json.Ra
 	for _, location := range []string{"settings", "setttings"} {
 		settings, _ := data[location].(map[string]any)
 		features, _ := settings["features"].(map[string]any)
+		message, _ := features["search_message"].(map[string]any)
+		for _, section := range []string{"in_chat", "global", "bubble", "search_in_conv"} {
+			flags, _ := message[section].(map[string]any)
+			if section == "search_in_conv" {
+				flags, _ = features[section].(map[string]any)
+			}
+			for _, key := range []string{"enable_matching_enhance", "enable_ux_enhance", "max_load_more", "max_init_load", "bonus_load_more", "max_kw_len", "max_preview_len", "bonus_preview_len", "max_preview_file_len", "btn_jump_minimode"} {
+				if value, ok := flags[key].(float64); ok && value >= 0 && value <= 10000 {
+					t.Logf("desktop switch %s.%s=%g", section, key, value)
+				}
+			}
+		}
+		for _, section := range []string{"out_app_notification", "date_picker_filter"} {
+			flags, _ := features[section].(map[string]any)
+			for _, key := range []string{"enable_v2", "enable_presets", "enable_improve_by_window_version", "min_sound_interval_per_user", "time_out_to_close_noti_window", "time_out_to_close_noti_other_platform"} {
+				switch value := flags[key].(type) {
+				case bool:
+					t.Logf("desktop switch %s.%s=%t", section, key, value)
+				case float64:
+					if value >= 0 && value <= 600000 {
+						t.Logf("desktop switch %s.%s=%g", section, key, value)
+					}
+				}
+			}
+		}
 		v2, _ := features["sync_2_pc"].(map[string]any)
 		for _, field := range []string{"sync_re_prepare_max_rounds", "sync_prepare_max_attempts", "sync_conv_list_batch_max_attempts", "sync_keep_batch_wait_across_idle", "batch_size", "conversations_batch_size", "max_number_of_concurrent_sync_items", "max_batch_fail", "full_resync_round", "promote_orphan_ranges"} {
 			switch num := v2[field].(type) {

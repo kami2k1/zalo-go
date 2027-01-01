@@ -30,9 +30,15 @@ func joinTimelineWindow(s *inbox.Store, slot int, page []inbox.Message, next int
 			more, next, evicted, err = s.PageWithRetention(slot, next, inbox.MaxPage)
 			page = append(page, more...)
 		}
+		// The first RAM page may straddle a gap, and a continuation
+		// fetched above may introduce it too. Clip only after walking the
+		// journal so an old tail cannot leapfrog the next SQL cursor.
+		if len(history) >= inbox.MaxPage {
+			page = keepArchiveHead(online.archive, history[len(history)-1], page)
+		}
 		// Never append an older, disconnected slice after a wrapped link
 		// or a page with deleted messages at the end of the scan budget.
-		if evicted || next >= 0 {
+		if len(page) > 0 && (evicted || next >= 0) && page[len(page)-1].At > oldest {
 			tail := page[len(page)-1]
 			if !slices.ContainsFunc(history, func(m inbox.Message) bool { return m.ID == tail.ID }) {
 				if i := slices.IndexFunc(history, func(m inbox.Message) bool { return m.At <= tail.At }); i >= 0 {

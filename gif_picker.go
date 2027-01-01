@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/url"
 	"strconv"
 	"strings"
@@ -16,10 +17,12 @@ import (
 )
 
 const (
-	gifSourceSuggestion  = 2 // Zalo PC SGG_SRC_SUGGESTION
-	gifPageSize          = 20
-	gifSearchLimit       = 50             // Zalo PC search_by_kw_limit (pretty.js:341394)
-	gifTrendingLimit     = 50             // Zalo PC get_trending_limit (pretty.js:341394)
+	gifSourceSuggestion = 2 // Zalo PC SGG_SRC_SUGGESTION
+	// PC getGifByCategory, searchGif and getGifTrending default to ten.
+	// Only the initial trending fetch passes get_trending_limit explicitly.
+	gifPageSize          = 10
+	gifSearchLimit       = gifPageSize
+	gifTrendingLimit     = 50
 	gifSearchCacheTTL    = 24 * time.Hour // Zalo PC expired_cache_time: 86400s
 	gifSearchCacheMax    = 16
 	gifSearchDebounce    = 200 * time.Millisecond
@@ -31,13 +34,11 @@ const (
 	gifPanelHeaderH      = pcEmojiTabH
 	gifPanelSearchTop    = pcEmojiTabH + 8
 	gifPanelSearchH      = 32
-	gifPanelCatTop       = gifPanelSearchTop + gifPanelSearchH + 6
-	gifPanelCatH         = 26
-	gifPanelContentTop   = gifPanelCatTop + gifPanelCatH + 6
+	gifPanelContentTop   = gifPanelSearchTop + gifPanelSearchH + 6
 	gifPanelTileH        = 65
 	gifPanelTileGap      = 4
 	gifPanelRowPitch     = gifPanelTileH + gifPanelTileGap
-	gifPanelLabelH       = 28
+	gifPanelLabelH       = 40 // 13px text, 1.5 line height and 10px vertical padding
 	gifPanelFooterAction = 36
 )
 
@@ -119,7 +120,6 @@ type gifService interface {
 	GiphySearch(ctx context.Context, keyword string, page, count int) (json.RawMessage, error)
 	GiphyCategories(ctx context.Context) (json.RawMessage, error)
 	GiphyGIFs(ctx context.Context, categoryID string, page, count int) (json.RawMessage, error)
-	GiphyDicts(ctx context.Context) (json.RawMessage, error)
 	GiphyGIFsByDict(ctx context.Context, dictID string, page, count int) (json.RawMessage, error)
 }
 
@@ -290,10 +290,11 @@ func parseGIFCategories(raw json.RawMessage, isDict bool) []gifCategory {
 const recentGIFsPrefKey = "recent-gifs/v1"
 
 type gifSessionSnapshot struct {
-	trending    []gifItem
-	trendingRaw int
-	categories  []gifCategory
-	updatedAt   time.Time
+	trending     []gifItem
+	trendingRaw  int
+	trendingMore bool
+	categories   []gifCategory
+	updatedAt    time.Time
 }
 
 var (
@@ -427,14 +428,15 @@ func loadGIFSessionCache(accountID string, now time.Time) (gifSessionSnapshot, b
 		return gifSessionSnapshot{}, false
 	}
 	return gifSessionSnapshot{
-		trending:    append([]gifItem(nil), snap.trending...),
-		trendingRaw: snap.trendingRaw,
-		categories:  append([]gifCategory(nil), snap.categories...),
-		updatedAt:   snap.updatedAt,
+		trending:     append([]gifItem(nil), snap.trending...),
+		trendingRaw:  snap.trendingRaw,
+		trendingMore: snap.trendingMore,
+		categories:   append([]gifCategory(nil), snap.categories...),
+		updatedAt:    snap.updatedAt,
 	}, true
 }
 
-func saveGIFSessionCache(accountID string, trending []gifItem, trendingRaw int, categories []gifCategory, now time.Time) {
+func saveGIFSessionCache(accountID string, trending []gifItem, trendingRaw int, trendingMore bool, categories []gifCategory, now time.Time) {
 	if accountID == "" || accountID == "private" {
 		return
 	}
@@ -444,6 +446,7 @@ func saveGIFSessionCache(accountID string, trending []gifItem, trendingRaw int, 
 	if len(trending) > 0 {
 		snap.trending = append([]gifItem(nil), trending...)
 		snap.trendingRaw = trendingRaw
+		snap.trendingMore = trendingMore
 		snap.updatedAt = now
 	}
 	if len(categories) > 0 {
@@ -485,7 +488,7 @@ type gifCatResult struct {
 	err  error
 }
 
-// gifPickerController manages trending, categories/dicts, search, and pagination
+// gifPickerController manages trending, categories, search, and pagination
 // with strict request generation tracking and cancellation so that late or
 // out-of-order responses NEVER overwrite newer queries.
 type gifPickerController struct {
@@ -506,6 +509,7 @@ type gifPickerController struct {
 	items            []gifItem
 	trendingCache    []gifItem
 	trendingRawCount int
+	trendingMore     bool
 	offset           int
 	hasMore          bool
 
@@ -520,9 +524,13 @@ type gifPickerController struct {
 	searchDue      time.Time
 	debounceDelay  time.Duration
 
-	results    chan gifFetchResult
-	catResults chan gifCatResult
-	closed     bool
+	// Only the newest result in each stream can still be displayed. Holding
+	// one per stream avoids dropping the current reply behind cancelled ones
+	// when the UI is too busy to poll between requests.
+	resultMu  sync.Mutex
+	result    *gifFetchResult
+	catResult *gifCatResult
+	closed    bool
 
 	searchCache    map[string]gifSearchCacheEntry
 	searchCacheSeq uint64
@@ -544,8 +552,6 @@ func newGIFPickerController(svc gifService, parentCtx context.Context, wg *sync.
 		wg:            wg,
 		accountID:     accountID,
 		debounceDelay: gifSearchDebounce,
-		results:       make(chan gifFetchResult, 16),
-		catResults:    make(chan gifCatResult, 8),
 		searchCache:   make(map[string]gifSearchCacheEntry),
 	}
 }
@@ -569,7 +575,7 @@ func gifQueryLimit(q gifQuery) int {
 	switch {
 	case q.word != "":
 		return gifSearchLimit
-	case q.category != "" || q.dictID != "":
+	case q.category != "" || q.dictID != "" || q.offset > 0:
 		return gifPageSize
 	default:
 		return gifTrendingLimit
@@ -646,24 +652,7 @@ func (p *gifPickerController) startRequest(mode gifMode, q gifQuery, appendPage 
 		if cached, ok := p.lookupSearchCache(q.word, q.offset, p.clock()); ok {
 			p.loading = false
 			p.loadingMore = false
-			if appendPage {
-				seen := make(map[string]bool, len(p.items))
-				for _, it := range p.items {
-					seen[it.canonicalKey()] = true
-				}
-				for _, it := range cached.items {
-					ck := it.canonicalKey()
-					if !seen[ck] {
-						seen[ck] = true
-						p.items = append(p.items, it)
-					}
-				}
-				p.offset += cached.rawCount
-			} else {
-				p.items = append([]gifItem(nil), cached.items...)
-				p.offset = q.offset + cached.rawCount
-			}
-			p.hasMore = cached.rawCount >= limit
+			p.applyPage(q, cached.items, cached.rawCount, appendPage)
 			return
 		}
 	}
@@ -712,11 +701,12 @@ func (p *gifPickerController) startRequest(mode gifMode, q gifQuery, appendPage 
 			rawCount: rawCount,
 			err:      err,
 		}
-		select {
-		case p.results <- res:
-			wakeUI()
-		default:
+		p.resultMu.Lock()
+		if p.result == nil || res.gen > p.result.gen {
+			p.result = &res
 		}
+		p.resultMu.Unlock()
+		wakeUI()
 	}
 	if p.wg != nil {
 		p.wg.Go(run)
@@ -738,12 +728,12 @@ func (p *gifPickerController) loadQuery(q gifQuery) {
 	}
 	q.word = strings.TrimSpace(q.word)
 	switch {
-	case q.word != "":
+	case q.word != "" && units(q.word) > 1:
 		p.startRequest(gifModeSearch, q, false)
 	case q.category != "" || q.dictID != "":
 		p.startRequest(gifModeCategory, q, false)
 	default:
-		p.startRequest(gifModeTrending, q, false)
+		p.loadTrending()
 	}
 }
 
@@ -769,29 +759,12 @@ func (p *gifPickerController) loadCategories() {
 		if err == nil {
 			cats = parseGIFCategories(raw, false)
 		}
-		if ctx.Err() == nil {
-			if dictRaw, dictErr := svc.GiphyDicts(ctx); dictErr == nil {
-				dicts := parseGIFCategories(dictRaw, true)
-				seen := make(map[string]bool, len(cats))
-				for _, c := range cats {
-					seen["c:"+c.ID] = true
-				}
-				for _, d := range dicts {
-					if !seen["d:"+d.ID] {
-						seen["d:"+d.ID] = true
-						cats = append(cats, d)
-					}
-				}
-				if len(cats) > 0 {
-					err = nil
-				}
-			}
+		p.resultMu.Lock()
+		if p.catResult == nil || gen > p.catResult.gen {
+			p.catResult = &gifCatResult{gen: gen, cats: cats, err: err}
 		}
-		select {
-		case p.catResults <- gifCatResult{gen: gen, cats: cats, err: err}:
-			wakeUI()
-		default:
-		}
+		p.resultMu.Unlock()
+		wakeUI()
 	}
 	if p.wg != nil {
 		p.wg.Go(run)
@@ -820,7 +793,7 @@ func (p *gifPickerController) searchNow(keyword string) {
 		return
 	}
 	kw := normalizeGIFSearchKeyword(keyword)
-	if kw == "" {
+	if kw == "" || units(keyword) <= 1 {
 		p.clearSearch()
 		return
 	}
@@ -835,7 +808,11 @@ func (p *gifPickerController) setSearchInput(keyword string, now time.Time) {
 		return
 	}
 	kw := normalizeGIFSearchKeyword(keyword)
-	if kw == "" {
+	// The PC picker checks JavaScript string length before starting a search.
+	if kw == "" || units(keyword) <= 1 {
+		if p.mode == gifModeTrending && !p.pendingSearch && (p.loading || len(p.items) > 0) {
+			return
+		}
 		p.clearSearch()
 		return
 	}
@@ -844,6 +821,9 @@ func (p *gifPickerController) setSearchInput(keyword string, now time.Time) {
 	p.mode = gifModeSearch
 	p.query = gifQuery{word: kw}
 	p.errMsg = ""
+	p.items = nil
+	p.hasMore = false
+	p.offset = 0
 	p.loading = true
 	p.loadingMore = false
 	p.pendingSearch = true
@@ -867,7 +847,7 @@ func (p *gifPickerController) clearSearch() {
 	if len(p.trendingCache) > 0 {
 		p.items = append([]gifItem(nil), p.trendingCache...)
 		p.offset = p.trendingRawCount
-		p.hasMore = p.trendingRawCount >= gifTrendingLimit
+		p.hasMore = p.trendingMore
 		return
 	}
 	p.loadTrending()
@@ -892,6 +872,26 @@ func (p *gifPickerController) retry() {
 	p.loadQuery(q)
 }
 
+func (p *gifPickerController) applyPage(q gifQuery, items []gifItem, rawCount int, appendPage bool) {
+	if !appendPage {
+		p.items = nil
+	}
+	seen := make(map[string]bool, len(p.items)+len(items))
+	for _, item := range p.items {
+		seen[item.canonicalKey()] = true
+	}
+	for _, item := range items {
+		k := item.canonicalKey()
+		if !seen[k] {
+			seen[k] = true
+			p.items = append(p.items, item)
+		}
+	}
+	// Offsets count server rows, including duplicates and invalid tiles.
+	p.offset = q.offset + rawCount
+	p.hasMore = rawCount >= gifQueryLimit(q)
+}
+
 func (p *gifPickerController) poll(now time.Time) bool {
 	if p == nil || p.closed {
 		return false
@@ -904,13 +904,14 @@ func (p *gifPickerController) poll(now time.Time) bool {
 		p.searchNow(kw)
 		changed = true
 	}
-	for {
-		select {
-		case res := <-p.results:
-			if p.closed || res.gen != p.gen {
-				p.staleDropped++
-				continue
-			}
+	p.resultMu.Lock()
+	res, cres := p.result, p.catResult
+	p.result, p.catResult = nil, nil
+	p.resultMu.Unlock()
+	if res != nil {
+		if res.gen != p.gen {
+			p.staleDropped++
+		} else {
 			p.cancel = nil
 			p.loading = false
 			p.loadingMore = false
@@ -920,71 +921,34 @@ func (p *gifPickerController) poll(now time.Time) bool {
 				} else {
 					p.errMsg = "Không tải được GIF. Vui lòng thử lại."
 				}
-				changed = true
-				continue
-			}
-			p.errMsg = ""
-			if res.append {
-				seen := make(map[string]bool, len(p.items))
-				for _, it := range p.items {
-					seen[it.canonicalKey()] = true
-				}
-				for _, it := range res.items {
-					k := it.canonicalKey()
-					if !seen[k] {
-						seen[k] = true
-						p.items = append(p.items, it)
-					}
-				}
-				p.offset += res.rawCount
 			} else {
-				seen := make(map[string]bool, len(res.items))
-				dedup := make([]gifItem, 0, len(res.items))
-				for _, it := range res.items {
-					k := it.canonicalKey()
-					if !seen[k] {
-						seen[k] = true
-						dedup = append(dedup, it)
-					}
+				p.errMsg = ""
+				p.applyPage(res.query, res.items, res.rawCount, res.append)
+				if p.mode == gifModeSearch && res.query.word != "" {
+					p.putSearchCache(res.query.word, res.query.offset, res.items, res.rawCount, now)
 				}
-				p.items = dedup
-				p.offset = res.query.offset + res.rawCount
-			}
-			p.hasMore = res.rawCount >= gifQueryLimit(res.query)
-			if p.mode == gifModeSearch && res.query.word != "" {
-				p.putSearchCache(res.query.word, res.query.offset, res.items, res.rawCount, now)
-			}
-			if p.mode == gifModeTrending && p.query.word == "" && p.query.category == "" && p.query.dictID == "" {
-				p.trendingCache = append([]gifItem(nil), p.items...)
-				p.trendingRawCount = p.offset
-				saveGIFSessionCache(p.accountID, p.trendingCache, p.trendingRawCount, p.categories, now)
+				if p.mode == gifModeTrending {
+					p.trendingCache = append([]gifItem(nil), p.items...)
+					p.trendingRawCount, p.trendingMore = p.offset, p.hasMore
+					saveGIFSessionCache(p.accountID, p.trendingCache, p.trendingRawCount, p.trendingMore, p.categories, now)
+				}
 			}
 			changed = true
-		default:
-			goto drainCats
 		}
 	}
-drainCats:
-	for {
-		select {
-		case cres := <-p.catResults:
-			if p.closed || cres.gen != p.catGen {
-				continue
-			}
-			p.catCancel = nil
-			p.catLoading = false
-			if cres.err != nil {
-				p.catErr = "Không tải được danh mục GIF"
-			} else if len(cres.cats) > 0 {
-				p.categories = cres.cats
-				p.catErr = ""
-				saveGIFSessionCache(p.accountID, p.trendingCache, p.trendingRawCount, p.categories, now)
-			}
-			changed = true
-		default:
-			return changed
+	if cres != nil && cres.gen == p.catGen {
+		p.catCancel = nil
+		p.catLoading = false
+		if cres.err != nil {
+			p.catErr = "Không tải được danh mục GIF"
+		} else if len(cres.cats) > 0 {
+			p.categories = cres.cats
+			p.catErr = ""
+			saveGIFSessionCache(p.accountID, p.trendingCache, p.trendingRawCount, p.trendingMore, p.categories, now)
 		}
+		changed = true
 	}
+	return changed
 }
 
 func (p *gifPickerController) close() {
@@ -1014,21 +978,15 @@ type gifLayoutRow struct {
 	top     int
 }
 
-type gifChipRect struct {
-	x, y, w, h int
-	isTrending bool
-	cat        gifCategory
-}
-
 type gifTileHit struct {
 	rect  gifViewportRect
 	item  gifItem
 	index int
 }
 
-// gifPanel implements the exact Zalo PC 340x420 .media-dock GIF popover
-// (STICKER | EMOJI | GIF tabs, "Tìm kiếm GIF" search bar, category chips,
-// "Gần đây" / "Xu hướng" sections, 2-column viewport-animated .gif__thumb grid,
+// gifPanel implements the desktop .media-dock GIF popover
+// (STICKER | EMOJI | GIF tabs, "Tìm kiếm GIF" search bar,
+// "Gần đây" / "Xu hướng" sections, viewport-animated .gif__thumb grid,
 // and inline preview + send preserving dimensions & URLs).
 //
 // It satisfies deskSheet's sheetPanel interface:
@@ -1041,47 +999,38 @@ type gifTileHit struct {
 //	poll(*deskSheet) bool
 //	close()
 type gifPanel struct {
-	chatIndex    int
-	threadID     model.ID
-	embedded     bool
-	oneClickSend bool
-	ctrl         *gifPickerController
-	cache        *gifCache
-	ownsCache    bool
+	chatIndex      int
+	threadID       model.ID
+	embedded       bool
+	docked         bool
+	rowSeed        uint64
+	viewportHeight int
+	oneClickSend   bool
+	ctrl           *gifPickerController
+	cache          *gifCache
+	ownsCache      bool
 
-	scrollY       int
-	maxScrollY    int
-	focusIdx      int
-	chipScrollX   int
-	chipMaxScroll int
-	previewItem   *gifItem
-	previewErr    string
-	previewPause  bool
+	scrollY      int
+	maxScrollY   int
+	focusIdx     int
+	previewItem  *gifItem
+	previewErr   string
+	previewPause bool
 
-	chips         []gifChipRect
-	chipBarRect   gifViewportRect
-	chipLeftRect  gifViewportRect
-	chipRightRect gifViewportRect
-	tileHits      []gifTileHit
-	moreRect      gifViewportRect
-	retryRect     gifViewportRect
-	sendRect      gifViewportRect
-	pauseRect     gifViewportRect
-	backRect      gifViewportRect
-	lastInput     string
-	pickerURLs    map[string]struct{}
-	onSend        func(chatIndex int, item gifItem) bool
+	tileHits   []gifTileHit
+	retryRect  gifViewportRect
+	sendRect   gifViewportRect
+	pauseRect  gifViewportRect
+	backRect   gifViewportRect
+	lastInput  string
+	pickerURLs map[string]struct{}
+	onSend     func(chatIndex int, item gifItem) bool
 
-	hoverX, hoverY int
-	hoverTileIdx   int
-	hoverChipIdx   int
-	hoverChipLeft  bool
-	hoverChipRight bool
-	hoverMore      bool
-	hoverRetry     bool
-	hoverBack      bool
-	hoverPause     bool
-	hoverSend      bool
+	hoverTileIdx int
+	hoverRetry   bool
+	hoverBack    bool
+	hoverPause   bool
+	hoverSend    bool
 }
 
 func newGIFPanel(chatIndex int, q gifQuery) *gifPanel {
@@ -1123,32 +1072,30 @@ func newGIFPanelWithDeps(chatIndex int, q gifQuery, svc gifService, ctx context.
 		ownsCache:    ownsCache,
 		focusIdx:     -1,
 		hoverTileIdx: -1,
-		hoverChipIdx: -1,
+		rowSeed:      rand.Uint64(),
 		lastInput:    q.word,
 		pickerURLs:   make(map[string]struct{}),
 	}
 	// Hydrate from account-scoped session cache to eliminate reopen waterfalls.
-	hasCachedCats := false
 	hasCachedTrend := false
 	if snap, ok := loadGIFSessionCache(accountID, ctrl.clock()); ok {
 		if len(snap.categories) > 0 {
 			ctrl.categories = snap.categories
-			hasCachedCats = true
 		}
 		if len(snap.trending) > 0 {
 			ctrl.trendingCache = snap.trending
 			ctrl.trendingRawCount = snap.trendingRaw
+			ctrl.trendingMore = snap.trendingMore
 			hasCachedTrend = true
 		}
 	}
-	if !hasCachedCats {
-		ctrl.loadCategories()
-	}
+	// PC refreshes the category catalog on a revision event. Opening the
+	// picker displays recent and trending GIFs without a catalog request.
 	if q.word == "" && q.category == "" && q.dictID == "" && hasCachedTrend {
 		ctrl.mode = gifModeTrending
 		ctrl.items = append([]gifItem(nil), ctrl.trendingCache...)
 		ctrl.offset = ctrl.trendingRawCount
-		ctrl.hasMore = ctrl.trendingRawCount >= gifTrendingLimit
+		ctrl.hasMore = ctrl.trendingMore
 	} else {
 		ctrl.loadQuery(q)
 	}
@@ -1196,26 +1143,32 @@ func (g *gifPanel) freezeOffTab() {
 	g.releasePickerCacheEntries()
 }
 
+func (g *gifPanel) resetGrid() {
+	g.previewItem = nil
+	g.previewErr = ""
+	g.hoverTileIdx = -1
+	g.tileHits = g.tileHits[:0]
+	g.retryRect = gifViewportRect{}
+	g.scrollY = 0
+	g.focusIdx = -1
+}
+
 func (g *gifPanel) onEnterTab(d *deskSheet, q gifQuery) {
 	if g == nil || g.ctrl == nil {
 		return
 	}
-	g.previewItem = nil
-	g.previewErr = ""
-	g.hoverTileIdx = -1
-	g.hoverChipIdx = -1
-	g.scrollY = 0
-	g.focusIdx = -1
+	g.resetGrid()
+	g.lastInput = q.word
 	if q.word != "" || q.category != "" || q.dictID != "" {
-		g.lastInput = q.word
 		g.ctrl.loadQuery(q)
+		return
+	}
+	if g.ctrl.mode != gifModeTrending {
+		g.ctrl.clearSearch()
 		return
 	}
 	if len(g.ctrl.items) == 0 && !g.ctrl.loading && g.ctrl.svc != nil {
 		g.ctrl.loadTrending()
-	}
-	if len(g.ctrl.categories) == 0 && !g.ctrl.catLoading && g.ctrl.svc != nil {
-		g.ctrl.loadCategories()
 	}
 }
 
@@ -1241,50 +1194,55 @@ func (g *gifPanel) allDisplayedItems() ([]gifItem, []gifItem) {
 
 func (g *gifPanel) buildRows() ([]gifLayoutRow, []gifItem) {
 	recents, mainItems := g.allDisplayedItems()
-	var rows []gifLayoutRow
-	var flat []gifItem
+	flat := mainItems
+	if len(recents) > 0 {
+		// Recent items are already a copy. Without them the controller
+		// slice itself is the flat list, including on animation frames.
+		flat = append(recents, mainItems...)
+	}
+	indices := make([]int, len(flat))
+	for i := range indices {
+		indices[i] = i
+	}
+	rows := make([]gifLayoutRow, 0, (len(flat)+1)/2+3)
 	y := 0
 
-	addGrid := func(label string, items []gifItem) {
+	addGrid := func(label string, items []gifItem, start int) {
 		if label != "" {
 			rows = append(rows, gifLayoutRow{isLabel: true, label: label, height: gifPanelLabelH, top: y})
 			y += gifPanelLabelH
 		}
-		for i := 0; i < len(items); i += 2 {
-			endIdx := min(len(items), i+2)
-			pair := items[i:endIdx]
-			idxs := make([]int, len(pair))
-			for k := range pair {
-				idxs[k] = len(flat)
-				flat = append(flat, pair[k])
-			}
-			rows = append(rows, gifLayoutRow{items: pair, indices: idxs, height: gifPanelRowPitch, top: y})
+		// PC chooses 2–4 tiles per row, or 2–5 when docked. Replaying the
+		// same sequence keeps tiles under the pointer as frames animate.
+		rng := rand.NewPCG(g.rowSeed, uint64(len(label)))
+		extra := 2
+		if g.docked {
+			extra = 3
+		}
+		for i := 0; i < len(items); {
+			columns := 2 + (int(rng.Uint64()%uint64(2*extra))+1)/2
+			endIdx := min(len(items), i+columns)
+			rows = append(rows, gifLayoutRow{
+				items: items[i:endIdx], indices: indices[start+i : start+endIdx],
+				height: gifPanelRowPitch, top: y,
+			})
 			y += gifPanelRowPitch
+			i = endIdx
 		}
 	}
 
 	if len(recents) > 0 {
-		addGrid("Gần đây", recents)
+		addGrid("Gần đây", recents, 0)
 	}
-	mainLabel := "Xu hướng"
-	switch g.ctrl.mode {
-	case gifModeCategory:
-		if g.ctrl.query.label != "" {
-			mainLabel = g.ctrl.query.label
-		} else {
-			mainLabel = "Danh mục"
-		}
-	case gifModeSearch:
-		if g.ctrl.query.word != "" {
-			mainLabel = "Kết quả · " + g.ctrl.query.word
-		} else {
-			mainLabel = "Kết quả tìm kiếm"
-		}
+	// PC search and category results start directly with the grid.
+	mainLabel := ""
+	if g.ctrl.mode == gifModeTrending {
+		mainLabel = "Xu hướng"
 	}
 	if len(mainItems) > 0 {
-		addGrid(mainLabel, mainItems)
+		addGrid(mainLabel, mainItems, len(recents))
 	}
-	if g.ctrl.hasMore || g.ctrl.loadingMore {
+	if g.ctrl.loadingMore {
 		rows = append(rows, gifLayoutRow{isMore: true, height: gifPanelFooterAction, top: y})
 		y += gifPanelFooterAction
 	}
@@ -1294,104 +1252,10 @@ func (g *gifPanel) buildRows() ([]gifLayoutRow, []gifItem) {
 func (g *gifPanel) contentViewport(x, y, w, h int) gifViewportRect {
 	topOff := gifPanelContentTop
 	if g != nil && g.embedded {
-		topOff = popoverSearchY + popoverSearchH + 6 + gifPanelCatH + 6
+		topOff = popoverSearchY + popoverSearchH + 6
 	}
 	topY := y + topOff
 	return gifViewportRect{x: x + 4, y: topY, w: w - 8, h: max(40, y+h-topY-6)}
-}
-
-func (g *gifPanel) drawChipStrip(x, y, w, catTop int) {
-	c := theme
-	cy := y + catTop
-	g.chips = g.chips[:0]
-	g.chipBarRect = gifViewportRect{x + 8, cy, max(40, w-16), gifPanelCatH}
-	g.chipLeftRect = gifViewportRect{}
-	g.chipRightRect = gifViewportRect{}
-
-	type chipSpec struct {
-		label      string
-		active     bool
-		isTrending bool
-		cat        gifCategory
-		w          int
-	}
-	specs := make([]chipSpec, 0, 1+len(g.ctrl.categories))
-	addSpec := func(label string, active, isTrending bool, cat gifCategory) {
-		cw := min(116, width(label, 12, 1)+18)
-		specs = append(specs, chipSpec{label: label, active: active, isTrending: isTrending, cat: cat, w: cw})
-	}
-	addSpec("Xu hướng", g.ctrl.mode == gifModeTrending, true, gifCategory{})
-	for _, cat := range g.ctrl.categories {
-		active := g.ctrl.mode == gifModeCategory && (g.ctrl.query.category == cat.ID || g.ctrl.query.dictID == cat.ID)
-		addSpec(cat.Name, active, false, cat)
-	}
-
-	totalW := 0
-	for i, sp := range specs {
-		totalW += sp.w
-		if i+1 < len(specs) {
-			totalW += 6
-		}
-	}
-	availW := max(40, w-16)
-	needArrows := totalW > availW
-	const arrowW = 22
-	stripX := x + 8
-	stripW := availW
-	if needArrows {
-		g.chipLeftRect = gifViewportRect{x + 8, cy, arrowW, gifPanelCatH}
-		g.chipRightRect = gifViewportRect{x + w - 8 - arrowW, cy, arrowW, gifPanelCatH}
-		stripX = x + 8 + arrowW + 2
-		stripW = max(40, w-16-arrowW*2-4)
-	}
-	g.chipMaxScroll = max(0, totalW-stripW)
-	g.chipScrollX = max(0, min(g.chipMaxScroll, g.chipScrollX))
-
-	clipPush(stripX, cy, stripW, gifPanelCatH)
-	cx := stripX - g.chipScrollX
-	for i, sp := range specs {
-		bg, fg := c.tile, c.fg
-		if sp.active {
-			bg, fg = c.selected, c.accent
-		} else if g.hoverChipIdx == i {
-			bg = c.tileHover
-		}
-		if cx+sp.w > stripX && cx < stripX+stripW {
-			box(cx, cy, sp.w, gifPanelCatH, 13, bg)
-			center(cx+sp.w/2, cy+gifPanelCatH/2, 12, trim(sp.label, sp.w-10, 12, 1), fg, 1)
-			visL := max(stripX, cx)
-			visR := min(stripX+stripW, cx+sp.w)
-			if visR > visL {
-				g.chips = append(g.chips, gifChipRect{x: visL, y: cy, w: visR - visL, h: gifPanelCatH, isTrending: sp.isTrending, cat: sp.cat})
-			}
-		}
-		cx += sp.w + 6
-	}
-	clipPop()
-
-	if needArrows {
-		lBG := c.tile
-		if g.hoverChipLeft && g.chipScrollX > 0 {
-			lBG = c.tileHover
-		}
-		lInk := c.fg
-		if g.chipScrollX <= 0 {
-			lInk = c.soft
-		}
-		box(g.chipLeftRect.x, g.chipLeftRect.y, g.chipLeftRect.w, g.chipLeftRect.h, 11, lBG)
-		ico("chevron-left", g.chipLeftRect.x+g.chipLeftRect.w/2, g.chipLeftRect.y+g.chipLeftRect.h/2, 12, lInk)
-
-		rBG := c.tile
-		if g.hoverChipRight && g.chipScrollX < g.chipMaxScroll {
-			rBG = c.tileHover
-		}
-		rInk := c.fg
-		if g.chipScrollX >= g.chipMaxScroll {
-			rInk = c.soft
-		}
-		box(g.chipRightRect.x, g.chipRightRect.y, g.chipRightRect.w, g.chipRightRect.h, 11, rBG)
-		ico("chevron-right", g.chipRightRect.x+g.chipRightRect.w/2, g.chipRightRect.y+g.chipRightRect.h/2, 12, rInk)
-	}
 }
 
 func (g *gifPanel) drawInDock(d *deskSheet, p *emojiPanel) {
@@ -1399,6 +1263,7 @@ func (g *gifPanel) drawInDock(d *deskSheet, p *emojiPanel) {
 		return
 	}
 	x, y, w, h := p.popoverRect()
+	g.docked = p.docked
 	now := g.ctrl.clock()
 	drawMediaDockChrome(p, x, y, w, h, popoverTabGIF)
 	if g.previewItem != nil {
@@ -1406,7 +1271,6 @@ func (g *gifPanel) drawInDock(d *deskSheet, p *emojiPanel) {
 		return
 	}
 	drawMediaDockSearch(p, d, x, y, w, "Tìm kiếm GIF", g.ctrl.loading)
-	g.drawChipStrip(x, y, w, popoverSearchY+popoverSearchH+6)
 	g.drawGrid(x, y, w, h, now)
 }
 
@@ -1486,7 +1350,6 @@ func (g *gifPanel) draw(d *deskSheet) {
 		ico("close_18", sx+sw-16, sy+sh/2, 13, c.sub)
 	}
 
-	g.drawChipStrip(x, y, w, gifPanelCatTop)
 	g.drawGrid(x, y, w, h, now)
 }
 
@@ -1494,6 +1357,7 @@ func (g *gifPanel) drawGrid(x, y, w, h int, now time.Time) {
 	c := theme
 	// Scrollable GIF Grid Viewport (.gif-content).
 	vp := g.contentViewport(x, y, w, h)
+	g.viewportHeight = vp.h
 	rows, flat := g.buildRows()
 	totalH := 0
 	if len(rows) > 0 {
@@ -1503,7 +1367,6 @@ func (g *gifPanel) drawGrid(x, y, w, h int, now time.Time) {
 	g.maxScrollY = max(0, totalH-vp.h)
 	g.scrollY = min(max(0, g.scrollY), g.maxScrollY)
 	g.tileHits = g.tileHits[:0]
-	g.moreRect = gifViewportRect{}
 	g.retryRect = gifViewportRect{}
 
 	clipPush(vp.x, vp.y, vp.w, vp.h)
@@ -1530,15 +1393,12 @@ func (g *gifPanel) drawGrid(x, y, w, h int, now time.Time) {
 			center(midX, midY+14, 13, "Không tìm thấy kết quả", c.sub, 0)
 		}
 	} else {
-		colW := (vp.w - 14 - gifPanelTileGap) / 2
 		for _, row := range rows {
 			ry := vp.y + row.top - g.scrollY
 			rowRect := gifViewportRect{vp.x, ry, vp.w, row.height}
 			if !rowRect.intersects(vp) {
-				// Freeze offscreen tiles immediately so they never consume CPU/GPU.
-				for _, item := range row.items {
-					g.cache.markVisibleInViewport(item.animURL(), rowRect, vp, frame, now)
-				}
+				// syncVisibility freezes unseen URLs after the whole grid. The
+				// same URL may still be playing under Recent.
 				continue
 			}
 			if row.isLabel {
@@ -1546,33 +1406,27 @@ func (g *gifPanel) drawGrid(x, y, w, h int, now time.Time) {
 				continue
 			}
 			if row.isMore {
-				mw, mh := 132, 28
-				g.moreRect = gifViewportRect{vp.x + (vp.w-mw)/2, ry + 4, mw, mh}
-				mBG := c.tile
-				if g.hoverMore {
-					mBG = c.tileHover
-				}
-				box(g.moreRect.x, g.moreRect.y, g.moreRect.w, g.moreRect.h, 14, mBG)
-				txt := "Xem thêm GIF"
-				if g.ctrl.loadingMore {
-					txt = "Đang tải…"
-				}
-				center(g.moreRect.x+mw/2, g.moreRect.y+mh/2, 12, txt, c.fg, 1)
+				ico("icon-outline-sync", vp.x+vp.w/2, ry+row.height/2, 26, c.sub)
 				continue
 			}
+			colW := (vp.w - 14 - (len(row.items)-1)*gifPanelTileGap) / len(row.items)
 			for col, item := range row.items {
 				tx := vp.x + 4 + col*(colW+gifPanelTileGap)
 				tileRect := gifViewportRect{tx, ry + 2, colW, gifPanelTileH}
 				idx := row.indices[col]
 				animLink := item.animURL()
-				entry, vis := g.cache.markVisibleInViewport(animLink, tileRect, vp, frame, now)
-				if !vis {
+				if animLink == "" || !tileRect.intersects(vp) {
 					continue
 				}
-				if g.pickerURLs != nil && animLink != "" {
+				entry := g.cache.markVisible(animLink, frame, now)
+				if g.pickerURLs != nil {
 					g.pickerURLs[animLink] = struct{}{}
 				}
-				g.tileHits = append(g.tileHits, gifTileHit{rect: tileRect, item: item, index: idx})
+				// A partially scrolled tile must not receive clicks on the search bar.
+				hit := tileRect
+				hit.y = max(tileRect.y, vp.y)
+				hit.h = min(tileRect.y+tileRect.h, vp.y+vp.h) - hit.y
+				g.tileHits = append(g.tileHits, gifTileHit{rect: hit, item: item, index: idx})
 				box(tileRect.x, tileRect.y, tileRect.w, tileRect.h, 4, c.tile)
 				if canvas, gen, ok := g.cache.canvasFor(animLink); ok {
 					// Centered cover aspect crop + high-quality scaling + 4x4 AA rounded corners.
@@ -1730,18 +1584,11 @@ func (g *gifPanel) hover(d *deskSheet, mx, my int) bool {
 	if g == nil {
 		return false
 	}
-	g.hoverX, g.hoverY = mx, my
 	prevTile := g.hoverTileIdx
-	prevChip := g.hoverChipIdx
-	prevL, prevR := g.hoverChipLeft, g.hoverChipRight
-	prevMore, prevRetry := g.hoverMore, g.hoverRetry
+	prevRetry := g.hoverRetry
 	prevBack, prevPause, prevSend := g.hoverBack, g.hoverPause, g.hoverSend
 
 	g.hoverTileIdx = -1
-	g.hoverChipIdx = -1
-	g.hoverChipLeft = false
-	g.hoverChipRight = false
-	g.hoverMore = false
 	g.hoverRetry = false
 	g.hoverBack = false
 	g.hoverPause = false
@@ -1753,17 +1600,6 @@ func (g *gifPanel) hover(d *deskSheet, mx, my int) bool {
 			g.hoverPause = pointInRect(mx, my, g.pauseRect)
 			g.hoverSend = pointInRect(mx, my, g.sendRect)
 		} else {
-			g.hoverChipLeft = pointInRect(mx, my, g.chipLeftRect)
-			g.hoverChipRight = pointInRect(mx, my, g.chipRightRect)
-			if !g.hoverChipLeft && !g.hoverChipRight {
-				for i, chip := range g.chips {
-					if mx >= chip.x && mx < chip.x+chip.w && my >= chip.y && my < chip.y+chip.h {
-						g.hoverChipIdx = i
-						break
-					}
-				}
-			}
-			g.hoverMore = pointInRect(mx, my, g.moreRect)
 			g.hoverRetry = pointInRect(mx, my, g.retryRect)
 			for _, hit := range g.tileHits {
 				if pointInRect(mx, my, hit.rect) {
@@ -1775,10 +1611,6 @@ func (g *gifPanel) hover(d *deskSheet, mx, my int) bool {
 	}
 
 	return prevTile != g.hoverTileIdx ||
-		prevChip != g.hoverChipIdx ||
-		prevL != g.hoverChipLeft ||
-		prevR != g.hoverChipRight ||
-		prevMore != g.hoverMore ||
 		prevRetry != g.hoverRetry ||
 		prevBack != g.hoverBack ||
 		prevPause != g.hoverPause ||
@@ -1802,45 +1634,8 @@ func (g *gifPanel) clickBody(d *deskSheet, mx, my int, right bool) {
 		return
 	}
 
-	// Category chip horizontal scroll arrows.
-	if !right && pointInRect(mx, my, g.chipLeftRect) {
-		g.chipScrollX = max(0, g.chipScrollX-140)
-		return
-	}
-	if !right && pointInRect(mx, my, g.chipRightRect) {
-		g.chipScrollX = min(g.chipMaxScroll, g.chipScrollX+140)
-		return
-	}
-
-	// Category chips.
-	if !right {
-		for _, chip := range g.chips {
-			if mx >= chip.x && mx < chip.x+chip.w && my >= chip.y && my < chip.y+chip.h {
-				g.scrollY = 0
-				g.focusIdx = -1
-				if d != nil {
-					d.input = ""
-					d.entry = draftEditor{}
-					d.entryOffset = 0
-				}
-				g.lastInput = ""
-				if chip.isTrending {
-					g.ctrl.clearSearch()
-				} else {
-					g.ctrl.selectCategory(chip.cat)
-				}
-				return
-			}
-		}
-	}
-
-	// Retry / Load more buttons.
 	if !right && pointInRect(mx, my, g.retryRect) {
 		g.ctrl.retry()
-		return
-	}
-	if !right && pointInRect(mx, my, g.moreRect) {
-		g.ctrl.loadMore()
 		return
 	}
 
@@ -1920,8 +1715,7 @@ func (g *gifPanel) click(d *deskSheet, mx, my int, right bool) {
 		d.entry = draftEditor{}
 		d.entryOffset = 0
 		g.lastInput = ""
-		g.scrollY = 0
-		g.focusIdx = -1
+		g.resetGrid()
 		g.ctrl.clearSearch()
 		return
 	}
@@ -1933,14 +1727,9 @@ func (g *gifPanel) scroll(d *deskSheet, delta int) {
 	if g == nil || g.previewItem != nil {
 		return
 	}
-	// Horizontal scroll when pointer hovers over the category chip strip.
-	if g.chipMaxScroll > 0 && pointInRect(g.hoverX, g.hoverY, g.chipBarRect) {
-		g.chipScrollX = max(0, min(g.chipMaxScroll, g.chipScrollX+delta*36))
-		return
-	}
 	step := delta * 42
 	g.scrollY = min(g.maxScrollY, max(0, g.scrollY+step))
-	if g.maxScrollY > 0 && g.scrollY >= g.maxScrollY-gifPanelRowPitch && g.ctrl.hasMore {
+	if delta > 0 && g.scrollY >= g.maxScrollY-gifPanelRowPitch && g.ctrl.hasMore {
 		g.ctrl.loadMore()
 	}
 }
@@ -1953,9 +1742,7 @@ func (g *gifPanel) onInput(d *deskSheet) {
 		return
 	}
 	g.lastInput = d.input
-	g.previewItem = nil
-	g.scrollY = 0
-	g.focusIdx = -1
+	g.resetGrid()
 	g.ctrl.setSearchInput(d.input, g.ctrl.clock())
 }
 
@@ -2004,7 +1791,7 @@ func (g *gifPanel) keyInDock(d *deskSheet, p *emojiPanel, code int, ctrl, shift 
 			return false
 		}
 	}
-	if code == keyUpArrow && g.focusIdx <= 1 && p != nil {
+	if code == keyUpArrow && p != nil && g.adjacentGridIndex(-1) < 0 {
 		g.focusIdx = -1
 		p.searchFocused = true
 		return true
@@ -2072,20 +1859,18 @@ func (g *gifPanel) key(d *deskSheet, code int, ctrl bool) bool {
 		}
 	case keyUpArrow:
 		if len(flat) > 0 {
-			if g.focusIdx <= 1 {
-				g.focusIdx = -1
-			} else {
-				g.focusIdx = max(0, g.focusIdx-2)
-				g.ensureFocusedVisible(rows)
-			}
+			g.focusIdx = g.adjacentGridIndex(-1)
+			g.ensureFocusedVisible(rows)
 			return true
 		}
 	case keyDownArrow:
 		if len(flat) > 0 {
 			if g.focusIdx < 0 {
 				g.focusIdx = 0
-			} else {
-				g.focusIdx = min(len(flat)-1, g.focusIdx+2)
+			} else if next := g.adjacentGridIndex(1); next >= 0 {
+				g.focusIdx = next
+			} else if g.ctrl.hasMore {
+				g.ctrl.loadMore()
 			}
 			g.ensureFocusedVisible(rows)
 			return true
@@ -2094,19 +1879,41 @@ func (g *gifPanel) key(d *deskSheet, code int, ctrl bool) bool {
 	return false
 }
 
+func (g *gifPanel) adjacentGridIndex(step int) int {
+	rows, _ := g.buildRows()
+	for i, row := range rows {
+		for col, idx := range row.indices {
+			if idx != g.focusIdx {
+				continue
+			}
+			for j := i + step; j >= 0 && j < len(rows); j += step {
+				next := rows[j].indices
+				if len(next) > 0 {
+					return next[(2*col+1)*len(next)/(2*len(row.indices))]
+				}
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
 func (g *gifPanel) ensureFocusedVisible(rows []gifLayoutRow) {
 	if g == nil || g.focusIdx < 0 {
 		return
 	}
-	_, y, w, h := gifPanelBounds()
-	vp := g.contentViewport(0, y, w, h)
+	height := g.viewportHeight
+	if height <= 0 {
+		_, y, w, h := gifPanelBounds()
+		height = g.contentViewport(0, y, w, h).h
+	}
 	for _, row := range rows {
 		for _, idx := range row.indices {
 			if idx == g.focusIdx {
 				if row.top < g.scrollY {
 					g.scrollY = row.top
-				} else if row.top+row.height > g.scrollY+vp.h {
-					g.scrollY = max(0, row.top+row.height-vp.h)
+				} else if row.top+row.height > g.scrollY+height {
+					g.scrollY = max(0, row.top+row.height-height)
 				}
 				return
 			}

@@ -16,7 +16,11 @@ import (
 // client-ID matches). The raw edge remains a real SQLite row. The caller
 // already runs on the history worker, never the SDL thread.
 func documentViewWindow(ctx context.Context, a *archive, thread model.ID, edge inbox.Message, newer bool) ([]inbox.Message, error) {
-	page, err := a.window(ctx, thread, edge, newer)
+	return documentViewWindowLimit(ctx, a, thread, edge, newer, inbox.MaxPage)
+}
+
+func documentViewWindowLimit(ctx context.Context, a *archive, thread model.ID, edge inbox.Message, newer bool, limit int) ([]inbox.Message, error) {
+	page, err := a.windowLimit(ctx, thread, edge, newer, limit)
 	if err != nil || len(page) < inbox.MaxPage || len(thread) < 2 || thread[0] != 'u' || !a.isCloudThread(thread) {
 		return page, err
 	}

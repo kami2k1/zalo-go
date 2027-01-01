@@ -118,6 +118,11 @@ func TestV2RetryAfterHundredUnterminatedBatches(t *testing.T) {
 			if i == 99 {
 				scopes = []event.SyncV2Scope{{Partition: part}}
 			}
+			if requests == 2 {
+				// The successful retry returns the rest of group/502,
+				// including its message at the requested edge (9800).
+				scopes = []event.SyncV2Scope{{Partition: part, To: 9800}}
+			}
 			raw, _ := json.Marshal(map[string]any{"syncId": sid, "idx": i, "isLast": requests == 2, "batchType": typ, "msgUrl": url, "scopes": scopes})
 			m.HandleControlEvent("transfer_sync2", "upload_batch", raw)
 		}
@@ -266,13 +271,13 @@ func TestV2PartialCoverageKeepsOriginalLimit(t *testing.T) {
 	w := syncV2Work{kind: "message", parts: []string{"a", "b"}}
 	c := w.coverage()
 	c.remaining["a"] = 50
-	c.commit([]event.SyncV2Scope{{Partition: "a", From: 501}}, map[string]int{"a": 28, "b": 50})
+	c.commit([]event.SyncV2Scope{{Partition: "a", From: 501}}, syncV2BatchRows{"a": {count: 28}, "b": {count: 50}})
 	r, ok := w.retryMissing(c, 1, &TransferError{Code: TransferErrReceiveTimeout})
 	if !ok || r.upper["a"] != 500 || r.limits["a"] != 22 {
 		t.Fatalf("wrong cursor %+v", r)
 	}
 	next := r.coverage()
-	next.commit([]event.SyncV2Scope{{Partition: "a", From: 101, To: 500}}, map[string]int{"a": 22})
+	next.commit([]event.SyncV2Scope{{Partition: "a", From: 101, To: 500}}, syncV2BatchRows{"a": {count: 22}})
 	if next.cursor["a"] >= next.from {
 		t.Fatal("retry exceeded configured message limit")
 	}

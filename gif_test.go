@@ -878,7 +878,7 @@ func TestGIFParseCategoriesDictsAndSendPreservingDimensions(t *testing.T) {
 		t.Fatalf("item 1 fallback/thumb derivation failed: %+v", items[1])
 	}
 
-	// 2. Verify controller loads trending (limit=50), categories + dicts (CORE-0508..0513), search (limit=50, @GIF/# normalization, 24h cache TTL), and pagination.
+	// 2. Initial trending uses 50. Search and category requests use 10.
 	var lastTrendLimit, lastSearchLimit int
 	var lastSearchKW string
 	var searchCalls int
@@ -902,13 +902,13 @@ func TestGIFParseCategoriesDictsAndSendPreservingDimensions(t *testing.T) {
 	ctrl.loadTrending()
 	gifTestWait(t, time.Second, func() bool {
 		ctrl.poll(clock)
-		return !ctrl.loading && !ctrl.catLoading && len(ctrl.items) == 1 && len(ctrl.categories) == 3
-	}, "controller failed to load trending + categories + dicts")
+		return !ctrl.loading && !ctrl.catLoading && len(ctrl.items) == 1 && len(ctrl.categories) == 2
+	}, "controller failed to load trending and the requested categories")
 	if lastTrendLimit != gifTrendingLimit {
 		t.Fatalf("expected Zalo PC trending limit %d, got %d", gifTrendingLimit, lastTrendLimit)
 	}
 
-	// Verify "@GIF #vui" normalizes to "vui", requests limit=50, caches for 24h, and expires after 24h.
+	// Verify "@GIF #vui" normalizes to "vui", requests ten results, and caches for 24h.
 	ctrl.searchNow("@GIF #vui")
 	gifTestWait(t, time.Second, func() bool {
 		ctrl.poll(clock)
@@ -930,14 +930,14 @@ func TestGIFParseCategoriesDictsAndSendPreservingDimensions(t *testing.T) {
 		return !ctrl.loading && searchCalls == 2
 	}, "expired 24h search cache did not re-fetch")
 
-	// Select category (GiphyGIFs) then dictionary chip (GiphyGIFsByDict).
+	// A direct dictionary query still uses gifsbydict without fetching the catalog.
 	ctrl.selectCategory(ctrl.categories[0])
 	gifTestWait(t, time.Second, func() bool {
 		ctrl.poll(time.Now())
 		return !ctrl.loading && len(ctrl.items) == 1 && ctrl.items[0].ID == "cate-10"
 	}, "category GIFs failed to load")
 
-	ctrl.selectCategory(ctrl.categories[2])
+	ctrl.loadQuery(gifQuery{dictID: "99"})
 	gifTestWait(t, time.Second, func() bool {
 		ctrl.poll(time.Now())
 		return !ctrl.loading && len(ctrl.items) == 1 && ctrl.items[0].ID == "dict-99"
@@ -1081,9 +1081,10 @@ func TestGIFPanelSDLRenderAndInteraction(t *testing.T) {
 	gifBytes := gifTestSimpleBytes(t, 24, 24, 4, 5)
 	now := time.Unix(1_700_000_000, 0)
 
-	// Build 10 trending GIFs (5 rows -> bottom rows are scrolled offscreen initially).
+	// The last row must stay outside the viewport even at four tiles per row.
+	const gridCount = 24
 	var payloads []map[string]any
-	for i := range 10 {
+	for i := range gridCount {
 		payloads = append(payloads, gifTestItemPayload(
 			"tile"+string(rune('a'+i)),
 			"GIF "+string(rune('A'+i)),
@@ -1098,8 +1099,8 @@ func TestGIFPanelSDLRenderAndInteraction(t *testing.T) {
 
 	cache := newGIFCache(gifCacheConfig{
 		maxBytes:    4 << 20,
-		maxEntries:  16,
-		maxTextures: 12,
+		maxEntries:  gridCount + 4,
+		maxTextures: gridCount + 4,
 		now:         func() time.Time { return now },
 		fetchFn: func(ctx context.Context, rawURL string) ([]byte, bool, error) {
 			return gifBytes, false, nil
@@ -1115,10 +1116,10 @@ func TestGIFPanelSDLRenderAndInteraction(t *testing.T) {
 
 	gifTestWait(t, time.Second, func() bool {
 		panel.poll(nil)
-		return !panel.ctrl.loading && len(panel.ctrl.items) == 10
-	}, "SDL panel failed to load 10 trending GIFs")
+		return !panel.ctrl.loading && len(panel.ctrl.items) == gridCount
+	}, "SDL panel failed to load trending GIFs")
 
-	// Pre-populate decoded GIFs on main thread for all 10 grid tile thumbnails.
+	// Pre-populate decoded GIFs on the main thread.
 	for _, it := range panel.ctrl.items {
 		cache.putRaw(it.animURL(), gifBytes, now)
 	}
@@ -1148,19 +1149,18 @@ func TestGIFPanelSDLRenderAndInteraction(t *testing.T) {
 	if pw != gifPanelWidth || ph != gifPanelHeight || px < 8 || py < titleH {
 		t.Fatalf("unexpected Zalo PC popover bounds: x=%d y=%d w=%d h=%d", px, py, pw, ph)
 	}
-	// Verify viewport-only animation: with 10 tiles (5 rows of 69px = 345px + label > ~290px viewport),
-	// visible count must be strictly less than total 10 tiles (bottom tiles frozen offscreen).
+	// The dynamic rows extend below the viewport, so the final tile stays frozen.
 	st := cache.stats()
-	if len(panel.tileHits) == 0 || len(panel.tileHits) >= 10 {
-		t.Fatalf("expected partial visible tile set in viewport, got %d of 10", len(panel.tileHits))
+	if len(panel.tileHits) == 0 || len(panel.tileHits) >= gridCount {
+		t.Fatalf("expected part of the grid to be visible, got %d of %d", len(panel.tileHits), gridCount)
 	}
-	if st.VisibleCount >= 10 || st.PlayingCount == 0 {
+	if st.VisibleCount >= gridCount || st.PlayingCount == 0 {
 		t.Fatalf("viewport-only animation invariant failed: stats=%+v", st)
 	}
 
 	// Tick 50ms: visible tile advances, offscreen last tile stays at frame 0.
 	firstURL := panel.ctrl.items[0].animURL()
-	lastURL := panel.ctrl.items[9].animURL()
+	lastURL := panel.ctrl.items[gridCount-1].animURL()
 	now = now.Add(50 * time.Millisecond)
 	if !panel.poll(d) {
 		t.Fatal("expected visible GIF tile to advance on poll")
@@ -1171,6 +1171,33 @@ func TestGIFPanelSDLRenderAndInteraction(t *testing.T) {
 	if cache.entries[lastURL].player.frameIndex() != 0 {
 		t.Fatalf("offscreen tile animated while outside popover viewport: frame=%d", cache.entries[lastURL].player.frameIndex())
 	}
+
+	// The same animation can be visible under Recent but offscreen under
+	// Trending. Only the union of visible tiles determines playback.
+	recordRecentGIF("sdl-acc", panel.ctrl.items[gridCount-1])
+	frame++
+	panel.draw(d)
+	now = now.Add(50 * time.Millisecond)
+	panel.poll(d)
+	if e := cache.entries[lastURL]; e == nil || !e.visible || e.player == nil || e.player.frameIndex() != 1 {
+		t.Fatal("offscreen duplicate in trending stopped the visible recent GIF")
+	}
+	panel.scrollY = gifPanelLabelH + 24
+	frame++
+	panel.draw(d)
+	vp := panel.contentViewport(px, py, pw, ph)
+	if len(panel.tileHits) == 0 || panel.tileHits[0].rect.y != vp.y {
+		t.Fatal("the first scrolled tile has an unclipped or missing hit box")
+	}
+	for _, hit := range panel.tileHits {
+		if hit.rect.y < vp.y || hit.rect.y+hit.rect.h > vp.y+vp.h {
+			t.Fatalf("tile overlaps controls outside the viewport: %+v", hit.rect)
+		}
+	}
+	clearRecentGIFs("sdl-acc")
+	panel.scrollY = 0
+	frame++
+	panel.draw(d)
 
 	// Click first tile -> opens inline preview preserving dimensions & URLs.
 	var sentItem gifItem

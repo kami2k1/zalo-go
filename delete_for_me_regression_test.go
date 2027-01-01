@@ -181,6 +181,9 @@ func TestDeleteForMeCanReloadReadOnlyLegacyArchive(t *testing.T) {
 	if _, err := a.db.Exec("DROP INDEX hist_deleted_for_me"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := a.db.Exec("DROP TABLE history_suppressed"); err != nil {
+		t.Fatal(err)
+	}
 	reader := &archive{db: a.readDB, index: a.index}
 	for range 2 {
 		if err := reader.loadDeletions(); err != nil {

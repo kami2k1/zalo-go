@@ -170,32 +170,46 @@ func (a *archive) syncDocumentHistory(ctx context.Context, c *zalo.Client, start
 	}
 	id := cloudOfMeThreadID(c)
 	if id == "" {
+		// An unavailable SendToMe identity cannot finish a saved job.
+		job, err := a.readDocumentJob(ctx)
+		if err != nil {
+			return err
+		}
+		if job != nil {
+			return errDocumentHistory
+		}
 		return nil
 	}
 	a.SetCloudThread(id)
 	if start {
-		if err := a.writeSetting(pendingDocumentHistoryKey, true); err != nil {
-			return err
-		}
-	} else {
-		var pending bool
-		if err := a.readSetting(pendingDocumentHistoryKey, &pending); err != nil || !pending {
+		if err := a.ensureDocumentJob(id); err != nil {
 			return err
 		}
 	}
 	deferCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	from, err := a.resumeDirectCloud(deferCtx, id)
-	if err != nil {
-		return err
-	}
-	if start || from.mid == "0" {
-		from = cloudCursor{mid: zalo.MaxCloudMsgID}
-	}
 	seen := make(map[cloudCursor]bool)
 	for {
 		if err := deferCtx.Err(); err != nil {
 			return err
+		}
+		job, err := a.readDocumentJob(deferCtx)
+		if err != nil || job == nil {
+			return err
+		}
+		from := cloudCursor{mid: job.From, old: job.Old}
+		if job.Target == "" {
+			// Convert a boolean checkpoint from the previous format.
+			job.Target = id
+			from, err = a.resumeDirectCloud(deferCtx, id)
+			if err != nil {
+				return err
+			}
+			if from.mid == "0" {
+				from = cloudCursor{mid: zalo.MaxCloudMsgID}
+			}
+		} else if job.Target != id {
+			return ErrTransferAccountMismatch
 		}
 		if phoneHistoryDiskFull(archiveVolumeSpace(a.dir)) {
 			return &TransferError{Code: TransferErrPCLowStorage, Message: "PC storage full"}
@@ -203,7 +217,13 @@ func (a *archive) syncDocumentHistory(ctx context.Context, c *zalo.Client, start
 		if seen[from] {
 			return errors.New("repeated My Documents cursor")
 		}
-		next, _, err := syncCloud(deferCtx, a, id, from, cloudReader(c), func(int, int) {})
+		next, _, err := syncCloudPages(deferCtx, a, id, from, cloudReader(c), func(int, int) {}, job)
+		if errors.Is(err, errDocumentHistorySuperseded) {
+			// Another reader advanced the same cursor or a new import queued
+			// a fresh first page. Re-read the durable state before fetching.
+			clear(seen)
+			continue
+		}
 		if errors.Is(err, errCloudSyncBusy) {
 			select {
 			case <-deferCtx.Done():
@@ -217,8 +237,7 @@ func (a *archive) syncDocumentHistory(ctx context.Context, c *zalo.Client, start
 		}
 		seen[from] = true
 		if next.mid == "" {
-			return a.writeSetting(pendingDocumentHistoryKey, nil)
+			return nil
 		}
-		from = next
 	}
 }

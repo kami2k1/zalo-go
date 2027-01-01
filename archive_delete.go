@@ -32,6 +32,9 @@ func (a *archive) DeletionBoundaries() map[model.ID]inbox.DeletionBoundary {
 }
 
 func (a *archive) loadDeletions() error {
+	if err := a.loadSuppressedPins(); err != nil {
+		return err
+	}
 	if err := a.loadDeletedMessages(); err != nil {
 		return err
 	}

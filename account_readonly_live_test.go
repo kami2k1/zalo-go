@@ -393,7 +393,7 @@ func TestLiveMyDocumentsReadOnly(t *testing.T) {
 	checkDocumentProjectionReadOnly(t, a, cloudOfMeThreadID(c))
 	compareMyDocumentsHistory(t, c, a)
 	if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_WHEEL") == "1" {
-		checkDocumentWheelSDL(t, a, cloudOfMeThreadID(c), os.Getenv("LIVE_DOCS_WHEEL_VISIBLE") == "1")
+		checkDocumentWheelFromSnapshotSDL(t, a, cloudOfMeThreadID(c), os.Getenv("LIVE_DOCS_WHEEL_VISIBLE") == "1", os.Getenv("LIVE_DOCS_WHEEL_AFTER_IMPORT") == "1")
 	} else if os.Getenv("TEST_GPU") == "1" && os.Getenv("LIVE_DOCS_SDL") == "1" {
 		checkReadOnlyTimeline(t, t.Context(), a, cloudOfMeThreadID(c))
 	}
@@ -955,6 +955,9 @@ func openReadProbeArchive(t *testing.T, c *zalo.Client, cfg zalo.Config) *archiv
 	a.db = db
 	if a.verifyOrBindOwner(c.SelfID()) != nil {
 		t.Fatal("owner check failed")
+	}
+	if a.loadDeletions() != nil || a.readSetting(membershipPrefKey, &a.membership) != nil {
+		t.Fatal("cannot confirm local history visibility")
 	}
 	return a
 }

@@ -136,7 +136,7 @@ func scanAliasProbeBatch(ctx context.Context, tx *sql.Tx, legacy []aliasProbeSou
 		for pending.Len() > 0 && len(page) < pageSize {
 			c := heap.Pop(&pending).(*aliasProbeCursor)
 			lo = c.at
-			if len(c.mid) != 16 || len(c.global) != 0 && len(c.global) != 16 {
+			if len(c.mid) != 16 || len(c.global) != 0 && len(c.global) != 16 && !isSync2ReplayTag(c.global) {
 				return errors.New("invalid legacy message index")
 			}
 			for _, id := range [][]byte{c.mid, c.global} {
@@ -163,7 +163,7 @@ func scanAliasProbeBatch(ctx context.Context, tx *sql.Tx, legacy []aliasProbeSou
 					rs.Close()
 					return err
 				}
-				if len(mid) != 16 || len(global) != 0 && len(global) != 16 {
+				if len(mid) != 16 || len(global) != 0 && len(global) != 16 && !isSync2ReplayTag(global) {
 					rs.Close()
 					return errors.New("invalid current message index")
 				}

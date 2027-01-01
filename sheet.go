@@ -209,6 +209,7 @@ type recordMeter struct {
 	last    int64
 }
 type deskSheet struct {
+	departure                      *groupAvailability
 	secret                         bool
 	secretMax                      int
 	hidden                         bool
@@ -478,6 +479,10 @@ func (d *deskSheet) tabsY() int {
 }
 
 func (d *deskSheet) bounds() sheetBounds {
+	if p, ok := d.panel.(*pinNoticePanel); ok {
+		b := p.layout().box
+		return sheetBounds{x: b.X, y: b.Y, w: b.W, h: b.H}
+	}
 	if p, ok := d.panel.(*pollEditor); ok {
 		l := p.layout()
 		return sheetBounds{x: l.x, y: l.y, w: l.w, h: l.h}
@@ -1144,6 +1149,15 @@ func (d *deskSheet) entryEditor() *draftEditor {
 		d.entryOffset = 0
 	}
 	return e
+}
+
+// Body text selections need both coordinates. Entry editors are single-line.
+func (d *deskSheet) dragSelection(x, y int) {
+	if p, ok := d.panel.(*pinNoticePanel); ok {
+		p.drag(x, y)
+		return
+	}
+	d.placeInput(x-d.bounds().x, true)
 }
 
 func (d *deskSheet) placeInput(x int, extend bool) {

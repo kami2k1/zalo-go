@@ -1140,7 +1140,9 @@ func TestAlertSuppressionRules(t *testing.T) {
 		t.Fatalf("focused selected chat should not flash/sound: flashes=%d sounds=%d", flashes, sounds)
 	}
 
-	// 12. Per-conversation 5s sound cooldown, 4.5s banner auto-close, and activeCall sound suppression.
+	// 12. The versioned notification path adds the per-conversation 5s
+	// sound interval. The in-app banner keeps its independent lifetime.
+	n.c = testChatDisplayClient(t, zalo.ChatDisplayConfig{NotificationTiming: zalo.NotificationTiming{UseOSVersion: true}}, nil)
 	windowFocused = false
 	tCool := tSel.Add(20 * time.Second)
 	n.alerts.incoming <- "20"

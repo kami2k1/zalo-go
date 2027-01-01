@@ -87,141 +87,142 @@ review	account_tools.go:3415	transferAccountEditor	hint	Tìm ngân hàng		""
 review	account_tools.go:3433	transferAccountEditor	action	Chưa tải được danh sách ngân hàng		""
 exact	account_tools.go:3440	transferAccountEditor	action	Số tài khoản	STR_BANK_ACCOUNT_NUM	""
 exact	account_tools.go:3455	transferAccountEditor	action	Chủ tài khoản	STR_BANK_ACCOUNT_NAME	""
-exact	actions.go:2108	drawOverlays	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
-review	actions.go:2313	openTextInputContextMenu	disabled	Cắt		""
-review	actions.go:2315	openTextInputContextMenu	action	Cắt		""
-exact	actions.go:2318	openTextInputContextMenu	disabled	Sao chép	STR_COPY_0	STR_ZAVI_COPY
-exact	actions.go:2320	openTextInputContextMenu	action	Sao chép	STR_COPY_0	STR_ZAVI_COPY
-review	actions.go:2323	openTextInputContextMenu	disabled	Dán		""
-review	actions.go:2325	openTextInputContextMenu	action	Dán		""
-exact	actions.go:2328	openTextInputContextMenu	disabled	Chọn tất cả	STR_MENU_BUTTON_SELECT_ALL,STR_SELECT_ALL	STR_ALL_CONTACT,STR_SELECT_ALL_NOTFICATION_TAB
-exact	actions.go:2330	openTextInputContextMenu	action	Chọn tất cả	STR_MENU_BUTTON_SELECT_ALL,STR_SELECT_ALL	STR_ALL_CONTACT,STR_SELECT_ALL_NOTFICATION_TAB
-exact	actions.go:2549	openFilterLabelContextMenu	action	Thêm hội thoại vào phân loại	STR_ADD_CONVERSATION_TO_LABEL_TITLE	""
-exact	actions.go:2561	openFilterLabelContextMenu	action	Gửi tin đồng thời	STR_SEND_BROADCAST_MESSAGE	STR_BROADCAST_TO_LABEL_2
-exact	actions.go:2563	openFilterLabelContextMenu	action	Đặt lại tên phân loại	STR_RENAME_LABEL	""
-review	actions.go:2593	openFilterLabelContextMenu	danger	Xóa phân loại này		""
-exact	actions.go:2597	openFilterLabelContextMenu	sheet	Xóa phân loại	STR_DELETE_LABEL	""
-exact	actions.go:2614	openFilterLabelContextMenu	confirm	Zalo - Xác nhận gỡ bỏ	STR_LABEL_REMOVE_CONFIRM_TITLE	""
-exact	actions.go:2735	openContext	action	Bỏ chọn tất cả	STR_DESELECT_ALL	""
-exact	actions.go:2815	autoDeleteMenu	sheet	Tin nhắn tự xóa	STR_ON_TTL_SEP,STR_VANISH_INTRO_TIT,STR_VANISH_MSGS	""
-exact	actions.go:2860	toggleBlockSharingAction	sheet	Chặn chia sẻ	STR_BLOCK_SHARING_FEATURE_NAME,STR_BLOCK_SHARING_STATUS_TITLE	""
-exact	actions.go:2924	deleteConversationAction	confirm	Xóa hội thoại	STR_DELETE_CONVERSATION	""
-exact	actions.go:2924	deleteConversationAction	button	Xóa	STR_CONFIRM_DELETE_STICKER_SET,STR_CONFIRM_YES,STR_DELETE,STR_DELETE_MSG,STR_REMOVE,STR_SEARCH_IN_CONV_CLEAR	STR_REJECT_FRIEND_REQUEST
-exact	actions.go:2943	removeFriendAction	confirm	Xóa bạn	STR_REMOVE_FRIEND	""
-exact	actions.go:3110	threadMenu	action	Xem thông tin	STR_VIEW_INFO	""
-exact	actions.go:3121	threadMenu	action	Mở cửa sổ riêng	STR_OPEN_CHILD_CONVERSATION	""
-exact	actions.go:3126	threadMenu	action	Bỏ ghim hội thoại	STR_UNPIN_CONVERSATION,STR_UNPIN_CONVERSATION_SHORT	""
-exact	actions.go:3128	threadMenu	action	Ghim hội thoại	STR_PIN_CONVERSATION,STR_PIN_CONVERSATION_SHORT	""
-exact	actions.go:3141	threadMenu	menu	Phân loại	STR_CONTACT_TAB_FILTER_FILTER_LABEL,STR_LABEL_CLASS,STR_LABEL_CLASS_2	STR_MY_CLOUD_FILTER,STR_TYPE
-exact	actions.go:3167	threadMenu	action	Đặt tên gợi nhớ	STR_RENAME_ALIAS	""
-exact	actions.go:3175	threadMenu	action	Thêm vào nhóm	STR_ADD_TO_GROUP	""
-exact	actions.go:3183	threadMenu	action	Bật thông báo	STR_UNMUTE_CONVERSATION,STR_UNMUTE_CONVERSATION_SHORT	STR_UNMUTE
-exact	actions.go:3185	threadMenu	menu	Tắt thông báo	STR_BT_OFF_NOTI_BA,STR_MUTE_CONVERSATION,STR_MUTE_CONVERSATION_SHORT	""
-exact	actions.go:3192	threadMenu	action	Bỏ ẩn trò chuyện	STR_BUTTON_POPUP_HIDDEN_5,STR_ENTRY_POINT_UNHIDE_CONVERSATION,STR_TITLE_POPUP_HIDDEN_7	""
-exact	actions.go:3194	threadMenu	action	Ẩn trò chuyện	STR_ENTRY_POINT_HIDE_CONVERSATION,STR_TITLE_POPUP_HIDDEN_1	STR_TITLE_SETTING_HIDDEN_HIDE_CONV
-exact	actions.go:3202	threadMenu	danger	Xóa hội thoại	STR_DELETE_CONVERSATION	""
-review	actions.go:3207	threadMenu	action	Bỏ chặn OA		""
-review	actions.go:3209	threadMenu	action	Chặn tin nhắn từ OA		""
-exact	actions.go:3213	threadMenu	action	Bỏ chặn	STR_UNBLOCK	STR_UNBLOCK_STRANGER_BANNER
-exact	actions.go:3215	threadMenu	action	Chặn người này	STR_BLOCK_USER	""
-exact	actions.go:3219	threadMenu	danger	Xóa bạn	STR_REMOVE_FRIEND	""
-exact	actions.go:3230	threadMenu	action	Báo xấu	STR_REPORT_USER	""
-exact	actions.go:3651	adminDeleteForEveryone	confirm	Xóa cho cả nhóm	STR_DELETE_MSG_EVERYONE_ADMIN_DEL	""
-exact	actions.go:3665	adminDeleteForEveryone	sheet	Xóa cho cả nhóm	STR_DELETE_MSG_EVERYONE_ADMIN_DEL	""
-exact	actions.go:3862	buildMessageMoreSubmenu	action	Giao việc	STR_CREATE_TODO	""
-review	actions.go:3866	buildMessageMoreSubmenu	action	Lưu vào Cloud của tôi		""
-exact	actions.go:3870	buildMessageMoreSubmenu	action	Tạo nhắc hẹn	STR_CREATE_REMINDER,STR_CREATE_REMINDER_FOOTER,STR_RMD_COMPOSE_BTN_CREATE,STR_RMD_COMPOSE_TITLE_CREATE	""
-exact	actions.go:3927	messageMenu	confirm	Xóa tin nhắn	STR_DELETE_TITLE_POPUP_DEL,STR_POPUP_DELETE_MSG_BT_DEL,STR_POPUP_DELETE_MSG_TITLE	""
-exact	actions.go:3954	messageMenu	action	Trả lời	STR_INTRO_GROUP_3_2,STR_REPLY_MSG	STR_ANSWER
-exact	actions.go:3962	messageMenu	action	Trích dẫn	STR_QUOTE_MSG,STR_QUOTE_SELECTED_CONTENT	""
-exact	actions.go:3968	messageMenu	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-exact	actions.go:3972	messageMenu	action	Copy nội dung đã chọn	STR_COPY_SELECTED_TEXT,STR_OCR_COPY_SELECTED_CONTENT	""
-exact	actions.go:3976	messageMenu	action	Copy hình ảnh	STR_COPY_PHOTO	""
-review	actions.go:3989	messageMenu	action	Copy email		""
-exact	actions.go:3996	messageMenu	action	Copy link	STR_COPY_LINK	""
-exact	actions.go:3997	messageMenu	action	Mở bằng trình duyệt	STR_OPEN_IN_BROWSER	""
-exact	actions.go:4016	messageMenu	action	Dịch	STR_AI_TRANS_TRANSLATE_MESSAGE	""
-exact	actions.go:4060	messageMenu	action	Xem bộ sticker	STR_VIEW_STICKER_SET	""
-exact	actions.go:4063	messageMenu	action	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
-exact	actions.go:4067	messageMenu	action	Chỉnh sửa ảnh	STR_EDIT_PHOTO	""
-exact	actions.go:4071	messageMenu	action	Hiển thị trong thư mục	STR_VIEW_IN_FOLDER	""
-exact	actions.go:4078	messageMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
-review	actions.go:4081	messageMenu	action	Quản lý ghim		""
-exact	actions.go:4088	messageMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
-exact	actions.go:4093	messageMenu	action	Chọn nhiều tin nhắn	STR_SELECT	""
-exact	actions.go:4099	messageMenu	action	Xem chi tiết	STR_DELETE_MSG_EVERYONE_VIEW_DETAIL,STR_E2EE_BANNER_LINK,STR_VIEW_DETAIL,STR_VIEW_DETAILS_EVENT_MSG,STR_VIEW_MSG_INFO	STR_SYNC_DB_MSG_USR_DETAIL_MB_BUTTON
-review	actions.go:4103	messageMenu	menu	Tùy chọn khác		""
-exact	actions.go:4117	messageMenu	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
-exact	actions.go:4123	messageMenu	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
-review	actions.go:4124	messageMenu	confirm	Thu hồi tin nhắn		""
-exact	actions.go:4133	messageMenu	danger	Xóa cho cả nhóm	STR_DELETE_MSG_EVERYONE_ADMIN_DEL	""
-exact	actions.go:4137	messageMenu	danger	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
-exact	actions.go:4138	messageMenu	confirm	Xóa tin nhắn	STR_DELETE_TITLE_POPUP_DEL,STR_POPUP_DELETE_MSG_BT_DEL,STR_POPUP_DELETE_MSG_TITLE	""
-exact	actions.go:4179	showActionForPhotoViewItem	disabled	Copy	STR_COPY	""
-exact	actions.go:4181	showActionForPhotoViewItem	action	Copy	STR_COPY	""
-exact	actions.go:4193	showActionForPhotoViewItem	disabled	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-exact	actions.go:4195	showActionForPhotoViewItem	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-exact	actions.go:4206	showActionForPhotoViewItem	disabled	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
-exact	actions.go:4208	showActionForPhotoViewItem	action	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
-exact	actions.go:4214	showActionForPhotoViewItem	disabled	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
-exact	actions.go:4219	showActionForPhotoViewItem	disabled	Trích xuất văn bản	STR_OCR	""
-exact	actions.go:4221	showActionForPhotoViewItem	action	Trích xuất văn bản	STR_OCR	""
-exact	actions.go:4239	showActionForPhotoViewItem	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
-exact	actions.go:4246	showActionForPhotoViewItem	action	Hiển thị trong thư mục	STR_VIEW_IN_FOLDER	""
-exact	actions.go:4262	showActionForPhotoViewItem	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
-exact	actions.go:4269	showActionForPhotoViewItem	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
-review	actions.go:4270	showActionForPhotoViewItem	confirm	Thu hồi tin nhắn		""
-exact	actions.go:4281	showActionForPhotoViewItem	danger	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
-exact	actions.go:4282	showActionForPhotoViewItem	confirm	Xóa tin nhắn	STR_DELETE_TITLE_POPUP_DEL,STR_POPUP_DELETE_MSG_BT_DEL,STR_POPUP_DELETE_MSG_TITLE	""
-review	actions.go:4347	reactMenu	action	Xem người thả cảm xúc		""
-exact	actions.go:4392	openSendLogAction	confirm	Gửi file log	STR_SENDLOG	""
-exact	actions.go:4411	buildSettingsDataMoreSubmenu	action	Xuất dữ liệu	STR_EXPORT,STR_EXPORT_DATA,STR_EXPORT_DB_EXPORTED,STR_MENU_START_EXPORT	STR_EXPORT_TYPE
-exact	actions.go:4412	buildSettingsDataMoreSubmenu	action	Nhập dữ liệu	STR_IMPORT,STR_IMPORT_DATA,STR_IMPORT_DB_IMPORTED,STR_MENU_START_IMPORT	""
-exact	actions.go:4419	buildSettingsDataSubmenu	action	Đồng bộ và sao lưu	STR_SYNC_AND_BACKUP_CONFIGURATION	""
-exact	actions.go:4421	buildSettingsDataSubmenu	action	Quản lý dữ liệu	STR_MANA_DATA,STR_RESOURCE_MANAGE,STR_RESOURCE_MANAGE_CAPITALIZE,STR_RES_MANAGE	""
-exact	actions.go:4423	buildSettingsDataSubmenu	menu	Khác	STR_FILTER_2,STR_OTHER,STR_PROFILE_OTHERS,STR_RMD_COMPOSE_TIME_CUSTOM,STR_TAB_CONV_OTHER	""
-exact	actions.go:4462	buildSettingsSupportSubmenu	action	Thông tin phiên bản	STR_VERSION_INFO	""
-exact	actions.go:4462	buildSettingsSupportSubmenu	confirm	Zalo PC	STR_WHAT_S_NEW	STR_ZALO_PC
-exact	actions.go:4463	buildSettingsSupportSubmenu	action	Liên hệ	STR_CATALOG_CONTACT,STR_CHAT_BOARD_4_1,STR_CHAT_SEARCH,STR_FEEDBACK,STR_INFO_CONTACT	""
-exact	actions.go:4464	buildSettingsSupportSubmenu	action	Gửi file log	STR_SENDLOG	""
-exact	actions.go:4466	buildSettingsSupportSubmenu	action	Phím tắt	STR_MENU_HOTKEYS	""
-exact	actions.go:4487	settingsMenu	action	Thông tin tài khoản	STR_ACCOUNT,STR_PROFILE_INFO	""
-exact	actions.go:4488	settingsMenu	action	Cài đặt	STR_MENU_SETTING,STR_ZALO_SETTING	STR_AI_TRANS_MSGINFO_SETTINGS,STR_RESMGMT_MODAL_SETTTING,STR_TAB_SETTING
-exact	actions.go:4490	settingsMenu	menu	Dữ liệu	STR_DATA	""
-exact	actions.go:4491	settingsMenu	menu	Ngôn ngữ	STR_MENU_LANGUAGE,STR_SETTINGS_MENU_LANGUAGE	""
-exact	actions.go:4492	settingsMenu	menu	Hỗ trợ	STR_MENU_HELP	""
-exact	actions.go:4494	settingsMenu	danger	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
-exact	actions.go:4495	settingsMenu	action	Thoát	STR_GROUP_POLL_EXIT,STR_MENU_QUIT,STR_REPORT_CANCEL_ATTACH	STR_EXIT
-exact	actions.go:4619	openPinnedTopicItem	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
-exact	actions.go:4759	openPinnedTopicMenu	action	Đưa lên đầu	STR_PIN_TO_TOP	""
-exact	actions.go:4766	openPinnedTopicMenu	action	Copy	STR_COPY	""
-exact	actions.go:4793	openPinnedTopicMenu	action	Mở danh sách nhắc hẹn	STR_OPEN_REMINDER_BOARD	""
-exact	actions.go:4798	openPinnedTopicMenu	action	Mở bảng tin nhóm	STR_OPEN_GROUP_BOARD	""
-exact	actions.go:4805	openPinnedTopicMenu	danger	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
+exact	actions.go:2069	drawOverlays	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
+review	actions.go:2263	openTextInputContextMenu	disabled	Cắt		""
+review	actions.go:2265	openTextInputContextMenu	action	Cắt		""
+exact	actions.go:2268	openTextInputContextMenu	disabled	Sao chép	STR_COPY_0	STR_ZAVI_COPY
+exact	actions.go:2270	openTextInputContextMenu	action	Sao chép	STR_COPY_0	STR_ZAVI_COPY
+review	actions.go:2273	openTextInputContextMenu	disabled	Dán		""
+review	actions.go:2275	openTextInputContextMenu	action	Dán		""
+exact	actions.go:2278	openTextInputContextMenu	disabled	Chọn tất cả	STR_MENU_BUTTON_SELECT_ALL,STR_SELECT_ALL	STR_ALL_CONTACT,STR_SELECT_ALL_NOTFICATION_TAB
+exact	actions.go:2280	openTextInputContextMenu	action	Chọn tất cả	STR_MENU_BUTTON_SELECT_ALL,STR_SELECT_ALL	STR_ALL_CONTACT,STR_SELECT_ALL_NOTFICATION_TAB
+exact	actions.go:2499	openFilterLabelContextMenu	action	Thêm hội thoại vào phân loại	STR_ADD_CONVERSATION_TO_LABEL_TITLE	""
+exact	actions.go:2511	openFilterLabelContextMenu	action	Gửi tin đồng thời	STR_SEND_BROADCAST_MESSAGE	STR_BROADCAST_TO_LABEL_2
+exact	actions.go:2513	openFilterLabelContextMenu	action	Đặt lại tên phân loại	STR_RENAME_LABEL	""
+review	actions.go:2543	openFilterLabelContextMenu	danger	Xóa phân loại này		""
+exact	actions.go:2547	openFilterLabelContextMenu	sheet	Xóa phân loại	STR_DELETE_LABEL	""
+exact	actions.go:2564	openFilterLabelContextMenu	confirm	Zalo - Xác nhận gỡ bỏ	STR_LABEL_REMOVE_CONFIRM_TITLE	""
+exact	actions.go:2681	openContext	action	Bỏ chọn tất cả	STR_DESELECT_ALL	""
+exact	actions.go:2761	autoDeleteMenu	sheet	Tin nhắn tự xóa	STR_ON_TTL_SEP,STR_VANISH_INTRO_TIT,STR_VANISH_MSGS	""
+exact	actions.go:2806	toggleBlockSharingAction	sheet	Chặn chia sẻ	STR_BLOCK_SHARING_FEATURE_NAME,STR_BLOCK_SHARING_STATUS_TITLE	""
+exact	actions.go:2870	deleteConversationAction	confirm	Xóa hội thoại	STR_DELETE_CONVERSATION	""
+exact	actions.go:2870	deleteConversationAction	button	Xóa	STR_CONFIRM_DELETE_STICKER_SET,STR_CONFIRM_YES,STR_DELETE,STR_DELETE_MSG,STR_REMOVE,STR_SEARCH_IN_CONV_CLEAR	STR_REJECT_FRIEND_REQUEST
+exact	actions.go:2889	removeFriendAction	confirm	Xóa bạn	STR_REMOVE_FRIEND	""
+exact	actions.go:3056	threadMenu	action	Xem thông tin	STR_VIEW_INFO	""
+exact	actions.go:3067	threadMenu	action	Mở cửa sổ riêng	STR_OPEN_CHILD_CONVERSATION	""
+exact	actions.go:3072	threadMenu	action	Bỏ ghim hội thoại	STR_UNPIN_CONVERSATION,STR_UNPIN_CONVERSATION_SHORT	""
+exact	actions.go:3074	threadMenu	action	Ghim hội thoại	STR_PIN_CONVERSATION,STR_PIN_CONVERSATION_SHORT	""
+exact	actions.go:3087	threadMenu	menu	Phân loại	STR_CONTACT_TAB_FILTER_FILTER_LABEL,STR_LABEL_CLASS,STR_LABEL_CLASS_2	STR_MY_CLOUD_FILTER,STR_TYPE
+exact	actions.go:3113	threadMenu	action	Đặt tên gợi nhớ	STR_RENAME_ALIAS	""
+exact	actions.go:3121	threadMenu	action	Thêm vào nhóm	STR_ADD_TO_GROUP	""
+exact	actions.go:3129	threadMenu	action	Bật thông báo	STR_UNMUTE_CONVERSATION,STR_UNMUTE_CONVERSATION_SHORT	STR_UNMUTE
+exact	actions.go:3131	threadMenu	menu	Tắt thông báo	STR_BT_OFF_NOTI_BA,STR_MUTE_CONVERSATION,STR_MUTE_CONVERSATION_SHORT	""
+exact	actions.go:3138	threadMenu	action	Bỏ ẩn trò chuyện	STR_BUTTON_POPUP_HIDDEN_5,STR_ENTRY_POINT_UNHIDE_CONVERSATION,STR_TITLE_POPUP_HIDDEN_7	""
+exact	actions.go:3140	threadMenu	action	Ẩn trò chuyện	STR_ENTRY_POINT_HIDE_CONVERSATION,STR_TITLE_POPUP_HIDDEN_1	STR_TITLE_SETTING_HIDDEN_HIDE_CONV
+exact	actions.go:3148	threadMenu	danger	Xóa hội thoại	STR_DELETE_CONVERSATION	""
+review	actions.go:3153	threadMenu	action	Bỏ chặn OA		""
+review	actions.go:3155	threadMenu	action	Chặn tin nhắn từ OA		""
+exact	actions.go:3159	threadMenu	action	Bỏ chặn	STR_UNBLOCK	STR_UNBLOCK_STRANGER_BANNER
+exact	actions.go:3161	threadMenu	action	Chặn người này	STR_BLOCK_USER	""
+exact	actions.go:3165	threadMenu	danger	Xóa bạn	STR_REMOVE_FRIEND	""
+exact	actions.go:3176	threadMenu	action	Báo xấu	STR_REPORT_USER	""
+exact	actions.go:3581	adminDeleteForEveryone	confirm	Xóa cho cả nhóm	STR_DELETE_MSG_EVERYONE_ADMIN_DEL	""
+exact	actions.go:3595	adminDeleteForEveryone	sheet	Xóa cho cả nhóm	STR_DELETE_MSG_EVERYONE_ADMIN_DEL	""
+exact	actions.go:3775	buildMessageMoreSubmenu	action	Giao việc	STR_CREATE_TODO	""
+review	actions.go:3779	buildMessageMoreSubmenu	action	Lưu vào Cloud của tôi		""
+exact	actions.go:3783	buildMessageMoreSubmenu	action	Tạo nhắc hẹn	STR_CREATE_REMINDER,STR_CREATE_REMINDER_FOOTER,STR_RMD_COMPOSE_BTN_CREATE,STR_RMD_COMPOSE_TITLE_CREATE	""
+exact	actions.go:3840	messageMenu	confirm	Xóa tin nhắn	STR_DELETE_TITLE_POPUP_DEL,STR_POPUP_DELETE_MSG_BT_DEL,STR_POPUP_DELETE_MSG_TITLE	""
+exact	actions.go:3867	messageMenu	action	Trả lời	STR_INTRO_GROUP_3_2,STR_REPLY_MSG	STR_ANSWER
+exact	actions.go:3875	messageMenu	action	Trích dẫn	STR_QUOTE_MSG,STR_QUOTE_SELECTED_CONTENT	""
+exact	actions.go:3881	messageMenu	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+exact	actions.go:3885	messageMenu	action	Copy nội dung đã chọn	STR_COPY_SELECTED_TEXT,STR_OCR_COPY_SELECTED_CONTENT	""
+exact	actions.go:3890	messageMenu	action	Copy hình ảnh	STR_COPY_PHOTO	""
+exact	actions.go:3893	messageMenu	action	Copy hình ảnh	STR_COPY_PHOTO	""
+review	actions.go:3907	messageMenu	action	Copy email		""
+exact	actions.go:3914	messageMenu	action	Copy link	STR_COPY_LINK	""
+exact	actions.go:3915	messageMenu	action	Mở bằng trình duyệt	STR_OPEN_IN_BROWSER	""
+exact	actions.go:3934	messageMenu	action	Dịch	STR_AI_TRANS_TRANSLATE_MESSAGE	""
+exact	actions.go:3978	messageMenu	action	Xem bộ sticker	STR_VIEW_STICKER_SET	""
+exact	actions.go:3990	messageMenu	action	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
+exact	actions.go:4000	messageMenu	action	Chỉnh sửa ảnh	STR_EDIT_PHOTO	""
+exact	actions.go:4004	messageMenu	action	Hiển thị trong thư mục	STR_VIEW_IN_FOLDER	""
+exact	actions.go:4011	messageMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
+review	actions.go:4014	messageMenu	action	Quản lý ghim		""
+exact	actions.go:4021	messageMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
+exact	actions.go:4026	messageMenu	action	Chọn nhiều tin nhắn	STR_SELECT	""
+exact	actions.go:4032	messageMenu	action	Xem chi tiết	STR_DELETE_MSG_EVERYONE_VIEW_DETAIL,STR_E2EE_BANNER_LINK,STR_VIEW_DETAIL,STR_VIEW_DETAILS_EVENT_MSG,STR_VIEW_MSG_INFO	STR_SYNC_DB_MSG_USR_DETAIL_MB_BUTTON
+review	actions.go:4036	messageMenu	menu	Tùy chọn khác		""
+exact	actions.go:4050	messageMenu	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
+exact	actions.go:4056	messageMenu	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
+review	actions.go:4057	messageMenu	confirm	Thu hồi tin nhắn		""
+exact	actions.go:4066	messageMenu	danger	Xóa cho cả nhóm	STR_DELETE_MSG_EVERYONE_ADMIN_DEL	""
+exact	actions.go:4070	messageMenu	danger	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
+exact	actions.go:4071	messageMenu	confirm	Xóa tin nhắn	STR_DELETE_TITLE_POPUP_DEL,STR_POPUP_DELETE_MSG_BT_DEL,STR_POPUP_DELETE_MSG_TITLE	""
+exact	actions.go:4113	showActionForPhotoViewItem	disabled	Copy	STR_COPY	""
+exact	actions.go:4115	showActionForPhotoViewItem	action	Copy	STR_COPY	""
+exact	actions.go:4125	showActionForPhotoViewItem	disabled	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+exact	actions.go:4127	showActionForPhotoViewItem	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+exact	actions.go:4138	showActionForPhotoViewItem	disabled	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
+exact	actions.go:4140	showActionForPhotoViewItem	action	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
+exact	actions.go:4146	showActionForPhotoViewItem	disabled	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
+exact	actions.go:4153	showActionForPhotoViewItem	disabled	Trích xuất văn bản	STR_OCR	""
+exact	actions.go:4155	showActionForPhotoViewItem	action	Trích xuất văn bản	STR_OCR	""
+exact	actions.go:4173	showActionForPhotoViewItem	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
+exact	actions.go:4180	showActionForPhotoViewItem	action	Hiển thị trong thư mục	STR_VIEW_IN_FOLDER	""
+exact	actions.go:4196	showActionForPhotoViewItem	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
+exact	actions.go:4203	showActionForPhotoViewItem	danger	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
+review	actions.go:4204	showActionForPhotoViewItem	confirm	Thu hồi tin nhắn		""
+exact	actions.go:4215	showActionForPhotoViewItem	danger	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
+exact	actions.go:4216	showActionForPhotoViewItem	confirm	Xóa tin nhắn	STR_DELETE_TITLE_POPUP_DEL,STR_POPUP_DELETE_MSG_BT_DEL,STR_POPUP_DELETE_MSG_TITLE	""
+review	actions.go:4281	reactMenu	action	Xem người thả cảm xúc		""
+exact	actions.go:4326	openSendLogAction	confirm	Gửi file log	STR_SENDLOG	""
+exact	actions.go:4345	buildSettingsDataMoreSubmenu	action	Xuất dữ liệu	STR_EXPORT,STR_EXPORT_DATA,STR_EXPORT_DB_EXPORTED,STR_MENU_START_EXPORT	STR_EXPORT_TYPE
+exact	actions.go:4346	buildSettingsDataMoreSubmenu	action	Nhập dữ liệu	STR_IMPORT,STR_IMPORT_DATA,STR_IMPORT_DB_IMPORTED,STR_MENU_START_IMPORT	""
+exact	actions.go:4353	buildSettingsDataSubmenu	action	Đồng bộ và sao lưu	STR_SYNC_AND_BACKUP_CONFIGURATION	""
+exact	actions.go:4355	buildSettingsDataSubmenu	action	Quản lý dữ liệu	STR_MANA_DATA,STR_RESOURCE_MANAGE,STR_RESOURCE_MANAGE_CAPITALIZE,STR_RES_MANAGE	""
+exact	actions.go:4357	buildSettingsDataSubmenu	menu	Khác	STR_FILTER_2,STR_OTHER,STR_PROFILE_OTHERS,STR_RMD_COMPOSE_TIME_CUSTOM,STR_TAB_CONV_OTHER	""
+exact	actions.go:4396	buildSettingsSupportSubmenu	action	Thông tin phiên bản	STR_VERSION_INFO	""
+exact	actions.go:4396	buildSettingsSupportSubmenu	confirm	Zalo PC	STR_WHAT_S_NEW	STR_ZALO_PC
+exact	actions.go:4397	buildSettingsSupportSubmenu	action	Liên hệ	STR_CATALOG_CONTACT,STR_CHAT_BOARD_4_1,STR_CHAT_SEARCH,STR_FEEDBACK,STR_INFO_CONTACT	""
+exact	actions.go:4398	buildSettingsSupportSubmenu	action	Gửi file log	STR_SENDLOG	""
+exact	actions.go:4400	buildSettingsSupportSubmenu	action	Phím tắt	STR_MENU_HOTKEYS	""
+exact	actions.go:4421	settingsMenu	action	Thông tin tài khoản	STR_ACCOUNT,STR_PROFILE_INFO	""
+exact	actions.go:4422	settingsMenu	action	Cài đặt	STR_MENU_SETTING,STR_ZALO_SETTING	STR_AI_TRANS_MSGINFO_SETTINGS,STR_RESMGMT_MODAL_SETTTING,STR_TAB_SETTING
+exact	actions.go:4424	settingsMenu	menu	Dữ liệu	STR_DATA	""
+exact	actions.go:4425	settingsMenu	menu	Ngôn ngữ	STR_MENU_LANGUAGE,STR_SETTINGS_MENU_LANGUAGE	""
+exact	actions.go:4426	settingsMenu	menu	Hỗ trợ	STR_MENU_HELP	""
+exact	actions.go:4428	settingsMenu	danger	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
+exact	actions.go:4429	settingsMenu	action	Thoát	STR_GROUP_POLL_EXIT,STR_MENU_QUIT,STR_REPORT_CANCEL_ATTACH	STR_EXIT
+exact	actions.go:4554	openPinnedTopicItem	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
+exact	actions.go:4694	openPinnedTopicMenu	action	Đưa lên đầu	STR_PIN_TO_TOP	""
+exact	actions.go:4701	openPinnedTopicMenu	action	Copy	STR_COPY	""
+exact	actions.go:4728	openPinnedTopicMenu	action	Mở danh sách nhắc hẹn	STR_OPEN_REMINDER_BOARD	""
+exact	actions.go:4733	openPinnedTopicMenu	action	Mở bảng tin nhóm	STR_OPEN_GROUP_BOARD	""
+exact	actions.go:4740	openPinnedTopicMenu	danger	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
 exact	alerts.go:100	snoozeChoices	label	Trong 1 giờ	STR_MUTE_ONE_HOURS	""
 exact	alerts.go:101	snoozeChoices	label	Trong 4 giờ	STR_MUTE_FOUR_HOUR	""
 review	alerts.go:102	snoozeChoices	label	Đến 8 giờ sáng		""
-exact	alerts.go:529	alertSettings	sheet	Thông báo	STR_CONFIG_NOTI,STR_VIDEO_CALL_NOTIFY_TITLE	STR_GROUP_NOTICE
-exact	alerts.go:543	alertSettings	action	Báo tin nhắn mới		STR_RECEIVE_NOTIF
-review	alerts.go:544	alertSettings	action	Ẩn tên người gửi và tên nhóm		""
-review	alerts.go:546	alertSettings	action	Âm báo tin nhắn		""
-review	alerts.go:549	alertSettings	action	Nháy biểu tượng cửa sổ		""
-review	alerts.go:553	alertSettings	action	Kết thúc chế độ không làm phiền		""
-review	alerts.go:555	alertSettings	action	Không làm phiền		""
-review	alerts.go:556	alertSettings	sheet	Không làm phiền		""
-review	alerts.go:563	alertSettings	action	Xem hội thoại chưa đọc		""
+exact	alerts.go:530	alertSettings	sheet	Thông báo	STR_CONFIG_NOTI,STR_VIDEO_CALL_NOTIFY_TITLE	STR_GROUP_NOTICE
+exact	alerts.go:544	alertSettings	action	Báo tin nhắn mới		STR_RECEIVE_NOTIF
+review	alerts.go:545	alertSettings	action	Ẩn tên người gửi và tên nhóm		""
+review	alerts.go:547	alertSettings	action	Âm báo tin nhắn		""
+review	alerts.go:550	alertSettings	action	Nháy biểu tượng cửa sổ		""
+review	alerts.go:554	alertSettings	action	Kết thúc chế độ không làm phiền		""
+review	alerts.go:556	alertSettings	action	Không làm phiền		""
+review	alerts.go:557	alertSettings	sheet	Không làm phiền		""
+review	alerts.go:564	alertSettings	action	Xem hội thoại chưa đọc		""
 exact	all_search.go:926	allResults	sheet	Kết quả tìm kiếm	STR_MATCHING_RESULTS,STR_SEARCH_RESULT	""
 review	all_search.go:927	allResults	hint	Lọc theo tên hội thoại hoặc nội dung		""
 review	all_search.go:953	allResults	action	Xem thêm kết quả		""
 review	all_search.go:959	allResults	action	Không còn kết quả nào khác		""
 review	all_search.go:961	allResults	action	Không tìm thấy tin nhắn		""
-exact	all_search.go:1170	jumpMessageSource	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
-exact	all_search.go:1202	jumpMessageSource	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
-exact	all_search.go:1211	jumpMessageSource	sheet	Tìm tin nhắn	STR_SEARCH_MESSAGE	""
-exact	all_search.go:1257	jumpMessageSource	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
-exact	all_search.go:2423	drawRecentSearchPane	text	Tìm gần đây	STR_RECENT_SEARCH_CONTACT	""
-exact	all_search.go:2434	drawRecentSearchPane	text	Không có tìm kiếm nào gần đây	STR_RECENT_SEARCH_EMPTY	""
-typography	all_search.go:2892	drawGlobalSearchResultsPane	text	Tìm số điện thoại	STR_LOOK_UP_PHONE	""
+exact	all_search.go:1196	jumpMessageSource	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
+exact	all_search.go:1228	jumpMessageSource	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
+exact	all_search.go:1237	jumpMessageSource	sheet	Tìm tin nhắn	STR_SEARCH_MESSAGE	""
+exact	all_search.go:1283	jumpMessageSource	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
+exact	all_search.go:2449	drawRecentSearchPane	text	Tìm gần đây	STR_RECENT_SEARCH_CONTACT	""
+exact	all_search.go:2460	drawRecentSearchPane	text	Không có tìm kiếm nào gần đây	STR_RECENT_SEARCH_EMPTY	""
+typography	all_search.go:2918	drawGlobalSearchResultsPane	text	Tìm số điện thoại	STR_LOOK_UP_PHONE	""
 review	app_lock.go:151	screenLockState.start	title	Zalo		""
 exact	app_lock.go:754	screenLockState.drawLockBody	text	Đăng xuất	STR_LOGOUT_YES,STR_MENU_LOGOUT	STR_LOG_OUT
 exact	app_lock.go:758	screenLockState.drawLockBody	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
@@ -416,35 +417,35 @@ exact	chat_tabs.go:286	conversationTabLabels	tab	Khác	STR_FILTER_2,STR_OTHER,ST
 exact	chat_tabs.go:288	conversationTabLabels	tab	Tất cả	STR_ALL,STR_ALL_GROUP_2,STR_ALL_LABEL,STR_RMD_COMPOSE_AUDIENCE_ALL,STR_VIEW_GROUP_LIST_CATE_ALL_MENU	STR_MY_CLOUD_FILTER_ALL
 exact	chat_tabs.go:288	conversationTabLabels	tab	Chưa đọc	STR_UNREAD_LABEL	""
 exact	chooser.go:68	listChooser.showWithHover	disabled	Không có kết quả	STR_NO_RESULT	""
-exact	chooser.go:305	openPins	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
-exact	cloud.go:649	syncMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-review	cloud.go:659	syncMenu	action	Tin mới và trạng thái hội thoại		""
-review	cloud.go:661	syncMenu	action	Đồng bộ từ điện thoại		""
-review	cloud.go:663	syncMenu	action	Đồng bộ từ điện thoại		""
-review	cloud.go:666	syncMenu	action	Lịch sử trên máy		""
-review	cloud.go:684	syncMenu	action	Tìm trong lịch sử trên máy		""
-review	cloud.go:688	syncMenu	action	Dữ liệu mẫu trên máy		""
-review	cloud.go:693	syncMenu	action	Đang dùng phiên không lưu lịch sử		""
-review	cloud.go:696	syncMenu	action	Đồng bộ nhiều nhóm		""
-review	cloud.go:713	syncMenu	action	Tải lịch sử Official Account		""
-review	cloud.go:717	syncMenu	action	Đồng bộ lịch sử 1-1 từ điện thoại		""
-exact	cloud.go:719	syncMenu	action	Trò chuyện cá nhân	STR_GROUP_SINGLE	""
-review	cloud.go:723	syncMenu	action	Tải lịch sử nhóm		""
-review	cloud.go:729	syncMenu	action	Tiếp tục lần tải trước		""
-exact	cloud.go:738	cloudRun	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-review	cloud.go:740	cloudRun	action	Đang tải lịch sử trò chuyện		""
-review	cloud.go:754	cloudRun	action	Đã lưu lịch sử trên máy		""
-exact	cloud.go:757	cloudRun	action	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
-review	cloud.go:760	cloudRun	action	Tải tiếp tin cũ hơn		""
-exact	cloud.go:764	cloudRun	action	Tìm tin nhắn	STR_SEARCH_MESSAGE	""
-review	cloud_checkpoint.go:118	groupSyncPicker	sheet	Chọn nhóm để đồng bộ		""
-review	cloud_checkpoint.go:119	groupSyncPicker	hint	Tìm theo tên nhóm		""
-exact	cloud_checkpoint.go:119	groupSyncPicker	ok	Đồng bộ	STR_SYNC_BANNER_COMPACT_SUGGEST_CTA,STR_SYNC_DB_CONFIRM	""
-review	cloud_checkpoint.go:124	groupSyncPicker	action	Chọn tất cả nhóm đang hiển thị		""
-review	cloud_checkpoint.go:151	groupSyncPicker	action	Kiểm tra nhóm có tin ngoại tuyến		""
-review	cloud_checkpoint.go:269	cloudGroups	sheet	Đồng bộ các nhóm		""
-review	cloud_checkpoint.go:273	cloudGroups	action	Đang đọc lịch sử		""
-review	cloud_checkpoint.go:288	cloudGroups	action	Thử lại từ nhóm bị gián đoạn		""
+exact	chooser.go:309	openPins	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
+exact	cloud.go:663	syncMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+review	cloud.go:673	syncMenu	action	Tin mới và trạng thái hội thoại		""
+review	cloud.go:675	syncMenu	action	Đồng bộ từ điện thoại		""
+review	cloud.go:677	syncMenu	action	Đồng bộ từ điện thoại		""
+review	cloud.go:680	syncMenu	action	Lịch sử trên máy		""
+review	cloud.go:698	syncMenu	action	Tìm trong lịch sử trên máy		""
+review	cloud.go:702	syncMenu	action	Dữ liệu mẫu trên máy		""
+review	cloud.go:707	syncMenu	action	Đang dùng phiên không lưu lịch sử		""
+review	cloud.go:710	syncMenu	action	Đồng bộ nhiều nhóm		""
+review	cloud.go:727	syncMenu	action	Tải lịch sử Official Account		""
+review	cloud.go:731	syncMenu	action	Đồng bộ lịch sử 1-1 từ điện thoại		""
+exact	cloud.go:733	syncMenu	action	Trò chuyện cá nhân	STR_GROUP_SINGLE	""
+review	cloud.go:737	syncMenu	action	Tải lịch sử nhóm		""
+review	cloud.go:743	syncMenu	action	Tiếp tục lần tải trước		""
+exact	cloud.go:752	cloudRun	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+review	cloud.go:754	cloudRun	action	Đang tải lịch sử trò chuyện		""
+review	cloud.go:768	cloudRun	action	Đã lưu lịch sử trên máy		""
+exact	cloud.go:771	cloudRun	action	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
+review	cloud.go:774	cloudRun	action	Tải tiếp tin cũ hơn		""
+exact	cloud.go:778	cloudRun	action	Tìm tin nhắn	STR_SEARCH_MESSAGE	""
+review	cloud_checkpoint.go:127	groupSyncPicker	sheet	Chọn nhóm để đồng bộ		""
+review	cloud_checkpoint.go:128	groupSyncPicker	hint	Tìm theo tên nhóm		""
+exact	cloud_checkpoint.go:128	groupSyncPicker	ok	Đồng bộ	STR_SYNC_BANNER_COMPACT_SUGGEST_CTA,STR_SYNC_DB_CONFIRM	""
+review	cloud_checkpoint.go:133	groupSyncPicker	action	Chọn tất cả nhóm đang hiển thị		""
+review	cloud_checkpoint.go:160	groupSyncPicker	action	Kiểm tra nhóm có tin ngoại tuyến		""
+review	cloud_checkpoint.go:278	cloudGroups	sheet	Đồng bộ các nhóm		""
+review	cloud_checkpoint.go:282	cloudGroups	action	Đang đọc lịch sử		""
+review	cloud_checkpoint.go:297	cloudGroups	action	Thử lại từ nhóm bị gián đoạn		""
 exact	community.go:86	directoryMenu	sheet	Danh bạ	STR_TAB_CONTACT	STR_CONTACT,STR_CONTACT_SEARCH,STR_SETTING_CONTACT
 review	community.go:87	directoryMenu	action	Hội thoại ưu tiên		""
 review	community.go:88	directoryMenu	action	Hội thoại khác		""
@@ -507,7 +508,7 @@ exact	community.go:1150	groupSettings	action	Cho phép dùng link tham gia nhóm
 review	community.go:1175	groupSettings	action	Chặn chia sẻ tin nhắn		""
 exact	composer.go:920	drawQuickEmojiSettingPopover	text	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
 exact	composer.go:922	drawQuickEmojiSettingPopover	text	Cập nhật	STR_BUTTON_ACCEPT_EDIT_POPUP_CREATE_CATALOG,STR_UPDATE	""
-exact	confirm_action.go:65	destructiveDialog.draw	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
+exact	confirm_action.go:66	destructiveDialog.draw	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
 exact	contact_center.go:391	showLookupResult	action	Bỏ chặn	STR_UNBLOCK	STR_UNBLOCK_STRANGER_BANNER
 exact	contact_center.go:403	showLookupResult	action	Nhắn tin	STR_CHAT,STR_CHAT_ADMIN	""
 exact	contact_center.go:409	showLookupResult	action	Đặt tên gợi nhớ	STR_RENAME_ALIAS	""
@@ -617,11 +618,11 @@ exact	crop.go:338	chatCrop.toolbarButtons	label	Chia sẻ	STR_FORWARD,STR_FORWAR
 review	crop.go:338	chatCrop.toolbarButtons	tooltip	Chuyển tiếp ảnh tới người hoặc nhóm		""
 exact	crop.go:345	chatCrop.toolbarButtons	label	Xong		STR_FINISH
 review	crop.go:345	chatCrop.toolbarButtons	tooltip	Thêm vào tin nhắn		""
-review	desktop.go:2894	osIntegrationSettings	sheet	Tích hợp hệ thống		""
-review	desktop.go:2908	osIntegrationSettings	action	Đóng cửa sổ xuống khay hệ thống		""
-review	desktop.go:2916	osIntegrationSettings	action	Thông báo hệ điều hành		""
-exact	desktop.go:2929	osIntegrationSettings	action	Khởi động Zalo khi mở máy	STR_START_ZALO_WITH_OS	""
-exact	desktop.go:2962	osIntegrationSettings	action	Khóa màn hình Zalo		SET_SETTINGS_LOCK_ZALO
+review	desktop.go:2918	osIntegrationSettings	sheet	Tích hợp hệ thống		""
+review	desktop.go:2932	osIntegrationSettings	action	Đóng cửa sổ xuống khay hệ thống		""
+review	desktop.go:2940	osIntegrationSettings	action	Thông báo hệ điều hành		""
+exact	desktop.go:2953	osIntegrationSettings	action	Khởi động Zalo khi mở máy	STR_START_ZALO_WITH_OS	""
+exact	desktop.go:2986	osIntegrationSettings	action	Khóa màn hình Zalo		SET_SETTINGS_LOCK_ZALO
 review	emoji_panel.go:775	emojiPanel.switchModeWithGIFQuery	title	Nhãn dán		""
 exact	emoji_panel.go:776	emojiPanel.switchModeWithGIFQuery	hint	Tìm kiếm sticker	STR_SEARCH_STICKER	""
 exact	emoji_panel.go:786	emojiPanel.switchModeWithGIFQuery	title	GIF	STR_GIF_NO_BRACKET	STR_GIF_TAB
@@ -656,12 +657,12 @@ exact	forward_dialog_ui.go:527	forwardDialog.focusInput	hint	Tìm kiếm...	STR_
 review	forward_links.go:83	shareProductFrom	title	Chia sẻ sản phẩm		""
 exact	forward_links.go:96	shareCatalogToChat	title	Chia sẻ danh mục	STR_SHARE_CATALOG	""
 review	forward_links.go:123	catalogWorkspaceState.sharePickedProducts	title	Chia sẻ sản phẩm		""
-review	gif_picker.go:1515	gifPanel.drawGrid	text	Đang tải GIF…		""
-exact	gif_picker.go:1526	gifPanel.drawGrid	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
-exact	gif_picker.go:1530	gifPanel.drawGrid	text	Không tìm thấy kết quả	STR_EMPTY_CHAT_DATA,STR_NOT_FOUND,STR_SEARCH_IN_CONV_NO_RESULT	""
-exact	gif_picker.go:1588	gifPanel.drawGrid	text	GIF	STR_GIF_NO_BRACKET	STR_GIF_TAB
-review	gif_picker.go:1650	gifPanel.drawPreview	text	Đang tải xem trước…		""
-review	gif_picker.go:1672	gifPanel.drawPreview	text	Gửi GIF		""
+review	gif_picker.go:1378	gifPanel.drawGrid	text	Đang tải GIF…		""
+exact	gif_picker.go:1389	gifPanel.drawGrid	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
+exact	gif_picker.go:1393	gifPanel.drawGrid	text	Không tìm thấy kết quả	STR_EMPTY_CHAT_DATA,STR_NOT_FOUND,STR_SEARCH_IN_CONV_NO_RESULT	""
+exact	gif_picker.go:1442	gifPanel.drawGrid	text	GIF	STR_GIF_NO_BRACKET	STR_GIF_TAB
+review	gif_picker.go:1504	gifPanel.drawPreview	text	Đang tải xem trước…		""
+review	gif_picker.go:1526	gifPanel.drawPreview	text	Gửi GIF		""
 review	group_admin.go:525	chooseMany	hint	Tìm theo tên		""
 exact	group_admin.go:525	chooseMany	ok	Tiếp tục	STR_CONTINUE,STR_REPORT_CANCEL_CONFIRM_CONTINUE	STR_CONFIRM_SYNC_MSG_BT_CONTINUE,STR_NEXT,STR_SYNC_DB_MSG_PW_BTN
 review	group_admin.go:540	chooseMany	action	Chọn tất cả kết quả		""
@@ -686,26 +687,27 @@ review	group_admin.go:1114	batchMembers	label	Chặn tham gia nhóm		""
 exact	group_admin.go:1374	createGroupFlow	confirm	Tạo nhóm mới	STR_CREATE_NEW_GROUP,STR_NEW_GROUP_CREATE	""
 review	group_admin.go:1432	addGroupMembers	action	Xác nhận thêm vào nhóm		""
 exact	group_admin.go:1433	addGroupMembers	confirm	Thêm thành viên	STR_E2EE_GROUP_MODAL_ADD_MEMBER_INFO,STR_GROUP_ADD_MEM,STR_GROUP_ADD_MEM_FR_CONTACT_CARD	""
-exact	group_admin.go:1757	ownerAdminPanel	action	Mô tả nhóm	STR_GROUP_DESC	""
-exact	group_admin.go:1768	ownerAdminPanel	action	Thêm phó nhóm	STR_ADD_ADMIN	""
-exact	group_admin.go:1776	ownerAdminPanel	confirm	Thêm phó nhóm	STR_ADD_ADMIN	""
-exact	group_admin.go:1793	ownerAdminPanel	action	Chuyển quyền trưởng nhóm	STR_CHANGE_GROUP_OWNER	""
-exact	group_admin.go:1840	transferLeaderSheet	sheet	Chuyển quyền trưởng nhóm	STR_CHANGE_GROUP_OWNER	""
-review	group_admin.go:1841	transferLeaderSheet	hint	Tìm thành viên		""
-exact	group_admin.go:1916	openGroupDescriptionSheet	action	Mô tả nhóm	STR_GROUP_DESC	""
-exact	group_admin.go:2204	communityUpgrade	sheet	Nâng cấp lên cộng đồng	STR_GROUP_PRIVACY_UPGRADE_COMMUNITY	""
-exact	group_admin.go:2217	communityUpgrade	title	Thông tin cộng đồng		STR_COMMUNITY_PROFILE_GROUP
-review	group_admin.go:2221	communityUpgrade	action	Hạn mức cộng đồng		""
-review	group_admin.go:2224	communityUpgrade	action	Quy mô thành viên tối đa		""
-exact	group_admin.go:2228	communityUpgrade	action	Nâng cấp lên cộng đồng	STR_GROUP_PRIVACY_UPGRADE_COMMUNITY	""
-exact	group_admin.go:2404	multiInvitePeer	confirm	Mời vào nhóm	STR_E2EE_GROUP_INVITE_MULTI_FAIL_TITLE	""
-review	group_admin.go:2421	multiInviteResults	sheet	Kết quả mời vào nhóm		""
-review	group_admin.go:2509	multiKickPeer	confirm	Xóa khỏi nhiều nhóm		""
-review	group_admin.go:2528	multiKickResults	sheet	Kết quả xóa khỏi nhóm		""
-exact	group_leave.go:266	beginGroupDeparture	sheet	Rời nhóm	STR_LEAVEGROUP_MENU	""
-exact	group_leave.go:299	beginGroupDeparture	title	Chuyển quyền trưởng nhóm	STR_CHANGE_GROUP_OWNER	""
-exact	group_leave.go:301	beginGroupDeparture	title	Chuyển quyền trưởng cộng đồng		STR_COMMUNITY_CHANGE_GROUP_OWNER
-review	group_leave.go:303	beginGroupDeparture	hint	Tìm thành viên		""
+exact	group_admin.go:1761	ownerAdminPanel	action	Mô tả nhóm	STR_GROUP_DESC	""
+exact	group_admin.go:1772	ownerAdminPanel	action	Thêm phó nhóm	STR_ADD_ADMIN	""
+exact	group_admin.go:1780	ownerAdminPanel	confirm	Thêm phó nhóm	STR_ADD_ADMIN	""
+exact	group_admin.go:1797	ownerAdminPanel	action	Chuyển quyền trưởng nhóm	STR_CHANGE_GROUP_OWNER	""
+exact	group_admin.go:1844	transferLeaderSheet	sheet	Chuyển quyền trưởng nhóm	STR_CHANGE_GROUP_OWNER	""
+review	group_admin.go:1845	transferLeaderSheet	hint	Tìm thành viên		""
+exact	group_admin.go:1920	openGroupDescriptionSheet	action	Mô tả nhóm	STR_GROUP_DESC	""
+exact	group_admin.go:2212	communityUpgrade	sheet	Nâng cấp lên cộng đồng	STR_GROUP_PRIVACY_UPGRADE_COMMUNITY	""
+exact	group_admin.go:2225	communityUpgrade	title	Thông tin cộng đồng		STR_COMMUNITY_PROFILE_GROUP
+review	group_admin.go:2229	communityUpgrade	action	Hạn mức cộng đồng		""
+review	group_admin.go:2232	communityUpgrade	action	Quy mô thành viên tối đa		""
+exact	group_admin.go:2236	communityUpgrade	action	Nâng cấp lên cộng đồng	STR_GROUP_PRIVACY_UPGRADE_COMMUNITY	""
+exact	group_admin.go:2428	multiInvitePeer	confirm	Mời vào nhóm	STR_E2EE_GROUP_INVITE_MULTI_FAIL_TITLE	""
+review	group_admin.go:2445	multiInviteResults	sheet	Kết quả mời vào nhóm		""
+review	group_admin.go:2533	multiKickPeer	confirm	Xóa khỏi nhiều nhóm		""
+review	group_admin.go:2552	multiKickResults	sheet	Kết quả xóa khỏi nhóm		""
+exact	group_leave.go:311	beginGroupDeparture	sheet	Rời nhóm	STR_LEAVEGROUP_MENU	""
+exact	group_leave.go:341	beginGroupDeparture	title	Chuyển quyền trưởng nhóm	STR_CHANGE_GROUP_OWNER	""
+exact	group_leave.go:343	beginGroupDeparture	title	Chuyển quyền trưởng cộng đồng		STR_COMMUNITY_CHANGE_GROUP_OWNER
+review	group_leave.go:345	beginGroupDeparture	hint	Tìm thành viên		""
+exact	group_leave.go:518	showGroupDeparture	action	Chọn lại trưởng nhóm	STR_CHANGE_GROUP_OWNER_RESELECT,STR_KEEP_LEAVE_GROUP_SECONDARY_BTN	""
 review	hidden_chats.go:661	showHiddenUnavailableSheet	sheet	Hội thoại ẩn		""
 review	hidden_chats.go:665	showHiddenUnavailableSheet	action	Đang tải danh sách hội thoại ẩn…		""
 review	hidden_chats.go:668	showHiddenUnavailableSheet	action	Thử tải lại		""
@@ -720,8 +722,20 @@ review	hidden_chats.go:766	hiddenConversations	action	Bỏ ẩn cuộc trò chuy
 review	hidden_chats.go:770	hiddenConversations	action	Không có hội thoại ẩn		""
 review	hidden_chats.go:773	hiddenConversations	danger	Xóa mã PIN ẩn hội thoại		""
 review	hidden_chats.go:853	hideConversation	sheet	Ẩn cuộc trò chuyện		""
-exact	history_search.go:121	drawInChatSearchEmptyPanel	text	Không tìm thấy kết quả	STR_EMPTY_CHAT_DATA,STR_NOT_FOUND,STR_SEARCH_IN_CONV_NO_RESULT	""
-exact	history_search.go:122	drawInChatSearchEmptyPanel	text	Vui lòng thử lại từ khóa khác	STR_SEARCH_IN_CONV_NO_RESULT_DES,STR_SEARCH_NO_RESULT_2	""
+exact	inchat_calendar_view.go:69	inChatPicker.drawDates	text	Gợi ý thời gian	STR_TIME_SUGGEST	""
+exact	inchat_calendar_view.go:82	inChatPicker.drawDates	text	Chọn khoảng thời gian	STR_CHOOSE_DATE_RANGE,STR_FILTER_CHOOSE_DATE	""
+exact	inchat_enhanced_view.go:22	inChatPanelState.drawModernBar	text	Lọc theo:	STR_FILTER_3,STR_SEARCH_IN_CONV_FILTER	""
+exact	inchat_enhanced_view.go:96	inChatPanelState.drawModernEmpty	text	Không tìm thấy kết quả	STR_EMPTY_CHAT_DATA,STR_NOT_FOUND,STR_SEARCH_IN_CONV_NO_RESULT	""
+exact	inchat_enhanced_view.go:97	inChatPanelState.drawModernEmpty	text	Vui lòng thử lại từ khóa khác	STR_SEARCH_IN_CONV_NO_RESULT_DES,STR_SEARCH_NO_RESULT_2	""
+exact	inchat_filters.go:305	inChatPanelState.drawPicker	text	Không tìm thấy kết quả	STR_EMPTY_CHAT_DATA,STR_NOT_FOUND,STR_SEARCH_IN_CONV_NO_RESULT	""
+exact	inchat_panel_view.go:391	drawInChatSearchPanel	text	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
+exact	inchat_panel_view.go:397	drawInChatSearchPanel	text	Lọc theo:	STR_FILTER_3,STR_SEARCH_IN_CONV_FILTER	""
+exact	inchat_panel_view.go:515	inChatPanelState.drawResults	text	Kết quả tìm kiếm	STR_MATCHING_RESULTS,STR_SEARCH_RESULT	""
+exact	inchat_panel_view.go:532	inChatPanelState.drawResults	text	Đang tìm kiếm...	STR_FILE_SEARCHING	STR_SEARCH_IN_CONV_SEARCHING
+review	inchat_panel_view.go:547	inChatPanelState.drawResults	text	Không tìm được trong lịch sử trên máy		""
+exact	inchat_panel_view.go:549	inChatPanelState.drawResults	text	Không tìm thấy kết quả	STR_EMPTY_CHAT_DATA,STR_NOT_FOUND,STR_SEARCH_IN_CONV_NO_RESULT	""
+exact	inchat_panel_view.go:550	inChatPanelState.drawResults	text	Vui lòng thử lại từ khóa khác	STR_SEARCH_IN_CONV_NO_RESULT_DES,STR_SEARCH_NO_RESULT_2	""
+exact	inchat_panel_view.go:593	inChatPanelState.drawResults	text	Xem thêm	STR_EXPANDED_CAPTION,STR_RMD_DETAIL_SEE_MORE,STR_VIEWMORE	STR_MORE_ACTION
 exact	labels_sync.go:1265	populateServerLabelMenu	action	Tất cả	STR_ALL,STR_ALL_GROUP_2,STR_ALL_LABEL,STR_RMD_COMPOSE_AUDIENCE_ALL,STR_VIEW_GROUP_LIST_CATE_ALL_MENU	STR_MY_CLOUD_FILTER_ALL
 exact	labels_sync.go:1273	populateServerLabelMenu	action	Quản lý thẻ phân loại	STR_LABEL_MANAGE,STR_LABEL_MANA_TITLE	""
 review	labels_sync.go:1280	populateServerLabelMenu	action	Bỏ phân loại		""
@@ -752,13 +766,16 @@ review	library.go:1062	chatLibrary.openItemMenu	action	Xem ảnh		""
 review	library.go:1064	chatLibrary.openItemMenu	action	Xem ảnh		""
 review	library.go:1068	chatLibrary.openItemMenu	action	Phát video		""
 review	library.go:1084	chatLibrary.openItemMenu	action	Mở liên kết		""
-exact	library.go:1099	chatLibrary.openItemMenu	disabled	Tải xuống	STR_DOWNLOAD_SCAN_CONFIRM	""
-exact	library.go:1112	chatLibrary.openItemMenu	action	Tải xuống	STR_DOWNLOAD_SCAN_CONFIRM	""
-review	library.go:1130	chatLibrary.openItemMenu	confirm	Đã lưu tệp		""
-review	library.go:1141	chatLibrary.openItemMenu	confirm	Xóa khỏi kho lưu trữ		""
-review	library.go:1274	chatLibrary.show	action	Xem thêm mục cũ hơn		""
-review	library.go:1297	chatLibrary.open	sheet	Kho lưu trữ · Ảnh/Video, File, Link		""
-review	library.go:1299	chatLibrary.open	hint	Tìm theo tên, người gửi hoặc ngày (dd/mm/yyyy)		""
+exact	library.go:1092	chatLibrary.openItemMenu	disabled	Tải xuống	STR_DOWNLOAD_SCAN_CONFIRM	""
+exact	library.go:1094	chatLibrary.openItemMenu	action	Tải xuống	STR_DOWNLOAD_SCAN_CONFIRM	""
+exact	library.go:1102	chatLibrary.openItemMenu	disabled	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
+exact	library.go:1104	chatLibrary.openItemMenu	action	Lưu về máy	STR_DOWNLOAD_FILE,STR_DOWNLOAD_GROUP_PHOTO,STR_SAVE_GIF_AS,STR_SAVE_PHOTO_AS,STR_SAVE_TO_DEVICE,STR_SAVE_VIDEO_AS	""
+exact	library.go:1117	chatLibrary.openItemMenu	action	Tải xuống	STR_DOWNLOAD_SCAN_CONFIRM	""
+review	library.go:1135	chatLibrary.openItemMenu	confirm	Đã lưu tệp		""
+review	library.go:1146	chatLibrary.openItemMenu	confirm	Xóa khỏi kho lưu trữ		""
+review	library.go:1279	chatLibrary.show	action	Xem thêm mục cũ hơn		""
+review	library.go:1302	chatLibrary.open	sheet	Kho lưu trữ · Ảnh/Video, File, Link		""
+review	library.go:1304	chatLibrary.open	hint	Tìm theo tên, người gửi hoặc ngày (dd/mm/yyyy)		""
 review	links.go:1968	linkMenu	sheet	Liên kết trong tin nhắn		""
 review	links.go:2058	populateLinkDetailRows	confirm	Địa chỉ liên kết		""
 review	links.go:2067	populateLinkDetailRows	action	Xem & tham gia nhóm Zalo		""
@@ -832,23 +849,23 @@ review	media_tools.go:2169	voicePreview	action	Gửi tin nhắn thoại		""
 review	media_tools.go:2170	voicePreview	confirm	Gửi tin nhắn thoại		""
 review	media_tools.go:2176	voicePreview	danger	Hủy bản ghi		""
 exact	message_cards.go:1374	buildPhotoCard	title	Hình ảnh	STR_ALBUM_FILTER,STR_EXPORT_TYPE_MEDIA_PHOTOS,STR_FILE_PHOTO	""
-exact	message_cards.go:1885	buildVideoCard	title	Video	STR_CLOUD_STORAGE_LEGEND_VIDEO,STR_EXPORT_TYPE_MEDIA_VIDEO,STR_FORWARD_REMOVED_VIDEO_TYPE_AT_MEDIA_VIEWER,STR_MY_CLOUD_FILTER_VIDEO,STR_VIDEO_MSG_NO_BRACKET	STR_VIDEO_MESSAGE
-exact	message_cards.go:1911	buildGIFCard	title	GIF	STR_GIF_NO_BRACKET	STR_GIF_TAB
-exact	message_cards.go:1946	buildStickerCard	title	Sticker	STR_STICKER_NO_BRACKET	""
-exact	message_cards.go:1969	buildVoiceCard	title	Tin nhắn thoại	STR_CLOUD_STORAGE_LEGEND_VOICE,STR_CLOUD_THUMB_VOICE,STR_MY_CLOUD_FILTER_VOICE,STR_REPORT_ATTACH_MSG_VOICE,STR_VOICE,STR_VOICE_MESSAGE,STR_VOICE_MSG_NO_BRACKET,STR_VOICE_MSG_NO_BRACKET_2	""
-review	message_cards.go:2147	buildFileCard	title	Tệp đính kèm		""
-exact	message_cards.go:2546	drawFailedPhoto	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
-review	message_cards.go:2574	cardView.drawPhoto	text	Đang tải ảnh…		""
-review	message_cards.go:2581	cardView.drawPhoto	text	HD		""
-exact	message_cards.go:2704	cardView.drawAlbum	text	Đã thu hồi	STR_RECALLED	STR_RECALLED_AI_STICKER_MESSAGE
-review	message_cards.go:2736	cardView.drawAlbum	text	HD		""
-review	message_cards.go:2834	cardView.drawVideo	text	Video chưa khả dụng		""
-review	message_cards.go:2912	cardView.drawGIF	text	GIF chưa khả dụng		""
-exact	message_cards.go:2915	cardView.drawGIF	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
-review	message_cards.go:2921	cardView.drawGIF	text	Đang tải GIF…		""
-review	message_cards.go:2977	cardView.drawSticker	text	Chưa tải được		""
-exact	message_cards.go:3147	cardView.drawInlineVoiceVTT	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
-review	message_cards.go:3822	buildStickerSetRecommendCard	title	Bộ nhãn dán Zalo		""
+exact	message_cards.go:1896	buildVideoCard	title	Video	STR_CLOUD_STORAGE_LEGEND_VIDEO,STR_EXPORT_TYPE_MEDIA_VIDEO,STR_FORWARD_REMOVED_VIDEO_TYPE_AT_MEDIA_VIEWER,STR_MY_CLOUD_FILTER_VIDEO,STR_VIDEO_MSG_NO_BRACKET	STR_VIDEO_MESSAGE
+exact	message_cards.go:1922	buildGIFCard	title	GIF	STR_GIF_NO_BRACKET	STR_GIF_TAB
+exact	message_cards.go:1957	buildStickerCard	title	Sticker	STR_STICKER_NO_BRACKET	""
+exact	message_cards.go:1980	buildVoiceCard	title	Tin nhắn thoại	STR_CLOUD_STORAGE_LEGEND_VOICE,STR_CLOUD_THUMB_VOICE,STR_MY_CLOUD_FILTER_VOICE,STR_REPORT_ATTACH_MSG_VOICE,STR_VOICE,STR_VOICE_MESSAGE,STR_VOICE_MSG_NO_BRACKET,STR_VOICE_MSG_NO_BRACKET_2	""
+review	message_cards.go:2158	buildFileCard	title	Tệp đính kèm		""
+exact	message_cards.go:2557	drawFailedPhoto	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
+review	message_cards.go:2585	cardView.drawPhoto	text	Đang tải ảnh…		""
+review	message_cards.go:2592	cardView.drawPhoto	text	HD		""
+exact	message_cards.go:2715	cardView.drawAlbum	text	Đã thu hồi	STR_RECALLED	STR_RECALLED_AI_STICKER_MESSAGE
+review	message_cards.go:2747	cardView.drawAlbum	text	HD		""
+review	message_cards.go:2845	cardView.drawVideo	text	Video chưa khả dụng		""
+review	message_cards.go:2923	cardView.drawGIF	text	GIF chưa khả dụng		""
+exact	message_cards.go:2926	cardView.drawGIF	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
+review	message_cards.go:2932	cardView.drawGIF	text	Đang tải GIF…		""
+review	message_cards.go:2988	cardView.drawSticker	text	Chưa tải được		""
+exact	message_cards.go:3158	cardView.drawInlineVoiceVTT	text	Thử lại	STR_CONFIRM_SYNC_DB_CONFRIM_GUIDE_RESEND_RETRY,STR_CONFIRM_SYNC_DB_ERROR_RETRY_BTN,STR_CONFIRM_SYNC_DB_MSG_TIMEOUT_BTN_TRY,STR_CONFIRM_SYNC_MSG_BT_RETRY,STR_MENU_RETRY_LIST_BANK_CARD,STR_MOVE_DRIVE_RETRY,STR_RETRY,STR_SYNC_BANNER_COMPACT_RETRY_CTA,STR_SYNC_DB_ERROR_RETRY_BUTTON,STR_SYNC_DB_RETRY	STR_CLOUD_RETRY,STR_RELOAD
+review	message_cards.go:3826	buildStickerSetRecommendCard	title	Bộ nhãn dán Zalo		""
 review	message_cards_rich.go:675	buildLinkCard	title	Liên kết		""
 review	message_cards_rich.go:767	cardView.drawLink	text	NHÓM ZALO		""
 review	message_cards_rich.go:772	cardView.drawLink	text	Tham gia nhóm		""
@@ -919,15 +936,15 @@ review	message_cards_rich.go:4551	unknownCardSheet	confirm	Dữ liệu gốc		""
 review	message_info.go:417	showMessagePeople	hint	Tìm theo tên		""
 review	message_info.go:419	showMessagePeople	action	Chưa có thông tin trong phiên này		""
 exact	message_info_panel.go:41	openMessageInfoPanel	sheet	Thông tin tin nhắn	STR_INFO_MSG	""
-review	message_select.go:637	messageSelection.recall	confirm	Thu hồi tin nhắn		""
-typography	message_select.go:850	messageSelection.performBatch	action	Đang xử lý…	STR_VOICE_TO_TEXT_PROCESSING	STR_GROUP_PRIVACY_PROCESSING
-exact	message_select.go:851	messageSelection.performBatch	ok	Dừng	STR_QUIT	""
-exact	message_select.go:1180	messageSelection.buttons	label	Sao chép	STR_COPY_0	STR_ZAVI_COPY
-exact	message_select.go:1181	messageSelection.buttons	label	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-exact	message_select.go:1182	messageSelection.buttons	label	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
-exact	message_select.go:1186	messageSelection.buttons	label	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
-exact	message_select.go:1188	messageSelection.buttons	label	Xóa	STR_CONFIRM_DELETE_STICKER_SET,STR_CONFIRM_YES,STR_DELETE,STR_DELETE_MSG,STR_REMOVE,STR_SEARCH_IN_CONV_CLEAR	STR_REJECT_FRIEND_REQUEST
-exact	message_select.go:1212	messageSelection.draw	text	Đã chọn	STR_SELECTED	STR_SELECT_LABEL
+review	message_select.go:635	messageSelection.recall	confirm	Thu hồi tin nhắn		""
+typography	message_select.go:848	messageSelection.performBatch	action	Đang xử lý…	STR_VOICE_TO_TEXT_PROCESSING	STR_GROUP_PRIVACY_PROCESSING
+exact	message_select.go:849	messageSelection.performBatch	ok	Dừng	STR_QUIT	""
+exact	message_select.go:1059	messageSelection.buttons	label	Sao chép	STR_COPY_0	STR_ZAVI_COPY
+exact	message_select.go:1060	messageSelection.buttons	label	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+exact	message_select.go:1061	messageSelection.buttons	label	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
+exact	message_select.go:1065	messageSelection.buttons	label	Thu hồi	STR_CONTACT_TAB_OKE_TEXT_RECALL_REQ,STR_RECALL_MSG	""
+exact	message_select.go:1067	messageSelection.buttons	label	Xóa	STR_CONFIRM_DELETE_STICKER_SET,STR_CONFIRM_YES,STR_DELETE,STR_DELETE_MSG,STR_REMOVE,STR_SEARCH_IN_CONV_CLEAR	STR_REJECT_FRIEND_REQUEST
+exact	message_select.go:1091	messageSelection.draw	text	Đã chọn	STR_SELECTED	STR_SELECT_LABEL
 exact	mute.go:1006	buildMuteSubmenu	action	Trong 1 giờ	STR_MUTE_ONE_HOURS	""
 exact	mute.go:1007	buildMuteSubmenu	action	Trong 4 giờ	STR_MUTE_FOUR_HOUR	""
 exact	mute.go:1008	buildMuteSubmenu	action	Cho đến 8:00 AM	STR_MUTE_TO_8_AM	""
@@ -979,32 +996,35 @@ review	outbound_activity.go:535	sharingSettings	action	Chỉ áp dụng trên m�
 exact	outbox.go:1036	network.pendingMenu	action	Gửi lại	STR_CONFIRM_SYNC_DB_MSG_STEP2_MB_GUIDE_RETRY,STR_RESEND,STR_RESEND_MSG,STR_REUPLOAD_MSG	""
 exact	outbox.go:1052	network.pendingMenu	danger	Xóa	STR_CONFIRM_DELETE_STICKER_SET,STR_CONFIRM_YES,STR_DELETE,STR_DELETE_MSG,STR_REMOVE,STR_SEARCH_IN_CONV_CLEAR	STR_REJECT_FRIEND_REQUEST
 review	outbox.go:1060	network.pendingMenu	action	Xem lý do lỗi		""
-exact	phone_transfer.go:2054	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-review	phone_transfer.go:2055	phoneTransferMenu	action	Chưa khả dụng		""
-exact	phone_transfer.go:2060	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-review	phone_transfer.go:2061	phoneTransferMenu	action	Không thể khởi tạo đồng bộ tin nhắn		""
-exact	phone_transfer.go:2155	openPhoneTransferStatusSheet	action	Thu gọn	STR_COLLAPSE,STR_SYNC_DB_MINIMIZE_POPUP_SYNC_BUTTON,STR_VIEWLESS	""
-exact	phone_transfer.go:2162	openPhoneTransferStatusSheet	action	Tải lại		STR_ERROR_AUDIO_MESSAGE
-review	phone_transfer.go:2166	openPhoneTransferStatusSheet	action	Đang kiểm tra lần đồng bộ trước		""
-review	phone_transfer.go:2168	openPhoneTransferStatusSheet	action	Chưa kiểm tra được phiên cũ		""
-exact	phone_transfer.go:2169	openPhoneTransferStatusSheet	action	Kiểm tra lại	STR_DB_MIGRATION_PRE_CONDITION_SOLID_BTN_NORMAL	""
-exact	phone_transfer.go:2176	openPhoneTransferStatusSheet	action	Thu gọn	STR_COLLAPSE,STR_SYNC_DB_MINIMIZE_POPUP_SYNC_BUTTON,STR_VIEWLESS	""
-review	phone_transfer.go:2189	openPhoneTransferStatusSheet	action	Đã cập nhật tin nhắn, đang chờ hoàn tất		""
-review	phone_transfer.go:2190	openPhoneTransferStatusSheet	action	Hoàn tất đồng bộ		""
-review	phone_transfer.go:2252	openPhoneTransferStatusSheet	action	Đồng bộ từ điện thoại		""
-exact	phone_transfer.go:2253	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
-review	phone_transfer.go:2305	openPhoneTransferStatusSheet	action	Chọn phiên bản		""
-exact	phone_transfer.go:2307	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
-exact	phone_transfer.go:2314	openPhoneTransferStatusSheet	action	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
-exact	phone_transfer.go:2318	openPhoneTransferStatusSheet	action	Sao lưu tin nhắn	STR_BACKUP_METHOD_SETTING_TITLE	""
-exact	photo_viewer.go:2022	photoViewer.toolbar	tooltip	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-review	photo_viewer.go:2023	photoViewer.toolbar	tooltip	Lưu về máy (S)		""
-review	photo_viewer.go:2024	photoViewer.toolbar	tooltip	Xoay trái (Shift+R)		""
-exact	photo_viewer.go:2025	photoViewer.toolbar	tooltip	Trích xuất văn bản	STR_OCR	""
-typography	photo_viewer.go:2026	photoViewer.toolbar	tooltip	Phóng to (+)	STR_EXPAND,STR_ZOOM_IN	""
-typography	photo_viewer.go:2027	photoViewer.toolbar	tooltip	Thu nhỏ (-)	STR_RTF_COLLAPSE,STR_ZOOM_OUT	""
-exact	photo_viewer.go:2507	photoViewer.drawTopOverlays	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
-review	photo_viewer.go:2618	photoViewer.draw	text	HD		""
+exact	phone_transfer.go:2092	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+review	phone_transfer.go:2093	phoneTransferMenu	action	Chưa khả dụng		""
+exact	phone_transfer.go:2098	phoneTransferMenu	sheet	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+review	phone_transfer.go:2099	phoneTransferMenu	action	Không thể khởi tạo đồng bộ tin nhắn		""
+exact	phone_transfer.go:2193	openPhoneTransferStatusSheet	action	Thu gọn	STR_COLLAPSE,STR_SYNC_DB_MINIMIZE_POPUP_SYNC_BUTTON,STR_VIEWLESS	""
+exact	phone_transfer.go:2200	openPhoneTransferStatusSheet	action	Tải lại		STR_ERROR_AUDIO_MESSAGE
+review	phone_transfer.go:2204	openPhoneTransferStatusSheet	action	Đang kiểm tra lần đồng bộ trước		""
+review	phone_transfer.go:2206	openPhoneTransferStatusSheet	action	Chưa kiểm tra được phiên cũ		""
+exact	phone_transfer.go:2207	openPhoneTransferStatusSheet	action	Kiểm tra lại	STR_DB_MIGRATION_PRE_CONDITION_SOLID_BTN_NORMAL	""
+exact	phone_transfer.go:2214	openPhoneTransferStatusSheet	action	Thu gọn	STR_COLLAPSE,STR_SYNC_DB_MINIMIZE_POPUP_SYNC_BUTTON,STR_VIEWLESS	""
+review	phone_transfer.go:2227	openPhoneTransferStatusSheet	action	Đã cập nhật tin nhắn, đang chờ hoàn tất		""
+review	phone_transfer.go:2228	openPhoneTransferStatusSheet	action	Hoàn tất đồng bộ		""
+review	phone_transfer.go:2290	openPhoneTransferStatusSheet	action	Đồng bộ từ điện thoại		""
+exact	phone_transfer.go:2291	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
+review	phone_transfer.go:2347	openPhoneTransferStatusSheet	action	Chọn phiên bản		""
+exact	phone_transfer.go:2349	openPhoneTransferStatusSheet	action	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
+exact	phone_transfer.go:2356	openPhoneTransferStatusSheet	action	Đồng bộ tin nhắn	STR_BACKUP_MSG_PROCESS_SYNC_V2,STR_CONFIRM_SYNC_DB_MSG_TITLE,STR_PROFILE_SYNC_MESSAGES	STR_CONFIRM_SYNC_DB_MSG_TITLE_MB_GUIDE,STR_CONFIRM_SYNC_MSG_TITLE,STR_SYNC_CONFIGURATION
+exact	phone_transfer.go:2360	openPhoneTransferStatusSheet	action	Sao lưu tin nhắn	STR_BACKUP_METHOD_SETTING_TITLE	""
+exact	photo_viewer.go:2110	photoViewer.toolbar	tooltip	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+review	photo_viewer.go:2111	photoViewer.toolbar	tooltip	Lưu về máy (S)		""
+review	photo_viewer.go:2112	photoViewer.toolbar	tooltip	Xoay trái (Shift+R)		""
+exact	photo_viewer.go:2113	photoViewer.toolbar	tooltip	Trích xuất văn bản	STR_OCR	""
+typography	photo_viewer.go:2114	photoViewer.toolbar	tooltip	Phóng to (+)	STR_EXPAND,STR_ZOOM_IN	""
+typography	photo_viewer.go:2115	photoViewer.toolbar	tooltip	Thu nhỏ (-)	STR_RTF_COLLAPSE,STR_ZOOM_OUT	""
+exact	photo_viewer.go:2595	photoViewer.drawTopOverlays	text	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
+review	photo_viewer.go:2706	photoViewer.draw	text	HD		""
+exact	pinned_client_jump.go:181	jumpPinnedClient	sheet	Tìm tin nhắn	STR_SEARCH_MESSAGE	""
+exact	pinned_notice.go:183	showPinNotice	sheet	Tin nhắn	STR_EXPORT_TYPE_MESSAGE,STR_MESSAGE,STR_MSG_TITLE,STR_SETTING_MSG,STR_TAB_MESSAGE	STR_CONV_ALL,STR_MSGS_TITLE,STR_MSG_PINNED
+exact	pinned_notice.go:407	pinNoticePanel.draw	text	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
 exact	poll_create_actions.go:127	pollEditor.drawDiscard	text	Hủy bình chọn	STR_GROUP_POLL_CANCELLATION,STR_POLL_DRAFT_CONFIRM_CREATE	""
 exact	poll_create_actions.go:129	pollEditor.drawDiscard	text	Bạn có muốn huỷ bình chọn đang tạo?	STR_GROUP_POLL_DRAFT_CONFIRM	""
 exact	poll_create_pc.go:45	startCreatePollFrom	sheet	Tạo bình chọn	STR_CREATE_POLL_RAW	""
@@ -1054,61 +1074,61 @@ exact	richtext.go:2381	openComposerMorePopover	label	Giao việc	STR_CREATE_TODO
 exact	richtext.go:2390	openComposerMorePopover	label	Tạo tệp văn bản	STR_TFE_CREATE_TEXT_FILE	""
 exact	richtext.go:2400	openComposerMorePopover	label	Đánh dấu tin quan trọng	STR_MARK_IMPORTANT_MESSAGE	""
 exact	richtext.go:2411	openComposerMorePopover	label	Đánh dấu tin khẩn cấp	STR_MARK_URGENT_MESSAGE	""
-review	right_panel.go:2689	rightPanelState.drawGeneral	tooltip	Sao chép link		""
-exact	right_panel.go:2707	rightPanelState.drawGeneral	tooltip	Chia sẻ link	STR_FORWARD_LINK	""
-exact	right_panel.go:2735	rightPanelState.drawGeneral	action	Danh sách nhắc hẹn	STR_REMINDER_BOARD	""
-exact	right_panel.go:2738	rightPanelState.drawGeneral	action	Ghi chú, ghim, bình chọn	STR_NOTE_PIN_POLL	""
-exact	right_panel.go:2746	rightPanelState.drawGeneral	action	Danh sách nhắc hẹn	STR_REMINDER_BOARD	""
-exact	right_panel.go:2864	rightPanelState.drawGeneral	toggle	Chặn chia sẻ	STR_BLOCK_SHARING_FEATURE_NAME,STR_BLOCK_SHARING_STATUS_TITLE	""
-exact	right_panel.go:2870	rightPanelState.drawGeneral	toggle	Ẩn trò chuyện	STR_ENTRY_POINT_HIDE_CONVERSATION,STR_TITLE_POPUP_HIDDEN_1	STR_TITLE_SETTING_HIDDEN_HIDE_CONV
-exact	right_panel.go:2899	rightPanelState.drawGeneral	action	Báo xấu	STR_REPORT_USER	""
-exact	right_panel.go:2902	rightPanelState.drawGeneral	action	Xoá lịch sử trò chuyện	STR_DELETE_CHAT	""
-exact	right_panel.go:3167	rightPanelState.drawFileRow	tooltip	Tải xuống	STR_DOWNLOAD_SCAN_CONFIRM	""
-review	right_panel.go:3274	rightPanelState.drawLinkRow	tooltip	Sao chép liên kết		""
-review	right_panel.go:3601	rightPanelState.sendMemberFriendRequest	confirm	Gửi lời mời kết bạn		""
-exact	right_panel.go:3615	rightPanelState.openMemberContextMenu	action	Nhắn tin	STR_CHAT,STR_CHAT_ADMIN	""
-review	right_panel.go:3623	rightPanelState.openMemberContextMenu	action	Xem trang cá nhân		""
-exact	right_panel.go:3629	rightPanelState.openMemberContextMenu	danger	Rời nhóm	STR_LEAVEGROUP_MENU	""
-review	right_panel.go:3639	rightPanelState.openMemberContextMenu	action	Xóa phó nhóm		""
-exact	right_panel.go:3645	rightPanelState.openMemberContextMenu	action	Thêm phó nhóm	STR_ADD_ADMIN	""
-exact	right_panel.go:3651	rightPanelState.openMemberContextMenu	danger	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
-exact	right_panel.go:3652	rightPanelState.openMemberContextMenu	confirm	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
-review	right_panel.go:3668	rightPanelState.openMemberContextMenu	action	Xóa phó nhóm		""
-exact	right_panel.go:3674	rightPanelState.openMemberContextMenu	action	Thêm phó nhóm	STR_ADD_ADMIN	""
-exact	right_panel.go:3681	rightPanelState.openMemberContextMenu	danger	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
-exact	right_panel.go:3682	rightPanelState.openMemberContextMenu	confirm	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
-review	right_panel.go:3688	rightPanelState.openMemberContextMenu	danger	Chặn tham gia lại		""
-review	right_panel.go:3689	rightPanelState.openMemberContextMenu	confirm	Chặn tham gia nhóm		""
-exact	right_panel.go:4012	rightPanelState.drawMedia	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-exact	right_panel.go:4015	rightPanelState.drawMedia	action	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
-exact	right_panel.go:4018	rightPanelState.drawMedia	action	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
-review	right_panel.go:4023	rightPanelState.drawMedia	confirm	Xóa khỏi kho lưu trữ		""
-exact	right_panel.go:4104	rightPanelState.openMediaItemContextMenu	disabled	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-exact	right_panel.go:4106	rightPanelState.openMediaItemContextMenu	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
-exact	right_panel.go:4113	rightPanelState.openMediaItemContextMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
-exact	right_panel.go:4118	rightPanelState.openMediaItemContextMenu	disabled	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
-exact	right_panel.go:4120	rightPanelState.openMediaItemContextMenu	action	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
-review	right_panel.go:4135	rightPanelState.openMediaItemContextMenu	disabled	Sao chép liên kết		""
-review	right_panel.go:4137	rightPanelState.openMediaItemContextMenu	action	Sao chép liên kết		""
-exact	right_panel.go:4148	rightPanelState.openMediaItemContextMenu	danger	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
-review	right_panel.go:4149	rightPanelState.openMediaItemContextMenu	confirm	Xóa khỏi kho lưu trữ		""
-exact	right_panel.go:4269	rightPanelState.drawBoard	tooltip	Tạo mới	STR_AR_EMPTY_LIST_2_2,STR_CREATE_NEW,STR_CREATE_V2,STR_TFE_NEW_DRAFT	""
-exact	right_panel.go:4606	rightPanelState.openBoardTopicMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
-exact	right_panel.go:4608	rightPanelState.openBoardTopicMenu	action	Copy nội dung	STR_COPY_CONTENT	""
-exact	right_panel.go:4612	rightPanelState.openBoardTopicMenu	danger	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
-exact	right_panel.go:4613	rightPanelState.openBoardTopicMenu	confirm	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
-exact	right_panel.go:4633	rightPanelState.toggleSettingInstant	confirm	Tắt tính năng phê duyệt	STR_POPUP_OFF_MEMBERSHIP_APPROVAL_TITLE	""
-review	right_panel.go:4756	rightPanelState.drawGroupSetting	toggle	Ẩn danh sách thành viên		""
-exact	right_panel.go:4764	rightPanelState.drawGroupSetting	toggle	Chế độ phê duyệt thành viên mới	STR_ADMIN_MEMBERSHIP_APPROVAL	""
-exact	right_panel.go:4787	rightPanelState.drawGroupSetting	toggle	Đánh dấu tin nhắn từ trưởng/phó nhóm	STR_MARK_ADMIN_MESSAGE	""
-review	right_panel.go:4796	rightPanelState.drawGroupSetting	toggle	Thành viên mới đọc tin nhắn gần nhất		""
-exact	right_panel.go:4805	rightPanelState.drawGroupSetting	toggle	Cho phép dùng link tham gia nhóm	STR_JOIN_GROUP_LINK	""
-review	right_panel.go:4852	rightPanelState.drawGroupSetting	confirm	Đổi link tham gia nhóm		""
-review	right_panel.go:4873	rightPanelState.drawGroupSetting	toggle	Chỉ trưởng/phó nhóm được thêm thành viên		""
-review	right_panel.go:4878	rightPanelState.drawGroupSetting	toggle	Hạn chế tính năng nhóm		""
-review	right_panel.go:4883	rightPanelState.drawGroupSetting	toggle	Lọc nội dung media nhạy cảm		""
-review	right_panel.go:4919	rightPanelState.drawGroupSetting	toggle	Chặn chia sẻ tin nhắn		""
-review	right_panel.go:5279	rightPanelState.drawOwnerAdmin	confirm	Xóa phó nhóm		""
+review	right_panel.go:2686	rightPanelState.drawGeneral	tooltip	Sao chép link		""
+exact	right_panel.go:2704	rightPanelState.drawGeneral	tooltip	Chia sẻ link	STR_FORWARD_LINK	""
+exact	right_panel.go:2732	rightPanelState.drawGeneral	action	Danh sách nhắc hẹn	STR_REMINDER_BOARD	""
+exact	right_panel.go:2735	rightPanelState.drawGeneral	action	Ghi chú, ghim, bình chọn	STR_NOTE_PIN_POLL	""
+exact	right_panel.go:2743	rightPanelState.drawGeneral	action	Danh sách nhắc hẹn	STR_REMINDER_BOARD	""
+exact	right_panel.go:2861	rightPanelState.drawGeneral	toggle	Chặn chia sẻ	STR_BLOCK_SHARING_FEATURE_NAME,STR_BLOCK_SHARING_STATUS_TITLE	""
+exact	right_panel.go:2867	rightPanelState.drawGeneral	toggle	Ẩn trò chuyện	STR_ENTRY_POINT_HIDE_CONVERSATION,STR_TITLE_POPUP_HIDDEN_1	STR_TITLE_SETTING_HIDDEN_HIDE_CONV
+exact	right_panel.go:2896	rightPanelState.drawGeneral	action	Báo xấu	STR_REPORT_USER	""
+exact	right_panel.go:2899	rightPanelState.drawGeneral	action	Xoá lịch sử trò chuyện	STR_DELETE_CHAT	""
+exact	right_panel.go:3164	rightPanelState.drawFileRow	tooltip	Tải xuống	STR_DOWNLOAD_SCAN_CONFIRM	""
+review	right_panel.go:3271	rightPanelState.drawLinkRow	tooltip	Sao chép liên kết		""
+review	right_panel.go:3598	rightPanelState.sendMemberFriendRequest	confirm	Gửi lời mời kết bạn		""
+exact	right_panel.go:3612	rightPanelState.openMemberContextMenu	action	Nhắn tin	STR_CHAT,STR_CHAT_ADMIN	""
+review	right_panel.go:3620	rightPanelState.openMemberContextMenu	action	Xem trang cá nhân		""
+exact	right_panel.go:3626	rightPanelState.openMemberContextMenu	danger	Rời nhóm	STR_LEAVEGROUP_MENU	""
+review	right_panel.go:3636	rightPanelState.openMemberContextMenu	action	Xóa phó nhóm		""
+exact	right_panel.go:3642	rightPanelState.openMemberContextMenu	action	Thêm phó nhóm	STR_ADD_ADMIN	""
+exact	right_panel.go:3648	rightPanelState.openMemberContextMenu	danger	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
+exact	right_panel.go:3649	rightPanelState.openMemberContextMenu	confirm	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
+review	right_panel.go:3665	rightPanelState.openMemberContextMenu	action	Xóa phó nhóm		""
+exact	right_panel.go:3671	rightPanelState.openMemberContextMenu	action	Thêm phó nhóm	STR_ADD_ADMIN	""
+exact	right_panel.go:3678	rightPanelState.openMemberContextMenu	danger	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
+exact	right_panel.go:3679	rightPanelState.openMemberContextMenu	confirm	Xóa khỏi nhóm	STR_REMOVE_FROM_GROUP,STR_REMOVE_FROM_GROUPS	""
+review	right_panel.go:3685	rightPanelState.openMemberContextMenu	danger	Chặn tham gia lại		""
+review	right_panel.go:3686	rightPanelState.openMemberContextMenu	confirm	Chặn tham gia nhóm		""
+exact	right_panel.go:4009	rightPanelState.drawMedia	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+exact	right_panel.go:4012	rightPanelState.drawMedia	action	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
+exact	right_panel.go:4015	rightPanelState.drawMedia	action	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
+review	right_panel.go:4020	rightPanelState.drawMedia	confirm	Xóa khỏi kho lưu trữ		""
+exact	right_panel.go:4101	rightPanelState.openMediaItemContextMenu	disabled	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+exact	right_panel.go:4103	rightPanelState.openMediaItemContextMenu	action	Chia sẻ	STR_FORWARD,STR_FORWARD_MSG,STR_SHARE,STR_VIDEO_INLINE_SHARE	STR_FILE_SHARE
+exact	right_panel.go:4110	rightPanelState.openMediaItemContextMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
+exact	right_panel.go:4115	rightPanelState.openMediaItemContextMenu	disabled	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
+exact	right_panel.go:4117	rightPanelState.openMediaItemContextMenu	action	Tải về	STR_LONG_PLAY_VIDEO_DOWNLOAD,STR_STICKER_SUGGEST_BUTTON_ADD	""
+review	right_panel.go:4132	rightPanelState.openMediaItemContextMenu	disabled	Sao chép liên kết		""
+review	right_panel.go:4134	rightPanelState.openMediaItemContextMenu	action	Sao chép liên kết		""
+exact	right_panel.go:4145	rightPanelState.openMediaItemContextMenu	danger	Xóa chỉ ở phía tôi	STR_DELETE_MSG_FOR_ME,STR_DELTE_SELECTED_MSG_BUTTON	""
+review	right_panel.go:4146	rightPanelState.openMediaItemContextMenu	confirm	Xóa khỏi kho lưu trữ		""
+exact	right_panel.go:4266	rightPanelState.drawBoard	tooltip	Tạo mới	STR_AR_EMPTY_LIST_2_2,STR_CREATE_NEW,STR_CREATE_V2,STR_TFE_NEW_DRAFT	""
+exact	right_panel.go:4603	rightPanelState.openBoardTopicMenu	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
+exact	right_panel.go:4605	rightPanelState.openBoardTopicMenu	action	Copy nội dung	STR_COPY_CONTENT	""
+exact	right_panel.go:4609	rightPanelState.openBoardTopicMenu	danger	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
+exact	right_panel.go:4610	rightPanelState.openBoardTopicMenu	confirm	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
+exact	right_panel.go:4630	rightPanelState.toggleSettingInstant	confirm	Tắt tính năng phê duyệt	STR_POPUP_OFF_MEMBERSHIP_APPROVAL_TITLE	""
+review	right_panel.go:4753	rightPanelState.drawGroupSetting	toggle	Ẩn danh sách thành viên		""
+exact	right_panel.go:4761	rightPanelState.drawGroupSetting	toggle	Chế độ phê duyệt thành viên mới	STR_ADMIN_MEMBERSHIP_APPROVAL	""
+exact	right_panel.go:4784	rightPanelState.drawGroupSetting	toggle	Đánh dấu tin nhắn từ trưởng/phó nhóm	STR_MARK_ADMIN_MESSAGE	""
+review	right_panel.go:4793	rightPanelState.drawGroupSetting	toggle	Thành viên mới đọc tin nhắn gần nhất		""
+exact	right_panel.go:4802	rightPanelState.drawGroupSetting	toggle	Cho phép dùng link tham gia nhóm	STR_JOIN_GROUP_LINK	""
+review	right_panel.go:4849	rightPanelState.drawGroupSetting	confirm	Đổi link tham gia nhóm		""
+review	right_panel.go:4870	rightPanelState.drawGroupSetting	toggle	Chỉ trưởng/phó nhóm được thêm thành viên		""
+review	right_panel.go:4875	rightPanelState.drawGroupSetting	toggle	Hạn chế tính năng nhóm		""
+review	right_panel.go:4880	rightPanelState.drawGroupSetting	toggle	Lọc nội dung media nhạy cảm		""
+review	right_panel.go:4916	rightPanelState.drawGroupSetting	toggle	Chặn chia sẻ tin nhắn		""
+review	right_panel.go:5276	rightPanelState.drawOwnerAdmin	confirm	Xóa phó nhóm		""
 review	scene.go:308	currentSyncV2Banner	label	Chờ hoàn tất đồng bộ tin nhắn		""
 review	scene.go:1009	drawNavContactsNewBadge	text	N		""
 exact	scene.go:1453	drawLabelFilterPopover	text	Theo trạng thái	STR_FILTER_BY_STATUS	""
@@ -1217,43 +1237,43 @@ review	share_audio.go:188	callState.openSharePicker	ok	Bắt đầu chia sẻ		"
 exact	share_audio.go:189	callState.openSharePicker	cancelLabel	Hủy	STR_AI_TRANS_CONSENT_CANCEL,STR_BUTTON_POPUP_HIDDEN_2,STR_CANCEL,STR_CONFIRM_SYNC_DB_CONFRIM_STOP_BTN_CANCEL,STR_INACCESSIBLE_DRIVE_CREATE_NEW_DATA_CANCEL,STR_RMD_COMPOSE_BTN_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL,STR_SETTING_MSG_SYNC_POPUP_CANCEL_START,STR_SYNC_DB_ERROR_CANCEL_BUTTON	STR_CONFIRM_SKIP_SYNC_DB_MSG_CANCEL,STR_TOGGLE_OPENABLE_MODE
 review	share_audio.go:190	callState.openSharePicker	disabled	Chọn nội dung cần chia sẻ		""
 review	share_audio.go:191	callState.openSharePicker	check	Chia sẻ âm thanh hệ thống		""
-exact	shared_board.go:1875	boardHomeTab	action	Tin nhắn đã ghim		STR_PINNED_MESSAGE
-exact	shared_board.go:1876	boardHomeTab	action	Ghi chú	STR_GROUP_NOTE,STR_NOTE_TITLE	STR_MSG_PINNOTE,STR_NOTES
-exact	shared_board.go:1877	boardHomeTab	action	Nhắc hẹn	STR_ONBOARD_B2S_REMINDER_TITLE,STR_REMINDER,STR_REMINDER_NO_BRACKET,STR_REMINDER_TITLE	STR_GROUP_REMINDER,STR_MSG_PINREMINDER
-exact	shared_board.go:1879	boardHomeTab	action	Bình chọn	STR_ONBOARD_B2S_POLL_TITLE,STR_POLL,STR_POLL_MSG_NO_BRACKET,STR_POLL_TITLE,STR_VOTE	STR_MSG_PINPOL
-exact	shared_board.go:1888	boardHomeTab	action	Tạo nhắc hẹn	STR_CREATE_REMINDER,STR_CREATE_REMINDER_FOOTER,STR_RMD_COMPOSE_BTN_CREATE,STR_RMD_COMPOSE_TITLE_CREATE	""
-exact	shared_board.go:1903	boardHomeTab	action	Tạo ghi chú	STR_CREATE_NOTE_RAW	""
-exact	shared_board.go:1906	boardHomeTab	action	Tạo nhắc hẹn	STR_CREATE_REMINDER,STR_CREATE_REMINDER_FOOTER,STR_RMD_COMPOSE_BTN_CREATE,STR_RMD_COMPOSE_TITLE_CREATE	""
-exact	shared_board.go:1913	boardHomeTab	action	Tạo ghi chú	STR_CREATE_NOTE_RAW	""
-exact	shared_board.go:1916	boardHomeTab	action	Tạo bình chọn	STR_CREATE_POLL_RAW	""
-review	shared_board.go:1919	boardHomeTab	action	Tải lại bảng tin		""
-review	shared_board.go:1920	boardHomeTab	hint	Tìm trong bảng tin		""
-exact	shared_board.go:2016	loadBoardPageTab	action	Xem thêm	STR_EXPANDED_CAPTION,STR_RMD_DETAIL_SEE_MORE,STR_VIEWMORE	STR_MORE_ACTION
-exact	shared_board.go:2101	renderTopicDetails	action	Copy nội dung	STR_COPY_CONTENT	""
-exact	shared_board.go:2103	renderTopicDetails	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
-review	shared_board.go:2107	renderTopicDetails	action	Mở bình chọn		""
-review	shared_board.go:2114	renderTopicDetails	action	Nhắc riêng trên máy		""
-review	shared_board.go:2151	renderTopicDetails	action	Ghim lên đầu cuộc trò chuyện		""
-exact	shared_board.go:2163	renderTopicDetails	action	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
-exact	shared_board.go:2171	renderTopicDetails	action	Chỉnh sửa	STR_EDIT	""
-exact	shared_board.go:2263	editReminderRepeat	sheet	Lặp lại	STR_REMINDER_REPEAT	""
-exact	shared_board.go:2316	reviewTopic	action	Lặp lại	STR_REMINDER_REPEAT	""
-review	shared_board.go:2426	reviewTopic	action	Lưu vào bảng tin		""
-review	shared_board.go:2432	reviewTopic	action	Lưu và ghim		""
-review	shared_board.go:2461	eventResponses	sheet	Phản hồi nhắc hẹn		""
-exact	shared_board.go:2504	jumpBoardMessage	sheet	Tìm tin nhắn	STR_SEARCH_MESSAGE	""
-exact	shared_board.go:2526	jumpBoardMessage	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
-review	shared_board.go:2803	managePins	sheet	Quản lý ghim		""
-review	shared_board.go:2864	pinList.show	sheet	Quản lý ghim		""
-review	shared_board.go:2908	pinList.show	action	Chọn nhiều mục để bỏ ghim		""
-exact	shared_board.go:2933	pinList.show	action	Xem chi tiết	STR_DELETE_MSG_EVERYONE_VIEW_DETAIL,STR_E2EE_BANNER_LINK,STR_VIEW_DETAIL,STR_VIEW_DETAILS_EVENT_MSG,STR_VIEW_MSG_INFO	STR_SYNC_DB_MSG_USR_DETAIL_MB_BUTTON
-exact	shared_board.go:2935	pinList.show	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
-exact	shared_board.go:2941	pinList.show	action	Đưa lên đầu	STR_PIN_TO_TOP	""
-review	shared_board.go:2942	pinList.show	action	Di chuyển lên		""
-review	shared_board.go:2945	pinList.show	action	Di chuyển xuống		""
-exact	sheet.go:430	deskSheet.poll	ok	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
-exact	sheet.go:911	deskSheet.draw	text	Không có kết quả	STR_NO_RESULT	""
-typography	sheet.go:920	deskSheet.draw	text	Đang xử lý…	STR_VOICE_TO_TEXT_PROCESSING	STR_GROUP_PRIVACY_PROCESSING
+exact	shared_board.go:1876	boardHomeTab	action	Tin nhắn đã ghim		STR_PINNED_MESSAGE
+exact	shared_board.go:1877	boardHomeTab	action	Ghi chú	STR_GROUP_NOTE,STR_NOTE_TITLE	STR_MSG_PINNOTE,STR_NOTES
+exact	shared_board.go:1878	boardHomeTab	action	Nhắc hẹn	STR_ONBOARD_B2S_REMINDER_TITLE,STR_REMINDER,STR_REMINDER_NO_BRACKET,STR_REMINDER_TITLE	STR_GROUP_REMINDER,STR_MSG_PINREMINDER
+exact	shared_board.go:1880	boardHomeTab	action	Bình chọn	STR_ONBOARD_B2S_POLL_TITLE,STR_POLL,STR_POLL_MSG_NO_BRACKET,STR_POLL_TITLE,STR_VOTE	STR_MSG_PINPOL
+exact	shared_board.go:1889	boardHomeTab	action	Tạo nhắc hẹn	STR_CREATE_REMINDER,STR_CREATE_REMINDER_FOOTER,STR_RMD_COMPOSE_BTN_CREATE,STR_RMD_COMPOSE_TITLE_CREATE	""
+exact	shared_board.go:1904	boardHomeTab	action	Tạo ghi chú	STR_CREATE_NOTE_RAW	""
+exact	shared_board.go:1907	boardHomeTab	action	Tạo nhắc hẹn	STR_CREATE_REMINDER,STR_CREATE_REMINDER_FOOTER,STR_RMD_COMPOSE_BTN_CREATE,STR_RMD_COMPOSE_TITLE_CREATE	""
+exact	shared_board.go:1914	boardHomeTab	action	Tạo ghi chú	STR_CREATE_NOTE_RAW	""
+exact	shared_board.go:1917	boardHomeTab	action	Tạo bình chọn	STR_CREATE_POLL_RAW	""
+review	shared_board.go:1920	boardHomeTab	action	Tải lại bảng tin		""
+review	shared_board.go:1921	boardHomeTab	hint	Tìm trong bảng tin		""
+exact	shared_board.go:2017	loadBoardPageTab	action	Xem thêm	STR_EXPANDED_CAPTION,STR_RMD_DETAIL_SEE_MORE,STR_VIEWMORE	STR_MORE_ACTION
+exact	shared_board.go:2102	renderTopicDetails	action	Copy nội dung	STR_COPY_CONTENT	""
+exact	shared_board.go:2104	renderTopicDetails	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
+review	shared_board.go:2108	renderTopicDetails	action	Mở bình chọn		""
+review	shared_board.go:2115	renderTopicDetails	action	Nhắc riêng trên máy		""
+review	shared_board.go:2152	renderTopicDetails	action	Ghim lên đầu cuộc trò chuyện		""
+exact	shared_board.go:2164	renderTopicDetails	action	Bỏ ghim	STR_UNPIN_CONVERSATION_SHORTEST,STR_UNPIN_MSG	""
+exact	shared_board.go:2172	renderTopicDetails	action	Chỉnh sửa	STR_EDIT	""
+exact	shared_board.go:2264	editReminderRepeat	sheet	Lặp lại	STR_REMINDER_REPEAT	""
+exact	shared_board.go:2317	reviewTopic	action	Lặp lại	STR_REMINDER_REPEAT	""
+review	shared_board.go:2427	reviewTopic	action	Lưu vào bảng tin		""
+review	shared_board.go:2433	reviewTopic	action	Lưu và ghim		""
+review	shared_board.go:2462	eventResponses	sheet	Phản hồi nhắc hẹn		""
+exact	shared_board.go:2505	jumpBoardMessage	sheet	Tìm tin nhắn	STR_SEARCH_MESSAGE	""
+exact	shared_board.go:2527	jumpBoardMessage	confirm	Tin nhắn đã ghim		STR_PINNED_MESSAGE
+review	shared_board.go:2804	managePins	sheet	Quản lý ghim		""
+review	shared_board.go:2865	pinList.show	sheet	Quản lý ghim		""
+review	shared_board.go:2909	pinList.show	action	Chọn nhiều mục để bỏ ghim		""
+exact	shared_board.go:2934	pinList.show	action	Xem chi tiết	STR_DELETE_MSG_EVERYONE_VIEW_DETAIL,STR_E2EE_BANNER_LINK,STR_VIEW_DETAIL,STR_VIEW_DETAILS_EVENT_MSG,STR_VIEW_MSG_INFO	STR_SYNC_DB_MSG_USR_DETAIL_MB_BUTTON
+exact	shared_board.go:2936	pinList.show	action	Xem tin nhắn gốc	STR_JUMP_TO_MESSAGE	STR_MSGINFO_CHANGED_NOTICE_VIEW_MSG
+exact	shared_board.go:2942	pinList.show	action	Đưa lên đầu	STR_PIN_TO_TOP	""
+review	shared_board.go:2943	pinList.show	action	Di chuyển lên		""
+review	shared_board.go:2946	pinList.show	action	Di chuyển xuống		""
+exact	sheet.go:431	deskSheet.poll	ok	Đóng	STR_BUTTON_POPUP_HIDDEN_3,STR_CLOSE,STR_CONFIRM_SYNC_DB_MSG_ERR_MB_RESTORE_BTN_CLOSE,STR_MODAL_ERROR_UPLOAD_FILE_SECONDARY_CTA,STR_POPUP_DELETE_MSG_BT_CLOSE,STR_SETTING_MSG_SYNC_NOTICE_OK,STR_VIDEO_INLINE_CLOSE,STR_ZCLOUD_OFFLOAD_COMPLETED_POPUP_CLOSE	""
+exact	sheet.go:916	deskSheet.draw	text	Không có kết quả	STR_NO_RESULT	""
+typography	sheet.go:925	deskSheet.draw	text	Đang xử lý…	STR_VOICE_TO_TEXT_PROCESSING	STR_GROUP_PRIVACY_PROCESSING
 exact	shortcuts_modal.go:73	shortcutSections	title	Chung	STR_HEALTH_CENTER_TAB_GENERAL	""
 review	shortcuts_modal.go:75	shortcutSections	label	Tìm kiếm hội thoại và tin nhắn		""
 review	shortcuts_modal.go:76	shortcutSections	label	Tìm kiếm nhanh		""
@@ -1362,7 +1382,7 @@ exact	timeline.go:3752	drawE2EEBannerCard	confirm	Mã hóa đầu cuối	STR_E2E
 review	timeline.go:4002	drawExpandedPinDropdown	text	Xem bảng tin nhóm		""
 review	timeline.go:4296	groupView.drawChat	text	Không đọc được tin nhắn		""
 review	todo_workspace.go:899	todoWorkspaceState.deleteTaskConfirmed	confirm	Xóa công việc?		""
-review	transfer_history.go:155	addHistoricalPhoneRow	sheet	Lần đồng bộ trước		""
-review	transfer_history.go:158	addHistoricalPhoneRow	action	Dữ liệu đã lưu trên máy		""
+review	transfer_history.go:156	addHistoricalPhoneRow	sheet	Lần đồng bộ trước		""
+review	transfer_history.go:159	addHistoricalPhoneRow	action	Dữ liệu đã lưu trên máy		""
 review	transfer_trace.go:81	addTransferTraceButton	action	Sao chép chẩn đoán		""
 review	transfer_ui.go:283	addTransferCounters	action	Bước xảy ra lỗi		""

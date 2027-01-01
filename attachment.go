@@ -668,22 +668,35 @@ func safeDownloadAttachment(ctx context.Context, c *http.Client, dir, name, link
 		return cleanup(errors.New("unsafe download path"))
 	}
 
+	if err := writeDownloadStream(ctx, f, body, maxSize, totalLen, expectedMD5, onProgress); err != nil {
+		return cleanup(err)
+	}
+	if err = f.Close(); err != nil {
+		_ = os.Remove(targetPath)
+		return "", err
+	}
+	return targetPath, nil
+}
+
+func writeDownloadStream(ctx context.Context, f io.Writer, body io.Reader, maxSize, totalLen int64, expectedMD5 string, onProgress func(int64, int64)) error {
 	hasher := md5.New()
 	limited := io.LimitReader(body, maxSize+1)
 	buf := make([]byte, 32<<10)
 	var written int64
 	for {
 		if ctx.Err() != nil {
-			return cleanup(ctx.Err())
+			return ctx.Err()
 		}
 		n, rerr := limited.Read(buf)
 		if n > 0 {
 			written += int64(n)
 			if written > maxSize {
-				return cleanup(errAttachmentTooLarge)
+				return errAttachmentTooLarge
 			}
-			if _, werr := f.Write(buf[:n]); werr != nil {
-				return cleanup(werr)
+			if nw, werr := f.Write(buf[:n]); werr != nil {
+				return werr
+			} else if nw != n {
+				return io.ErrShortWrite
 			}
 			_, _ = hasher.Write(buf[:n])
 			if onProgress != nil {
@@ -694,25 +707,22 @@ func safeDownloadAttachment(ctx context.Context, c *http.Client, dir, name, link
 			break
 		}
 		if rerr != nil {
-			return cleanup(rerr)
+			return rerr
 		}
 	}
-	if err = f.Close(); err != nil {
-		_ = os.Remove(targetPath)
-		return "", err
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if written == 0 {
-		_ = os.Remove(targetPath)
-		return "", errors.New("empty attachment")
+	if written == 0 || totalLen > 0 && totalLen != written {
+		return io.ErrUnexpectedEOF
 	}
 	if expected := strings.TrimSpace(expectedMD5); expected != "" {
 		actual := hex.EncodeToString(hasher.Sum(nil))
 		if !strings.EqualFold(actual, expected) {
-			_ = os.Remove(targetPath)
-			return "", errAttachmentChecksum
+			return errAttachmentChecksum
 		}
 	}
-	return targetPath, nil
+	return nil
 }
 
 var revealFileStartFn = func(exe string, args ...string) error {

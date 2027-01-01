@@ -11,6 +11,7 @@ func TestPhotoSourcesKeepStandardAlongsideHDAndOriginal(t *testing.T) {
 	const standard = "https://photo.zadn.vn/standard.jpg"
 	const hd = "https://photo.zadn.vn/hd.jpg"
 	const original = "https://photo.zadn.vn/original.jpg"
+	const rawSource = "https://photo.zadn.vn/raw.png"
 	const base = `"href":"` + standard + `","oriUrl":"` + original + `"`
 	for _, tt := range []struct {
 		name, payload, wantURL, wantHD, wantOriginal string
@@ -19,6 +20,10 @@ func TestPhotoSourcesKeepStandardAlongsideHDAndOriginal(t *testing.T) {
 		{"params-object", `{` + base + `,"params":{"hd":"` + hd + `"}}`, standard, hd, original},
 		{"params-string", `{` + base + `,"params":"{\"hd\":\"` + hd + `\"}"}`, standard, hd, original},
 		{"hd-flag", `{` + base + `,"hd":1,"hdUrl":"` + hd + `"}`, standard, hd, original},
+		{"prefer-distinct-original", `{` + base + `,"hd":"` + hd + `","rawUrl":"` + rawSource + `"}`, standard, hd, original},
+		{"raw-backup-if-hd-is-original", `{` + base + `,"rawUrl":"` + rawSource + `"}`, standard, original, rawSource},
+		{"raw-backup-if-normal-is-original", `{"href":"` + original + `","oriUrl":"` + original + `","hd":"` + hd + `","rawUrl":"` + rawSource + `"}`, original, hd, rawSource},
+		{"raw-cannot-duplicate-hd", `{` + base + `,"rawUrl":"` + original + `"}`, standard, original, ""},
 		{"original-is-hd", `{` + base + `}`, standard, original, ""},
 		{"original-is-standard", `{"href":"` + original + `","oriUrl":"` + original + `","hd":"` + hd + `"}`, original, hd, ""},
 		{"no-standard", `{"oriUrl":"` + original + `","params":{"hd":"` + hd + `"}}`, original, hd, ""},

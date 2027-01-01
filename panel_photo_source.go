@@ -79,14 +79,12 @@ func (s *panelPhotoSource) neighbors(current photoEntry) ([]photoEntry, int) {
 				continue
 			}
 			m.ThreadID = s.thread.String()
-			if m.Expires > now && (s.expires == 0 || m.Expires < s.expires) {
-				s.expires = m.Expires
-			}
 			page = append(page, m)
 		}
 		clear(s.page[len(page):])
 		s.page = page
 		s.entries, _ = collectPhotoEntries(page, photoEntry{})
+		s.entries, _, s.expires, _ = checkRailChildren(s.entries, -1, groups.store, slot)
 	}
 	for i, e := range s.entries {
 		if current.sameSelection(e) {

@@ -988,17 +988,31 @@ func jumpTargetAvailable(i int, id model.ID) bool {
 	return r.ID == id && !r.Left && !r.Removed && (groups.store == nil || !groups.store.Left(id))
 }
 
+// A local-only view has no remote identity. When both are present, a
+// previous account's archive must never supply the active client's chat.
+func jumpAccountMatches(n *network) bool {
+	return n == nil || n.c == nil || n.archive == nil || n.archive.owner == "" || n.archive.owner == n.c.SelfID()
+}
+
 // Leaving or clearing a different group need not change the active chat's
 // sequence. Revalidate the target before applying either a page or an excerpt.
 // The returned closure runs on the SDL thread, never on the lookup worker.
 func messageJumpGuard(d *deskSheet, i int, id model.ID) func() bool {
 	owner, view, store := online, groups, groups.store
+	child, archive, client := childChatContext, owner.archive, owner.c
 	slot, seq, joined := selected, owner.sequence, owner.membership.generation(id)
 	return func() bool {
 		if sheet != d {
 			return false
 		}
-		if online != owner || owner.closed.Load() || owner.sequence != seq || groups != view || groups.store != store ||
+		// schedule advances the main conversation's sequence even on refresh.
+		// A detached conversation belongs to its own window and sheet.
+		stale := owner.sequence != seq
+		if child != nil {
+			stale = child.sub == nil || child.sub.closing || child.slot != i || child.threadID != id || !child.sameSession()
+		}
+		if childChatContext != child || stale || online != owner || owner.closed.Load() || owner.archive != archive ||
+			owner.c != client || !jumpAccountMatches(owner) || groups != view || groups.store != store ||
 			selected != slot || !jumpTargetAvailable(i, id) || owner.membership.generation(id) != joined {
 			d.status = "Hội thoại đã thay đổi"
 			return false
@@ -1017,7 +1031,7 @@ func applyMessageJump(d *deskSheet, i int, id model.ID, r historyMatch) {
 		d.status = "Tin nhắn không còn trên máy"
 		return
 	}
-	if !r.prepareForDisplay(groups.store, i, id, online.archive, time.Now().UnixMilli()) {
+	if suppressedJumpTarget(online.archive, id, r.page[r.index]) || !r.prepareForDisplay(groups.store, i, id, online.archive, time.Now().UnixMilli()) {
 		d.status = "Tin nhắn đã thu hồi"
 		return
 	}
@@ -1030,6 +1044,7 @@ func applyMessageJump(d *deskSheet, i int, id model.ID, r historyMatch) {
 	if i != selected || !jumpTargetAvailable(i, id) || !chatAccess(id) {
 		return
 	}
+	finishChildJump(id)
 	groups.page = r.page
 	if online.archive == nil {
 		groups.history = mergeHistory(groups.history, r.page)
@@ -1092,7 +1107,17 @@ func resolveJumpLocation(id model.ID, mid string, page, history []inbox.Message,
 	return alias
 }
 
+// The archive can commit a recall before the timeline repaints. Check
+// the actual row ID, since a pin may have located it by GlobalID.
+func suppressedJumpTarget(a *archive, id model.ID, m inbox.Message) bool {
+	return a != nil && (a.pinIDSuppressed(id, m.ID) || a.hiddenHistoryRow(id, m))
+}
+
 func jumpLoadedMessage(slot int, id model.ID, mid string, allowAlias bool) bool {
+	if !jumpAccountMatches(online) {
+		notice("Hội thoại đã thay đổi")
+		return true
+	}
 	if slot != selected || mid == "" {
 		return false
 	}
@@ -1120,7 +1145,7 @@ func jumpLoadedMessage(slot int, id model.ID, mid string, allowAlias bool) bool 
 		}
 	}
 	if online != nil && online.archive != nil {
-		if b, ok := online.archive.deletion(id); ok && b.Covers(target.At, target.ID) {
+		if b, ok := online.archive.deletion(id); (ok && b.Covers(target.At, target.ID)) || suppressedJumpTarget(online.archive, id, target) {
 			notice("Tin nhắn đã bị xóa hoặc thu hồi")
 			return true
 		}
@@ -1141,6 +1166,7 @@ func jumpLoadedMessage(slot int, id model.ID, mid string, allowAlias bool) bool 
 		g.noOlder = false
 		g.cursors = nil
 	}
+	finishChildJump(id)
 	g.pageOffset = hit.index
 	g.highlight(target.ID)
 	return true

@@ -55,6 +55,17 @@ Xem [kiểm thử hai giai đoạn, danh sách cũ và màn hình kết quả](.
 
 Thay số tin mẫu bằng biến `ZALOGO_STRESS_PHONE_COUNT` trong khoảng 100.000 đến 2.000.000. Ví dụ, đặt `$env:ZALOGO_STRESS_PHONE_COUNT='1527008'` để thử nhập 1.527.008 tin và thêm 1.024 tin mới. Bài thử mở lại kho, kiểm tra số hàng còn hiển thị rồi đọc tin cuối của cả đợt đồng bộ lẫn các tin đến sau bằng hàm phân trang dùng cho khung chat.
 
+### Kiểm tra lại đường nhập V2 ngày 01/01/2027
+
+[Bài thử tải](../transfer_responsiveness_test.go) đi qua bước tạo, đọc và kiểm tra bản tin V2, gồm cả tin chưa có mã máy chủ. Trên Windows với SDL phần mềm và `GOMAXPROCS=4`, mỗi lượt ghi 1.527.008 tin mẫu trong 60 nhóm và nhận thêm 1.024 tin. Sau khi mở lại, cả hai kho có đủ 1.528.032 hàng, gồm 1.531 tin dùng mã tạm.
+
+| Cùng bộ dữ liệu | Toàn lượt | Số mẫu giao diện | 95% mẫu hoàn tất trong | Lần vẽ chậm nhất |
+| --- | ---: | ---: | ---: | ---: |
+| Trước khi tối ưu kiểm tra mã tạm | 242,23 giây | 3.027 | 11,96 ms | 75,96 ms |
+| Sau khi tối ưu | 149,15 giây | 1.943 | 12,21 ms | 51,10 ms |
+
+Thời gian nhập giảm khoảng 38% ở hai lượt này. Độ trễ của 95% mẫu giao diện vẫn quanh 12 ms. Mức tải nền có thể khác nhau. Đây là thời gian thử trên máy, không cho biết mức dùng CPU khi đồng bộ qua mạng. Các số liệu cũ bên dưới dùng phiên bản bài thử trước khi bổ sung bước đọc bản tin V2 và mã tạm.
+
 ### Đo khi ghi nhiều tin
 
 Ba lượt độc lập ngày 28-12-2026 dùng `a695176`, Windows, `GOWORK=off`, `GOMAXPROCS=4`, SDL phần mềm 1.100 × 800 và kho tạm mới mỗi lượt. Cả ba lần mở lại đều có đủ 436.478 tin. Thời gian giao diện chỉ tính một lần đọc cài đặt, lấy một trang lịch sử, cập nhật hộp thoại và vẽ, không bao gồm thời gian chờ sự kiện. Mẫu bộ nhớ riêng và bộ nhớ thường trú được lấy mỗi 250 ms. Chúng là giá trị cao nhất quan sát được trong tiến trình thử.

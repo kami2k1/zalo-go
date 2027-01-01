@@ -469,7 +469,11 @@ func TestAllSearchVietnamesePaginationHiddenAndJump(t *testing.T) {
 	selected = 0
 
 	wg := &sync.WaitGroup{}
-	online = &network{archive: a, c: &zalo.Client{}, ctx: t.Context(), wg: wg, current: "u1"}
+	c, _ := newBoardTestClient(t, a.owner, func(method, path string, _ map[string]any) (int, string) {
+		t.Errorf("local search made an unexpected request: %s %s", method, path)
+		return 404, ""
+	})
+	online = &network{archive: a, c: c, ctx: t.Context(), wg: wg, current: "u1"}
 
 	// 1. Fail-closed when hidden.ready == false: zero hits leaked, clear status.
 	allResults("DAT LICH", 0)

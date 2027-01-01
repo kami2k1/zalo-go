@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"net"
 	"strconv"
 	"time"
 )
@@ -80,7 +82,7 @@ func (m *PhoneTransferManager) claimRecovery() bool {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.recoveryPending || m.uiStartPending || m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) {
+	if m.recoveryPending || m.uiStartPending || m.workerActive || m.cancelInProgress || isActiveTransferState(m.state) || m.historyViewLocked(m.state) == transferViewPending {
 		return false
 	}
 	m.recoveryPending = true
@@ -141,15 +143,139 @@ func (n *network) recoverPhoneTransfer(m *PhoneTransferManager) {
 	m.emitSnapshot()
 	n.wg.Go(func() {
 		cp, err := m.recoverSavedTransfer(ctx)
+		var job *documentHistoryJob
+		var view *transferHistoryUpdate
+		a := n.currentArchive()
+		if err == nil && a != nil && n.c != nil && n.c.SelfID() == a.owner && n.bgSyncActions != nil {
+			job, err = a.readDocumentJob(ctx)
+			if job.matches(cp) {
+				// Recreate the view gate for this process before publishing
+				// the prior ACK. No phone request is needed for the PC pages.
+				m.mu.Lock()
+				m.restoreTransferProgressLocked(*cp)
+				m.setStateLocked(TransferCompleted, TransferErrNone, "")
+				m.mu.Unlock()
+				view = m.beginHistoryUpdate(n)
+			}
+		}
 		if m.finishRecovery(cp, err, true) {
 			n.retryConnectedTransferCleanup()
+		}
+		if err == nil && job != nil {
+			m.mu.Lock()
+			r := &documentRecovery{archive: a, view: view, generation: m.uiStartGeneration}
+			m.recoveredDocuments = r
+			m.mu.Unlock()
+			n.recoverDocumentHistory(ctx, m, r)
 		}
 	})
 }
 
+// Only startup work already recorded on disk is eligible for an automatic
+// retry. A legacy ID repair has no presentation gate of its own.
+type documentRecovery struct {
+	archive    *archive
+	view       *transferHistoryUpdate
+	generation uint64
+	// Only the initial startup request can straddle the first connection.
+	// A burst of events during a retry must not schedule more retries.
+	offline, connected, retrying bool // protected by PhoneTransferManager.mu
+}
+
+// A connect event can arrive after HTTP failed but before SDL consumes the
+// failed page. Coalesce those events and let the in-flight reader finish.
+func (m *PhoneTransferManager) connectedDocumentJobLocked() *documentRecovery {
+	r := m.recoveredDocuments
+	if r == nil {
+		return nil
+	}
+	if r.generation != m.uiStartGeneration || r.view != m.uiHistory || m.workerActive || m.uiStartPending || m.cancelInProgress {
+		m.recoveredDocuments = nil
+		return nil
+	}
+	if !r.offline {
+		if !r.retrying {
+			r.connected = true
+		}
+		return nil
+	}
+	r.connected, r.offline, r.retrying = false, false, true
+	if r.view != nil {
+		r.view.phase = transferViewPending
+		m.uiDirty = true
+	}
+	return r
+}
+
+func (n *network) finishDocumentRecovery(m *PhoneTransferManager, r *documentRecovery, cause error) bool {
+	var networkError net.Error
+	m.mu.Lock()
+	if m.recoveredDocuments != r {
+		m.mu.Unlock()
+		return false
+	}
+	// Permission errors, invalid targets, disk failures and deliberate
+	// cancellation must not restart a request on every socket connection.
+	if errors.Is(cause, context.Canceled) || !errors.As(cause, &networkError) {
+		m.recoveredDocuments = nil
+		m.mu.Unlock()
+		return false
+	}
+	r.offline = true
+	retry := r.connected && m.connectedDocumentJobLocked() != nil
+	m.mu.Unlock()
+	if retry {
+		n.wg.Go(func() { n.recoverDocumentHistory(n.backgroundSyncContext(), m, r) })
+	}
+	return retry
+}
+
+func (n *network) recoverDocumentHistory(ctx context.Context, m *PhoneTransferManager, r *documentRecovery) {
+	a, view := r.archive, r.view
+	if n.closed.Load() || ctx.Err() != nil || n.currentArchive() != a || existingPhoneTransferForNetwork(n) != m {
+		return
+	}
+	cause := a.syncDocumentHistory(ctx, n.c, false)
+	n.postTransferCompletion(func() {
+		if n.currentArchive() != a || existingPhoneTransferForNetwork(n) != m {
+			return
+		}
+		if view == nil {
+			if n.finishDocumentRecovery(m, r, cause) {
+				return
+			}
+			if cause == nil {
+				n.refreshTransferredHistory()
+			} else {
+				notice(transferHistoryWarning)
+			}
+			return
+		}
+		n.refreshTransferredHistoryWithDone(func(err error) {
+			if cause != nil {
+				err = errDocumentHistory
+			}
+			if !m.finishHistoryUpdate(view, err) {
+				return
+			}
+			if n.finishDocumentRecovery(m, r, cause) {
+				wakeUI()
+				return
+			}
+			if err != nil {
+				notice(transferHistoryWarning)
+			}
+			if sheet != nil && sheet == transferStatusSheetRef && transferStatusSheetManager == m {
+				openPhoneTransferStatusSheet(m)
+			}
+			wakeUI()
+		})
+	})
+}
+
 // PC 26.12.20 main-startup, SOCKET_CONNECTED -> cleanOldSyncSession.
-// This only retries a previously failed disposal. The connection event can
-// arrive while startup is still reading the checkpoint or waiting for WS 591.
+// A PC history read is independent of WS 591. Only a previously failed
+// disposal may issue another remote session cleanup.
 func (n *network) retryConnectedTransferCleanup() {
 	if n == nil || n.closed.Load() || n.wg == nil || n.backgroundSyncContext().Err() != nil {
 		return
@@ -166,9 +292,13 @@ func (n *network) retryConnectedTransferCleanup() {
 	}
 	eligible := m.mode == ModePhoneTransferV2 && m.disposePending && !m.recoveryFailed && !m.ackSent &&
 		(!m.importedCommitted || m.state == TransferCancelled) && m.state != TransferAckPending
+	documents := m.connectedDocumentJobLocked()
 	m.mu.Unlock()
 	if eligible {
 		n.recoverPhoneTransfer(m)
+	} else if documents != nil {
+		n.wg.Go(func() { n.recoverDocumentHistory(n.backgroundSyncContext(), m, documents) })
+		wakeUI()
 	}
 }
 

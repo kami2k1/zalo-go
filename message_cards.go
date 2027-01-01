@@ -1067,7 +1067,7 @@ func (v *cardView) preparePreview() {
 			}
 		} else if !hasAny || failed {
 			v.state = cardStateError
-			v.subtitle, _ = photoPreviewFailure(v.card, false)
+			v.subtitle, _ = photoPreviewFailure(v.msg, v.card, false)
 		} else {
 			v.state, v.subtitle = cardStateLoading, "Đang tải ảnh…"
 		}
@@ -1856,6 +1856,12 @@ func syntheticItemMessage(parent inbox.Message, item inbox.Card, idx int) inbox.
 	if item.DurationMS > 0 {
 		rawMap["duration"] = item.DurationMS
 	}
+	if item.FileName != "" {
+		rawMap["fileName"] = item.FileName
+	}
+	if item.Checksum != "" {
+		rawMap["checksum"] = item.Checksum
+	}
 	if item.PreviewThumb != "" {
 		rawMap["previewThumb"] = item.PreviewThumb
 	}
@@ -1865,16 +1871,21 @@ func syntheticItemMessage(parent inbox.Message, item inbox.Card, idx int) inbox.
 	raw, _ := json.Marshal(rawMap)
 	ex := (inbox.Extra{Version: 1, Type: item.Type, Payload: raw, URL: item.URL}).Encode()
 	return inbox.Message{
-		ID:       fmt.Sprintf("%s#%d", parent.ID, idx),
-		ThreadID: parent.ThreadID,
-		ClientID: parent.ClientID,
-		UID:      parent.UID,
-		Sender:   parent.Sender,
-		At:       parent.At,
-		Self:     parent.Self,
-		Thumb:    item.Thumbnail,
-		Text:     item.Caption,
-		Extra:    ex,
+		ID:           fmt.Sprintf("%s#%d", parent.ID, idx),
+		Recalled:     parent.Recalled || item.Recalled || item.DeletedForEveryone,
+		DeletedForMe: parent.DeletedForMe,
+		Transient:    parent.Transient,
+		Expired:      parent.Expired || item.Expired || item.CloudExpired,
+		Expires:      albumItemExpiry(parent.Expires, item.AlbumItemExpires),
+		ThreadID:     parent.ThreadID,
+		ClientID:     parent.ClientID,
+		UID:          parent.UID,
+		Sender:       parent.Sender,
+		At:           parent.At,
+		Self:         parent.Self,
+		Thumb:        item.Thumbnail,
+		Text:         item.Caption,
+		Extra:        ex,
 	}
 }
 
@@ -2513,7 +2524,7 @@ func drawPhotoPreview(t *tex, x, y, w, h, tl, tr, br, bl int, cover bool) {
 // Otherwise the viewer opens instead of retrying this tile, or a missing
 // album child falls through to the first picture in the group.
 func drawFailedPhoto(m inbox.Message, c inbox.Card, index, x, y, w, h int, cp cardPalette) {
-	label, retry := photoPreviewFailure(c, index >= 0)
+	label, retry := photoPreviewFailure(m, c, index >= 0)
 	if m.LocalID != "" && online != nil {
 		label, retry = "Không gửi được ảnh", true
 	}
@@ -2778,12 +2789,12 @@ func (v *cardView) drawAlbum(x, y, w int, cp cardPalette) {
 		// Hover-only per-tile Forward & Download buttons (never shown unhovered).
 		if !picking && !blockShare && t.moreCount == 0 && t.w >= 68 && t.h >= 68 && timelinePointHovered(tx, ty, t.w, t.h) {
 			btnY := ty + t.h - 28
-			canDL := mediaURL(t.card.URL) || mediaURL(t.card.HDURL)
+			canDL := mediaURL(t.card.URL) || mediaURL(t.card.HDURL) || mediaURL(t.card.OriginalURL)
 			if canDL {
 				dlX := tx + t.w - 28
 				boxAlpha(dlX, btnY, 24, 24, 6, 0x000000, 150)
 				ico("Download_24_Line", dlX+12, btnY+12, 13, white)
-				recordCardHit(cardSubHit{x: dlX, y: btnY, w: 24, h: 24, msg: t.msg, parentMsg: parentMsg, action: "photo_download"})
+				recordCardHit(cardSubHit{x: dlX, y: btnY, w: 24, h: 24, msg: t.msg, parentMsg: parentMsg, index: t.index, album: v.albumMsgs, action: "photo_download"})
 			}
 			fwdX := tx + t.w - 28
 			if canDL {
@@ -3485,21 +3496,14 @@ func executeCardSubHit(h cardSubHit, x, y int) bool {
 		openStickerPackPreview(m, hydrateStickerSetRecommendCard(m, c))
 		return true
 	case "photo_download":
-		dlCard := c
-		if mediaURL(c.HDURL) {
-			dlCard.URL = c.HDURL
+		if h.parentMsg.ID != "" || len(h.album) != 0 {
+			downloadAlbumTile(h)
+			return true
 		}
-		if dlCard.FileName == "" {
-			if c.Type == model.MsgTypeVideo {
-				dlCard.FileName = "video.mp4"
-			} else {
-				dlCard.FileName = "photo.jpg"
-			}
+		if slot := conversationSlotForMessage(m); slot >= 0 {
+			saveMessageMediaAs(m, groups.rows[slot].ID)
 		}
-		if h.parentMsg.ID != "" {
-			return startFileCardDownloadFor(m, dlCard, h.parentMsg)
-		}
-		return startFileCardDownload(m, dlCard)
+		return true
 	case "media_forward":
 		forwardMenu(m, x, y)
 		return true

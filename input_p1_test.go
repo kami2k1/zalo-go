@@ -312,7 +312,8 @@ func TestP1IMEPreeditAndTextInputRect(t *testing.T) {
 	if !dirty || findPreedit != "chà" {
 		t.Fatalf("in-chat find IME preedit failed: dirty=%v preedit=%q", dirty, findPreedit)
 	}
-	if rFind, ok := activeTextInputRect(); !ok || rFind.X < int32(split()-342) {
+	findField, _ := inChatSearchInput()
+	if rFind, ok := activeTextInputRect(); !ok || !findField.contains(int(rFind.X), int(rFind.Y)) || int(rFind.Y+rFind.H) > findField.bottom() {
 		t.Fatalf("in-chat find textInputRect invalid: %+v ok=%v", rFind, ok)
 	}
 	keyDown(27, false)

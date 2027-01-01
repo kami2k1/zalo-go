@@ -29,7 +29,7 @@ func TestPhotoMixedFailuresShowTransientSource(t *testing.T) {
 	a.recordHTTPFailure(c.HDURL, true, http.StatusNotFound, a.clock())
 	a.recordHTTPFailure(c.OriginalURL, true, http.StatusGone, a.clock())
 	for _, album := range []bool{true, false} {
-		if label, retry := photoPreviewFailure(c, album); !retry || !strings.Contains(strings.ToLower(label), "tạm thời") {
+		if label, retry := photoPreviewFailure(inbox.Message{}, c, album); !retry || !strings.Contains(strings.ToLower(label), "tạm thời") {
 			t.Fatalf("album=%t, a 404 hid a temporary failure: %q, retry=%t", album, label, retry)
 		}
 	}

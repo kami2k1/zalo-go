@@ -1,5 +1,26 @@
 # Kiểm tra từng màn hình với Zalo PC
 
+## Lượt rà ngày 01/01/2027
+
+Đối chiếu Zalo PC **26.12.20** với core [8ea1a7a](https://github.com/kami2k1/zalo-api/commit/8ea1a7a89fbce8e6cf88254c3b36c27601791534). [Bản đồ JS](../map.md) có 954 mốc trong 202 tệp. Trong 118 tệp gốc của phiên bản này, đã đọc hết 56, đọc một phần 59 và chưa đọc trực tiếp 3 tệp. Các số liệu bên dưới ghi nhận từng ca kiểm tra tại thời điểm chạy.
+
+| Chức năng | Đã kiểm tra | Giới hạn còn lại |
+| --- | --- | --- |
+| Bản build Windows | 1.572 bài của ứng dụng, 72 bài nội bộ và 25 bài Python đều đạt. Kiểm tra tĩnh Go trên Windows và Linux. | Bộ mặc định bỏ qua 21 bài cần điều kiện riêng. Tám bài chỉ đọc dùng phiên thật được chạy riêng. |
+| [V2 và khoảng thời gian](../transfer_scope_range_test.go) | Chặn xác nhận khi thiếu khoảng được yêu cầu, kể cả khi nhận các lô trùng nhau. Kiểm tra [mã tin thay đổi](../sync_v2_indexed_id_test.go), [lọc tin đã xóa](../archive_suppressed_test.go) và [khởi động lại](../transfer_document_restart_test.go). | Lượt V2 đã lưu có xác nhận cuối. Không có lượt truyền mới từ điện thoại. Khi máy chủ không khai báo khoảng cần gửi, ứng dụng không thể chứng minh đủ mọi tin. |
+| My Documents và [cuộn lịch sử](../transfer_page_gap_test.go) | Đối chiếu 28 tin gần nhất và 535 tin cũ từ 13 trang. Cuộn hai chiều trong SDL hiển thị 564 mục sau khi gộp ba bản trùng trong 567 tham chiếu cục bộ. | Hai phép kiểm dùng nguồn khác nhau. Không suy ra toàn bộ các hội thoại khác đều đủ dữ liệu. |
+| [Tin ghim](../pinned_notice_test.go) | Mở sáu cửa sổ chat. Cả năm ghim thiếu tin gốc đều mở được nội dung xem trước do bảng ghim cung cấp. | Không có đích gốc nào trong năm ca này để cuộn tới. Đường nhảy tới tin gốc được kiểm tra bằng [kho mẫu](../pinned_client_jump_test.go). |
+| [Tìm trong hội thoại](../inchat_live_test.go) | Truy vấn qua SDL tìm thấy tin cũ ngoài 32 tin đầu. Kiểm tra [bộ lọc ngày](../inchat_calendar_test.go) và [cụm từ](../inchat_match_test.go). | Bài trên tài khoản thật chỉ dùng một cụm từ, không ghi nội dung vào báo cáo. |
+| [Rời nhóm](../group_leave_http_test.go) | Phân biệt các nhóm cùng tên bằng mã nhóm. Nhóm đã rời không mở xác nhận mới. Với nhóm còn là thành viên, mở xác nhận rồi hủy. Lỗi HTTP và phản hồi thiếu mã được kiểm thử bằng máy chủ giả. | Không rời nhóm hay thay đổi thành viên thật. |
+| Ảnh và [bản đã lưu](../photo_saved_tile_test.go) | Cả ba biến thể của một ảnh rộng trả về cùng nguồn 994 × 187. Khung xem đầu tiên dùng đủ số điểm ảnh đó. Trong một bộ 14 ảnh, 4 ảnh hiển thị, 9 ảnh trả HTTP 404 và 1 ảnh trả 502. | Không có bản lưu đúng phạm vi nào khớp bộ 14 ảnh. Không thể phục hồi chi tiết ngoài nguồn hiện có. Kiểm tra [thời hạn ảnh](../photo_expiry_test.go) bằng dữ liệu mẫu. |
+| Gợi ý sticker | Nhận 20 gợi ý, 11 ứng viên có chuyển động, 4 đang phát và 3 có khung hình thay đổi trong lúc quan sát. | Chưa xác minh hết từng sticker. |
+
+### Phạm vi đối chiếu API và nhãn
+
+Trong [bảng lời gọi](API-CONTRACTS.tsv), tìm được cả 426 đường dẫn khác nhau trong 76 tệp JS. Trong 436 vị trí gọi, có 430 vị trí khớp phương thức và sáu vị trí chưa xác định được phương thức. Theo cách nối lệnh Go, có 351 lời gọi trực tiếp, 34 lời gọi qua hàm bọc, 14 trường hợp có thể đi qua interface và 37 trường hợp chưa xác định. Khớp đường dẫn chưa chứng minh đúng tham số, phản hồi hay hành vi trên màn hình.
+
+[Bảng nhãn](UI-LABELS.tsv) đối chiếu 1.387 vị trí và 882 chuỗi khác nhau với 6.436 bản dịch. Có 704 vị trí khớp chính xác, 20 vị trí chỉ khác cách trình bày và 663 vị trí cần xem lại trong ngữ cảnh. Các mục theo ngày trước đây giữ số liệu của lần kiểm tra tương ứng.
+
 ## Lượt rà ngày 31/12/2026
 
 Đối chiếu renderer PC **26.12.20** và core [5308b66](https://github.com/kami2k1/zalo-api/commit/5308b6690eeedb9cd7b02896202bb74a1aaba296). Tra [từng file JS](../map.md), [hàm Go tương ứng](JS-GO.md), [lệnh gọi từ ứng dụng](API-CONTRACTS.tsv) và [nhãn trên màn hình](UI-LABELS.tsv) để xem phạm vi đã kiểm.

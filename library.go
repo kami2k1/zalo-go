@@ -1087,30 +1087,35 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 				})
 			}
 		}
-		if kind == 1 || kind == 2 || kind == 3 {
-			dlURL := c.HDURL
-			if !mediaURL(dlURL) {
-				dlURL = c.URL
-			}
-			if !mediaURL(dlURL) && kind == 1 {
-				dlURL = c.Thumbnail
-			}
-			if (kind == 1 || kind == 2) && blockSharingActive(l.id) {
+		if c.Type == inbox.MsgTypePhotoGroup {
+			if blockSharingActive(l.id) {
 				item.addDisabled("Download_24_Line", "Tải xuống", "Cuộc trò chuyện đã chặn chia sẻ")
-			} else if mediaURL(dlURL) && !m.Transient {
+			} else if canSaveMedia(m, false, time.Now().UnixMilli()) {
+				item.add("Download_24_Line", "Tải xuống", "", func() {
+					if l.valid() {
+						downloadMessageAlbum([]inbox.Message{m}, l.id)
+					}
+				})
+			}
+		} else if kind == 1 || kind == 2 {
+			if blockSharingActive(l.id) {
+				item.addDisabled("Download_24_Line", "Lưu về máy", "Cuộc trò chuyện đã chặn chia sẻ")
+			} else if canSaveMedia(m, false, time.Now().UnixMilli()) {
+				item.add("Download_24_Line", "Lưu về máy", "", func() {
+					if l.valid() {
+						saveMessageMediaAs(m, l.id)
+					}
+				})
+			}
+		} else if kind == 3 {
+			dlURL := c.URL
+			if mediaURL(dlURL) && !m.Transient {
 				name := c.FileName
 				if name == "" {
-					switch kind {
-					case 1:
-						name = "image.jpg"
-					case 2:
-						name = "video.mp4"
-					default:
-						name = title
-					}
+					name = title
 				}
 				item.add("Download_24_Line", "Tải xuống", "Downloads/ZaloGo · tối đa 256 MB", func() {
-					if !l.valid() || ((kind == 1 || kind == 2) && blockSharingActive(l.id)) {
+					if !l.valid() {
 						return
 					}
 					thread := l.id

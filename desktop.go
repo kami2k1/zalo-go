@@ -649,6 +649,7 @@ type osNotification struct {
 	AvatarKey     string
 	Dark          bool
 	NoAutoClose   bool
+	dismissAfter  time.Duration
 	PrivacyMasked bool
 	Silent        bool
 	ReplacesID    string
@@ -687,6 +688,7 @@ type activeNotifRecord struct {
 	threadID   model.ID
 	msgID      string
 	createdAt  time.Time
+	expiresAt  time.Time
 }
 
 type badgeGateKey struct {
@@ -834,6 +836,7 @@ type desktopManager struct {
 	notifClicks        chan string
 	notifSeq           uint64
 	activeNotifs       map[string]activeNotifRecord
+	nextNotifExpiry    time.Time
 	tagToNotif         map[string]string
 	pendingNotifThread model.ID
 	pendingNotifMsgID  string
@@ -936,6 +939,8 @@ func (m *desktopManager) shutdown() {
 	m.badgeGateValid = false
 	clear(m.activeNotifs)
 	clear(m.tagToNotif)
+	m.nextNotifExpiry = time.Time{}
+	m.pendingNotifAvatar = nil
 	m.pendingNotifThread = ""
 	m.pendingNotifMsgID = ""
 	m.pendingURIs = nil
@@ -1389,6 +1394,8 @@ func (m *desktopManager) clearActiveNotifications() {
 	notifs := maps.Clone(m.activeNotifs)
 	clear(m.activeNotifs)
 	clear(m.tagToNotif)
+	m.nextNotifExpiry = time.Time{}
+	m.pendingNotifAvatar = nil
 	m.mu.Unlock()
 	if notifier == nil {
 		return
@@ -1720,7 +1727,13 @@ func (m *desktopManager) buildNotificationFromAlert(alert incomingAlert, count i
 }
 
 func (m *desktopManager) dispatchNotification(n osNotification, threadID model.ID, msgID string, now time.Time) (string, bool) {
+	n.dismissAfter = currentPopupDuration()
+	until := time.Time{}
+	if d := n.lifetime(); d > 0 {
+		until = now.Add(d)
+	}
 	m.mu.Lock()
+	m.expireNotificationsLocked(now)
 	notifier := m.notifier
 	m.notifSeq++
 	id := fmt.Sprintf("znoti-%d", m.notifSeq)
@@ -1766,13 +1779,21 @@ func (m *desktopManager) dispatchNotification(n osNotification, threadID model.I
 		threadID:   threadID,
 		msgID:      msgID,
 		createdAt:  now,
+		expiresAt:  until,
+	}
+	if !until.IsZero() && (m.nextNotifExpiry.IsZero() || until.Before(m.nextNotifExpiry)) {
+		m.nextNotifExpiry = until
 	}
 	if n.Tag != "" {
 		m.tagToNotif[n.Tag] = id
 	}
 	m.pendingNotifAvatar = nil
 	if _, ok := notifier.(avatarNotifyDriver); ok && !n.PrivacyMasked && n.Avatar == nil && photos != nil {
-		m.pendingNotifAvatar = &notificationAvatarRefresh{id: id, externalID: extID, threadID: threadID, cache: photos, until: now.Add(notifAutoDismissDuration)}
+		if until.IsZero() {
+			// Keep the image retry bounded even for a sticky notification.
+			until = now.Add(notifAutoDismissDuration)
+		}
+		m.pendingNotifAvatar = &notificationAvatarRefresh{id: id, externalID: extID, threadID: threadID, cache: photos, until: until}
 	}
 	m.mu.Unlock()
 	return id, true
@@ -1933,6 +1954,9 @@ drainClicks:
 			break drainClicks
 		}
 	}
+	m.mu.Lock()
+	m.expireNotificationsLocked(now)
+	m.mu.Unlock()
 	if online != nil {
 		popups := online.alerts.takePendingPopups()
 		if len(popups) > 0 {

@@ -5,8 +5,9 @@ package main
 type dialogBox struct{ x, y, w, h int }
 
 type destructiveDialog struct {
-	label  string
-	silent *bool
+	label     string
+	silent    *bool
+	departure *groupAvailability
 }
 
 var dangerDialog *destructiveDialog

@@ -1353,17 +1353,26 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 			threadID = "u" + pcConv
 		}
 
-		for _, m := range part.Messages {
+		var run sync2PendingIDs
+		for i, m := range part.Messages {
 			msgID := strings.TrimSpace(m.GlobalID)
 			cliID := ""
 			if m.ClientID != 0 {
 				cliID = strconv.FormatUint(m.ClientID, 10)
 			}
-			if msgID == "" || msgID == "0" {
-				msgID = cliID
-			}
-			if msgID == "" {
-				continue
+			previousID := ""
+			if !sync2PositiveID(msgID) {
+				previousID = msgID
+				if previousID == "" || previousID == "0" {
+					previousID = cliID
+					if previousID == "" {
+						previousID = "0"
+					}
+				}
+				msgID = run.id(part.Messages, i)
+				if msgID == "" {
+					continue
+				}
 			}
 
 			pcSender := resolveID(m.SenderID, false)
@@ -1434,6 +1443,17 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 					}
 					if len(payloadObj) > 0 {
 						if b, err := json.Marshal(payloadObj); err == nil {
+							if wireType == model.MsgTypePhoto && len(b) > inbox.MaxPayload {
+								compact, hidden := compactSync2Photo(att)
+								if hidden {
+									// A partial import must not re-create a hidden photo
+									// or turn an attachment flag into a server recall.
+									continue
+								}
+								if compact != nil {
+									b = compact
+								}
+							}
 							extra.Payload = b
 							if wireType == inbox.MsgTypeZinstantV2 || wireType == inbox.MsgTypeZinstant {
 								text, _ = inbox.Content(model.Message{MsgType: wireType, Content: m.Content, RawContent: b})
@@ -1513,9 +1533,11 @@ func Sync2MessageChunkToTransferEntries(chunk Sync2MessageChunk, selfID, rawUIN 
 				msg.Quote = extra.Quote.Msg
 			}
 			entries = append(entries, TransferMessageEntry{
-				ThreadID: threadID,
-				Message:  msg,
-				TTL:      ttl,
+				v2PreviousID: previousID,
+				v2Canonical:  previousID == "",
+				ThreadID:     threadID,
+				Message:      msg,
+				TTL:          ttl,
 			})
 		}
 	}

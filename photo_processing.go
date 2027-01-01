@@ -88,7 +88,7 @@ func (a *avatarCache) bindProcessingPhoto(m inbox.Message, c inbox.Card) {
 		if now.IsZero() {
 			now = a.clock()
 			policy = photoLoadPolicy()
-			if !processingPhoto(m, now, policy) {
+			if !processingPhoto(m, now, policy) || photoMissingExpired(m, http.StatusNotFound, now) {
 				return
 			}
 		}

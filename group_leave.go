@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kami2k1/zalo-api"
+	"github.com/kami2k1/zalo-api/event"
 	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
@@ -35,9 +38,41 @@ func watchGroupAvailability(gid model.ID) groupAvailability {
 }
 
 func (check groupAvailability) current() bool {
-	return check.id != "" && check.owner != nil && online == check.owner && !check.owner.closed.Load() &&
-		groups == check.view && groups != nil && check.store != nil && groups.store == check.store && !check.store.Left(check.id) &&
+	return check.sameMembership() && online == check.owner && groups == check.view && groups != nil && groups.store == check.store
+}
+
+// Worker-safe. A fresh directory read or quota lookup can take long enough
+// for the account to leave and join again before the next write.
+func (check groupAvailability) sameMembership() bool {
+	return check.id != "" && check.owner != nil && !check.owner.closed.Load() && check.store != nil && !check.store.Left(check.id) &&
 		check.owner.membership.generation(check.id) == check.joined
+}
+
+// SDL only. A late completion can dismiss its own stale dialog, never a
+// different action opened meanwhile.
+func (check groupAvailability) validDialog(d *deskSheet) bool {
+	if sheet != d {
+		return false
+	}
+	if !check.current() {
+		dismissSheet()
+		return false
+	}
+	return true
+}
+
+// A membership event from another device invalidates the picker and its
+// confirmation. Leave the pending write alive until its own reply is known.
+func dismissGroupDeparture(id model.ID) {
+	matches := func(c *groupAvailability) bool {
+		return c != nil && c.id == id && c.owner == online && c.view == groups
+	}
+	if dangerDialog != nil && matches(dangerDialog.departure) {
+		modalTitle, modalText, modalAction, dangerDialog = "", "", nil, nil
+	}
+	if sheet != nil && matches(sheet.departure) && !(sheet.pending != nil && sheet.write) {
+		dismissSheet()
+	}
 }
 
 func missingGroupCode(err error) int {
@@ -60,11 +95,6 @@ func (check groupAvailability) detachUnavailable(code int, notify bool) bool {
 	}
 	active := groups.activeThreadID() == check.id
 	removeGroupFromSidebar(check.id, false)
-	if check.owner.restore == check.id {
-		check.owner.restore = ""
-	}
-	check.owner.directory.next = time.Time{}
-	check.owner.saver.dirty = true
 	if notify || active {
 		notice(groupCodeMessage(code))
 	}
@@ -80,7 +110,7 @@ type groupPreviewReview struct {
 
 func (n *network) verifyRestoredGroups(ctx context.Context, a *archive, store *inbox.Store, listed map[string]model.GroupInfo) {
 	if n == nil || n.c == nil || n.c.Group == nil || n.bgSyncActions == nil || n.closed.Load() ||
-		a == nil || a.owner == "" || a.owner != n.c.SelfID() || store == nil || len(listed) == 0 {
+		a == nil || a.owner == "" || a.owner != n.c.SelfID() || store == nil || listed == nil {
 		return
 	}
 	review := &groupPreviewReview{checked: make(map[model.ID]bool, len(listed))}
@@ -152,7 +182,22 @@ func (check groupAvailability) failedDeparture(d *deskSheet, err error) (func(),
 			}
 		}, nil
 	}
-	return departureError(d, err, false)
+	return func() {
+		if !check.validDialog(d) {
+			return
+		}
+		if msg := groupDecisionError(err, personChoice{}); msg != "" {
+			d.status = msg
+		} else if apiErrorCode(err) == 167 {
+			d.status = "Không thể rời nhóm."
+		} else if msg := groupErrorMessage(err); msg != "" {
+			d.status = msg
+		} else if d.write {
+			d.status = "Chưa xác nhận được việc rời nhóm. Kiểm tra trước khi thử lại."
+		} else {
+			d.status = "Không thể tải thông tin nhóm. Vui lòng thử lại."
+		}
+	}, nil
 }
 
 // The PC group worker retries only getgi/v2 code 112, with a fresh budget
@@ -265,6 +310,7 @@ func beginGroupDeparture(gid model.ID) {
 	}
 	d := newSheet("Rời nhóm", nil)
 	check := watchGroupAvailability(gid)
+	d.departure = &check
 	var peers []personChoice
 	for j, r := range view.rows {
 		if r.Direct && j < len(people) {
@@ -284,11 +330,7 @@ func beginGroupDeparture(gid model.ID) {
 			_, _ = hydrateMissingMembers(ctx, c, members, 0, min(rosterPageSize, len(members)))
 		}
 		return func() {
-			if online != owner || groups != view || sheet != d {
-				return
-			}
-			if !check.current() {
-				dismissSheet()
+			if !check.validDialog(d) {
 				return
 			}
 			if !choose {
@@ -310,11 +352,93 @@ func beginGroupDeparture(gid model.ID) {
 					if sheet != d || !check.current() {
 						return
 					}
-					showGroupDeparture(gid, g, p, isCommunityGroup(g), false)
+					check.confirmSuccessor(d, g, p)
 				})
 			}
 		}, nil
 	})
+}
+
+// PC checks a specific candidate before opening the final confirmation.
+// "othersCanUpgr" only allows a different selection, never this candidate.
+func (check groupAvailability) confirmSuccessor(d *deskSheet, info *model.GroupInfo, next personChoice) {
+	if !isCommunityGroup(info) {
+		showGroupDeparture(check.id, info, next, false, false)
+		return
+	}
+	d.async(false, func(ctx context.Context, c *zalo.Client) (func(), error) {
+		quota, err := c.Group.CheckQuotaCommunityMember(ctx, check.id, next.id)
+		return func() {
+			if !check.validDialog(d) {
+				return
+			}
+			switch {
+			case err != nil:
+				d.status = successorFailure(err, next)
+			case !quota.CanUpgrade:
+				d.status = groupDecisionContent(quota.Content, next)
+				if d.status == "" {
+					d.status = "Không thể chọn trưởng cộng đồng mới."
+				}
+			default:
+				showGroupDeparture(check.id, info, next, true, false)
+			}
+		}, nil
+	})
+}
+
+// The server provides a localized format string plus info[].uid. Resolve
+// names on the SDL thread, after validating which group the reply belongs to.
+func groupDecisionContent(raw json.RawMessage, candidate personChoice) string {
+	var content struct {
+		Message string `json:"error_message_localize"`
+		Info    []struct {
+			UID model.ID `json:"uid"`
+		} `json:"info"`
+	}
+	if len(raw) == 0 || len(raw) > 64<<10 || json.Unmarshal(raw, &content) != nil || len(content.Info) > 64 {
+		return ""
+	}
+	message := strings.TrimSpace(content.Message)
+	var pairs []string
+	for i, p := range content.Info {
+		name := ""
+		if p.UID != "" && p.UID == candidate.id {
+			name = candidate.name
+		} else if online != nil {
+			name = online.resolveTypingPeerName(p.UID)
+		}
+		if name == "" {
+			name = "Thành viên"
+		}
+		pairs = append(pairs, fmt.Sprintf("%%%d$s", i+1), name)
+	}
+	if len(pairs) > 0 {
+		message = strings.NewReplacer(pairs...).Replace(message)
+	}
+	return message
+}
+
+func groupDecisionError(err error, next personChoice) string {
+	var apiErr *zalo.APIError
+	if !errors.As(err, &apiErr) {
+		return ""
+	}
+	return groupDecisionContent(boardObject(decodeObject(apiErr.Data))["content"], next)
+}
+
+func successorFailure(err error, next personChoice) string {
+	if msg := groupDecisionError(err, next); msg != "" {
+		return msg
+	}
+	// On change-owner the error concerns the proposed successor, not us.
+	if apiErrorCode(err) == 164 && next.name != "" {
+		return next.name + " vừa rời đi."
+	}
+	if msg := groupErrorMessage(err); msg != "" {
+		return msg
+	}
+	return "Không thể chọn trưởng nhóm mới."
 }
 
 // Only an explicit, accepted departure deletes this device's conversation.
@@ -360,6 +484,7 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 			return
 		}
 		store, cache := view.store, owner.archive
+		check := groupAvailability{owner: owner, view: view, store: store, id: gid, joined: joined}
 		// Freeze the boundary before a slow RPC. A later join may already
 		// have delivered a new conversation when the old reply returns.
 		cut := inbox.DeletionBoundary{At: time.Now().UnixMilli()}
@@ -372,28 +497,63 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 			}
 		}
 		d := newSheet(label, nil)
+		d.departure = &check
 		d.async(true, func(ctx context.Context, c *zalo.Client) (func(), error) {
-			changed := false
+			var transferred *model.GroupInfo
 			if next.id != "" {
-				if err := transferGroupOwner(ctx, c, gid, next.id, info.Version); err != nil {
-					return departureError(d, err, false)
+				fresh, err := validateOwnerTransfer(ctx, c, gid, next.id, info.Version)
+				if err != nil {
+					return check.failedDeparture(d, err)
 				}
-				changed = true
+				if !check.sameMembership() || community != isCommunityGroup(fresh) {
+					return check.failedDeparture(d, errStaleMemberTarget)
+				}
+				if err := c.Group.ChangeOwner(ctx, gid, next.id); err != nil {
+					return func() {
+						if !check.validDialog(d) {
+							return
+						}
+						d.status = successorFailure(err, next)
+						if code := apiErrorCode(err); code == 164 || code == 186 {
+							d.add("tab-contact", "Chọn lại trưởng nhóm", "", func() {
+								if sheet == d && check.current() {
+									beginGroupDeparture(gid)
+								}
+							})
+						}
+					}, nil
+				}
+				transferred = fresh
 			}
 			// Before a normal leave, recheck that we have not become the
 			// owner while the dialog was open. ChangeOwner already did so.
 			var err error
-			if changed {
+			if transferred != nil {
+				if !check.sameMembership() {
+					return check.failedDeparture(d, errStaleMemberTarget)
+				}
 				err = c.Group.Leave(ctx, gid, silent)
 			} else {
-				err = leaveGroupChecked(ctx, c, gid, silent)
+				err = leaveGroupInMembership(ctx, c, gid, silent, &check)
 			}
 			if err != nil {
-				if !changed {
-					check := groupAvailability{owner: owner, view: view, store: store, id: gid, joined: joined}
+				if transferred == nil || missingGroupCode(err) != 0 {
 					return check.failedDeparture(d, err)
 				}
-				return departureError(d, err, changed)
+				return func() {
+					if !check.validDialog(d) {
+						return
+					}
+					// The ownership change succeeded independently of leaving.
+					p := policyForThread(gid)
+					if p.CreatorID == "" || p.CreatorID == c.SelfID() || p.CreatorID == next.id {
+						owner.applyGroupControl(&event.GroupControl{Type: event.GroupOwnerChanged, GroupID: gid, CreatorID: next.id, Version: model.ID(transferred.Version)})
+					}
+					d.status = "Đã chuyển quyền. Chưa xác nhận được việc rời nhóm."
+					if reason := groupDecisionError(err, next); reason != "" {
+						d.status = "Đã chuyển quyền. " + reason
+					}
+				}, nil
 			}
 			// deleteGroup on PC disables a second synced deletion request.
 			// Bound the local deletion to this departure, so a later rejoin
@@ -422,11 +582,6 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 				}
 				markLeft(gid)
 				owner.storeDraft(gid, "", "")
-				if owner.restore == gid {
-					owner.restore = ""
-				}
-				owner.saver.dirty = true
-				owner.directory.next = time.Time{}
 				if err != nil {
 					notice("Đã rời nhóm nhưng chưa xóa hết lịch sử trên máy.")
 					return
@@ -439,16 +594,10 @@ func showGroupDeparture(gid model.ID, info *model.GroupInfo, next personChoice, 
 			}, nil
 		})
 	})
-}
-
-func departureError(d *deskSheet, err error, changed bool) (func(), error) {
-	if changed {
-		return func() { d.status = "Đã chuyển quyền. Chưa xác nhận được việc rời nhóm." }, nil
+	if owner != nil {
+		check := watchGroupAvailability(gid)
+		dangerDialog.departure = &check
 	}
-	if msg := groupErrorMessage(err); msg != "" {
-		return func() { d.status = msg }, nil
-	}
-	return nil, err
 }
 
 // The PC delete worker rejects a delayed leave/delete whose initial time

@@ -214,61 +214,24 @@ func TestNotifRenderUTF8TruncationAndCloseHover(t *testing.T) {
 	}
 }
 
-func TestNotifHoverToPauseTimerStateMachine(t *testing.T) {
+func TestNotifTimerReplacementDoesNotCloseNewPopup(t *testing.T) {
 	var tm notifPopupTimer
-	t0 := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
-
-	// Show starts 4.5s timer.
-	start, delay := tm.Show(t0, false)
-	if !start || delay != 4500*time.Millisecond {
-		t.Fatalf("initial Show: start=%v delay=%v", start, delay)
+	now := time.Unix(1_800_000_000, 0)
+	tm.Show(now, notifAutoDismissDuration)
+	if tm.expired(now.Add(9999*time.Millisecond)) || !tm.expired(now.Add(10*time.Second)) {
+		t.Fatal("custom popup does not expire at 10 seconds")
 	}
-
-	// Hover after 2.0s pauses with 2.5s remaining.
-	if !tm.HoverEnter(t0.Add(2 * time.Second)) {
-		t.Fatal("expected HoverEnter to kill timer")
+	tm.Show(now.Add(8*time.Second), 4500*time.Millisecond)
+	if tm.expired(now.Add(10*time.Second)) || !tm.expired(now.Add(12500*time.Millisecond)) {
+		t.Fatal("queued timer for previous payload closed replacement")
 	}
-	if tm.HoverEnter(t0.Add(2500 * time.Millisecond)) {
-		t.Fatal("duplicate HoverEnter should be no-op")
+	tm.Show(now.Add(11*time.Second), 0)
+	if tm.expired(now.Add(time.Hour)) || !tm.visible {
+		t.Fatal("noAutoClose inherited old deadline")
 	}
-	// Leave after long hover resumes with preserved 2.5s.
-	start, delay = tm.HoverLeave(t0.Add(10 * time.Second))
-	if !start || delay != 2500*time.Millisecond {
-		t.Fatalf("HoverLeave after 2.5s rem: start=%v delay=%v", start, delay)
-	}
-
-	// Hover with only 300ms remaining clamps resume to >= 1500ms!
-	if !tm.HoverEnter(t0.Add(12200 * time.Millisecond)) {
-		t.Fatal("expected second HoverEnter to kill timer")
-	}
-	start, delay = tm.HoverLeave(t0.Add(15 * time.Second))
-	if !start || delay != 1500*time.Millisecond {
-		t.Fatalf("HoverLeave must enforce >=1.5s minimum resume, got start=%v delay=%v", start, delay)
-	}
-
-	// Singleton replacement while hovering refreshes remaining to 4.5s without starting timer yet.
-	_ = tm.HoverEnter(t0.Add(15200 * time.Millisecond))
-	start, _ = tm.Show(t0.Add(15300*time.Millisecond), false)
-	if start {
-		t.Fatal("Show while hovering must keep timer paused")
-	}
-	start, delay = tm.HoverLeave(t0.Add(16 * time.Second))
-	if !start || delay != 4500*time.Millisecond {
-		t.Fatalf("HoverLeave after replacement Show: start=%v delay=%v", start, delay)
-	}
-
-	// Hide cancels everything cleanly.
 	tm.Hide()
-	if start, _ := tm.HoverLeave(t0.Add(17 * time.Second)); start {
-		t.Fatal("HoverLeave after Hide must not start timer")
-	}
-
-	// NoAutoClose never schedules a dismiss timer.
-	if start, _ := tm.Show(t0.Add(18*time.Second), true); start {
-		t.Fatal("NoAutoClose must not schedule dismiss timer")
-	}
-	if tm.HoverEnter(t0.Add(19 * time.Second)) {
-		t.Fatal("HoverEnter on NoAutoClose should not request KillTimer")
+	if tm.expired(now.Add(time.Hour)) || tm.visible {
+		t.Fatal("hidden notification remained active")
 	}
 }
 

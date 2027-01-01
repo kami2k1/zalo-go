@@ -1666,46 +1666,50 @@ func removeDeputyChecked(ctx context.Context, c *zalo.Client, gid, uid model.ID)
 }
 
 func transferGroupOwner(ctx context.Context, c *zalo.Client, gid, newOwnerID model.ID, expectedVersion string) error {
-	if !validID(newOwnerID) || !validID(model.ID(gid.StripGroupPrefix())) {
-		return errInvalidGroupTarget
-	}
-	g, err := departureGroupInfo(ctx, c, gid)
+	g, err := validateOwnerTransfer(ctx, c, gid, newOwnerID, expectedVersion)
 	if err != nil {
 		return err
 	}
+	if isCommunityGroup(g) {
+		quota, err := c.Group.CheckQuotaCommunityMember(ctx, gid, newOwnerID)
+		if err != nil {
+			return err
+		}
+		if !quota.CanUpgrade {
+			return errCommunityQuotaExhausted
+		}
+	}
+	return c.Group.ChangeOwner(ctx, gid, newOwnerID)
+}
+
+// The leave dialog checks a community candidate before confirmation. Its
+// final read still has to verify the owner, candidate and current group.
+func validateOwnerTransfer(ctx context.Context, c *zalo.Client, gid, newOwnerID model.ID, expectedVersion string) (*model.GroupInfo, error) {
+	if !validID(newOwnerID) || !validID(model.ID(gid.StripGroupPrefix())) {
+		return nil, errInvalidGroupTarget
+	}
+	g, err := departureGroupInfo(ctx, c, gid)
+	if err != nil {
+		return nil, err
+	}
 	if g.CreatorID != c.SelfID() {
-		return fmt.Errorf("%w: %w", errGroupOwnerRequired, errGroupAdminRequired)
+		return nil, fmt.Errorf("%w: %w", errGroupOwnerRequired, errGroupAdminRequired)
 	}
 	if newOwnerID == c.SelfID() || newOwnerID == g.CreatorID {
-		return errInvalidGroupTarget
+		return nil, errInvalidGroupTarget
 	}
 	if isZaloBotMember(g, newOwnerID) {
-		return errBotTargetForbidden
+		return nil, errBotTargetForbidden
 	}
 	// Stale-list guard: target MUST still be in the freshly fetched group roster.
 	members := groupMemberSet(g)
 	if !members[newOwnerID] {
-		return errStaleMemberTarget
+		return nil, errStaleMemberTarget
 	}
 	if expectedVersion != "" && g.Version != "" && g.Version != expectedVersion && g.TotalMember > len(members) {
-		return errStaleMemberTarget
+		return nil, errStaleMemberTarget
 	}
-	// For communities, verify community member quota before transferring ownership.
-	if isCommunityGroup(g) {
-		raw, qErr := c.Group.GetCommunityMemberQuota(ctx, []model.ID{gid})
-		if qErr != nil {
-			return qErr
-		}
-		if m := boardObject(decodeObject(raw)); m != nil {
-			if rawQualified, ok := m["isQualified"]; ok && !cloudFlag(rawQualified) {
-				return errCommunityQuotaExhausted
-			}
-			if rawEligible, ok := m["eligible"]; ok && !cloudFlag(rawEligible) {
-				return errCommunityQuotaExhausted
-			}
-		}
-	}
-	return c.Group.ChangeOwner(ctx, gid, newOwnerID)
+	return g, nil
 }
 
 func sortOwnerTransferCandidates(g *model.GroupInfo, self model.ID, list []personChoice) []personChoice {
@@ -2074,9 +2078,8 @@ type communityQuotaStatus struct {
 
 func parseCommunityQuotaResponse(raw json.RawMessage, status *communityQuotaStatus) {
 	m := boardObject(decodeObject(raw))
-	if m == nil {
-		return
-	}
+	// Numerical counters alone cannot authorize the upgrade.
+	status.CanUpgrade = string(m["canUpgr"]) == "true" || string(m["canUpgr"]) == "1"
 	if q := int(boardNumber(m, "quota", boardNumber(m, "maxCommunity", boardNumber(m, "limit", -1)))); q >= 0 {
 		status.Quota = q
 	}
@@ -2119,7 +2122,6 @@ func inspectCommunityUpgrade(ctx context.Context, c *zalo.Client, gid model.ID) 
 	status := &communityQuotaStatus{
 		IsCommunity:    isCommunityGroup(g),
 		IsOwner:        g.CreatorID == c.SelfID(),
-		CanUpgrade:     true,
 		MaxMembers:     g.MaxMember,
 		CurrentMembers: groupMemberCount(g),
 		Remaining:      -1,
@@ -2127,10 +2129,6 @@ func inspectCommunityUpgrade(ctx context.Context, c *zalo.Client, gid model.ID) 
 	if status.IsCommunity {
 		status.CanUpgrade = false
 		status.Reason = "Nhóm này đã là cộng đồng."
-		if raw, qErr := c.Group.GetCommunityMemberQuota(ctx, []model.ID{gid}); qErr == nil {
-			status.Raw = raw
-			parseCommunityQuotaResponse(raw, status)
-		}
 		return status, nil
 	}
 	if !status.IsOwner {
@@ -2149,15 +2147,6 @@ func inspectCommunityUpgrade(ctx context.Context, c *zalo.Client, gid model.ID) 
 	}
 	status.Raw = raw
 	parseCommunityQuotaResponse(raw, status)
-	if rawMem, mErr := c.Group.GetCommunityMemberQuota(ctx, []model.ID{gid}); mErr == nil {
-		if m := boardObject(decodeObject(rawMem)); m != nil {
-			if mm := int(boardNumber(m, "maxMember", boardNumber(m, "max_expand_member", -1))); mm > status.MaxMembers {
-				status.MaxMembers = mm
-			}
-		}
-	}
-	_, _ = c.Group.GetUserContexts(ctx, []model.ID{gid})
-	_, _ = c.Group.Analyse(ctx, []model.ID{gid})
 	if status.NeedKYC {
 		status.CanUpgrade = false
 		if status.Reason == "" {
@@ -2170,6 +2159,25 @@ func inspectCommunityUpgrade(ctx context.Context, c *zalo.Client, gid model.ID) 
 		}
 	} else if !status.CanUpgrade && status.Reason == "" {
 		status.Reason = "Chưa đủ điều kiện nâng cấp lên cộng đồng."
+	}
+	if status.CanUpgrade {
+		// The profile verification status uses VERIFIED = 1. The OA
+		// badge on a group member is independent of this check.
+		raw, err := c.Profile.GetVerificationStatus(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var verification struct {
+			Status *int `json:"status"`
+		}
+		if json.Unmarshal(decodeObject(raw), &verification) != nil || verification.Status == nil {
+			status.CanUpgrade = false
+			status.Reason = "Không xác định được trạng thái định danh tài khoản."
+		} else if *verification.Status != 1 {
+			status.CanUpgrade = false
+			status.NeedKYC = true
+			status.Reason = "Định danh tài khoản của bạn để tiếp tục nâng cấp cộng đồng."
+		}
 	}
 	return status, nil
 }
@@ -2236,6 +2244,9 @@ func communityUpgrade(i int) {
 				})
 			} else if st.Reason != "" {
 				d.status = st.Reason
+				if reason := groupDecisionContent(boardObject(decodeObject(st.Raw))["content"], personChoice{}); reason != "" {
+					d.status = reason
+				}
 			}
 		}, nil
 	})
@@ -2244,6 +2255,10 @@ func communityUpgrade(i int) {
 // --- Silent Leave & Disband Validation (F-099) ---
 
 func leaveGroupChecked(ctx context.Context, c *zalo.Client, gid model.ID, silent bool) error {
+	return leaveGroupInMembership(ctx, c, gid, silent, nil)
+}
+
+func leaveGroupInMembership(ctx context.Context, c *zalo.Client, gid model.ID, silent bool, check *groupAvailability) error {
 	g, err := departureGroupInfo(ctx, c, gid)
 	if err != nil {
 		return err
@@ -2256,6 +2271,9 @@ func leaveGroupChecked(ctx context.Context, c *zalo.Client, gid model.ID, silent
 	// and groups with lockViewMember=1 automatically force silent leave.
 	if shouldAutoSilentLeave(g) {
 		silent = true
+	}
+	if check != nil && !check.sameMembership() {
+		return errStaleMemberTarget
 	}
 	return c.Group.Leave(ctx, gid, silent)
 }
@@ -2272,12 +2290,18 @@ func removeGroupFromSidebar(gid model.ID, selectNext bool) {
 	if !validID(gid) {
 		return
 	}
+	dismissGroupDeparture(gid)
 	closePopoutChat(findPopoutChatByThreadID(gid))
 	groups.store.SetLeft(gid, true)
 	if online != nil {
 		online.removePeerGroup(gid)
 		online.forgetGroupPolicy(gid)
 		delete(online.pins, gid)
+		if online.restore == gid {
+			online.restore = ""
+		}
+		online.saver.dirty = true
+		online.directory.next = time.Time{}
 	}
 	groups.refresh()
 	if selected >= 0 && selected < len(groups.rows) && groups.rows[selected].ID == gid {

@@ -371,11 +371,13 @@ type TransferChunkDescriptor struct {
 
 // TransferMessageEntry represents a single message inside a decrypted transfer/backup package.
 type TransferMessageEntry struct {
-	skippedV1 bool          // per-row reader rejection, never serialized or imported
-	ThreadID  model.ID      `json:"threadId"`
-	Message   inbox.Message `json:"message"`
-	IsE2EE    bool          `json:"isE2ee,omitempty"`
-	TTL       int64         `json:"ttl,omitempty"`
+	skippedV1    bool          // per-row reader rejection, never serialized or imported
+	v2PreviousID string        // previous local key for Sync2 rows without a positive global ID
+	v2Canonical  bool          // Sync2 row with a real server ID, never persisted on the wire
+	ThreadID     model.ID      `json:"threadId"`
+	Message      inbox.Message `json:"message"`
+	IsE2EE       bool          `json:"isE2ee,omitempty"`
+	TTL          int64         `json:"ttl,omitempty"`
 }
 
 // TransferPackagePayload is the decrypted JSON payload for one chunk or backup archive.
@@ -413,6 +415,7 @@ type TransferCheckpoint struct {
 	V1                transferV1Progress    `json:"v1,omitempty,omitzero"`
 	PhoneResults      [2]*phoneResultRecord `json:"phoneResults,omitempty"`
 	recoveryAttempted bool                  // transient, suppress repeat notices for a previously closed session
+	DocumentTarget    model.ID              `json:"documentTarget,omitempty"` // separate account-local history read after the phone ACK
 	ReceivedBytes     int64
 	PriorChunks       int
 	LastSignal        string
@@ -987,6 +990,7 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 		return rep, &TransferError{Code: TransferErrImportRollback, Message: "begin import transaction", Err: errors.Join(ErrTransferImportRollback, err)}
 	}
 	defer tx.Rollback()
+	var suppressed pinSuppressionBatch
 
 	type importThread struct {
 		tag  []byte
@@ -1001,7 +1005,14 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 		copy(dst, hash.Sum(sum[:0]))
 	}
 	rows := phoneImportRows{ctx: ctx, tx: tx, report: &rep}
-	for _, entry := range entries {
+	replay, err := a.planSync2IDs(ctx, tx, entries)
+	if err != nil {
+		if ctx.Err() != nil {
+			return TransferImportReport{}, &TransferError{Code: TransferErrCancelled, Message: "import cancelled", Err: ErrTransferCancelled}
+		}
+		return TransferImportReport{}, &TransferError{Code: TransferErrImportRollback, Message: "match previous phone rows", Err: errors.Join(ErrTransferImportRollback, err)}
+	}
+	for i, entry := range entries {
 		if ctx.Err() != nil {
 			return TransferImportReport{}, &TransferError{Code: TransferErrCancelled, Message: "import cancelled", Err: ErrTransferCancelled}
 		}
@@ -1010,6 +1021,13 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 			continue
 		}
 		m := entry.Message
+		if key, ok := replay[i]; ok {
+			if key.id == "" {
+				rep.SkippedDeleted++
+				continue
+			}
+			m.ID, m.GlobalID = key.id, key.id
+		}
 		if entry.TTL != 0 || m.Transient || m.Expires != 0 {
 			rep.SkippedTTL++
 			continue
@@ -1052,7 +1070,18 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 			if err := rows.flush(); err != nil {
 				return TransferImportReport{}, err
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO history(thread,mid,ts,hidden,kind) VALUES(?,?,?,1,?) ON CONFLICT(thread,mid) DO UPDATE SET hidden=MAX(history.hidden,1),body=NULL,kind=excluded.kind", threadTag, midTag, m.At, thread.kind); err != nil {
+			if err := a.suppressBeforeRecall(ctx, tx, threadTag, midTag, true, &suppressed); err != nil {
+				return TransferImportReport{}, &TransferError{Code: TransferErrImportRollback, Message: "remember recalled phone row", Err: errors.Join(ErrTransferImportRollback, err)}
+			}
+			var undoAlias []byte
+			if entry.v2PreviousID != "" && replay[i].alias != nil {
+				undoAlias = a.sync2UndoTag(m)
+			} else if entry.v2Canonical {
+				if err := a.suppressSync2Undo(ctx, tx, threadTag, midTag, m); err != nil {
+					return TransferImportReport{}, &TransferError{Code: TransferErrImportRollback, Message: "remember early phone recall", Err: errors.Join(ErrTransferImportRollback, err)}
+				}
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO history(thread,mid,ts,hidden,kind,global_mid) VALUES(?,?,?,1,?,?) ON CONFLICT(thread,mid) DO UPDATE SET hidden=MAX(history.hidden,1),body=NULL,kind=excluded.kind", threadTag, midTag, m.At, thread.kind, undoAlias); err != nil {
 				return TransferImportReport{}, &TransferError{Code: TransferErrImportRollback, Message: "apply recall tombstone failed", Err: errors.Join(ErrTransferImportRollback, err)}
 			}
 			rep.RecallsApplied++
@@ -1066,7 +1095,11 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 		enc := a.aead.Seal(nil, nil, body, aad)
 		clear(body)
 
-		if err := rows.add(thread.tag, midTag, m.At, thread.kind, enc, a.globalTag(m)); err != nil {
+		alias := a.globalTag(m)
+		if p, ok := replay[i]; ok {
+			alias = p.alias
+		}
+		if err := rows.add(thread.tag, midTag, m.At, thread.kind, enc, alias); err != nil {
 			return TransferImportReport{}, err
 		}
 	}
@@ -1104,6 +1137,7 @@ func (s *archiveTransferStore) ImportTransferBatch(ctx context.Context, self mod
 	if err := tx.Commit(); err != nil {
 		return TransferImportReport{}, &TransferError{Code: TransferErrImportRollback, Message: "commit import transaction failed", Err: errors.Join(ErrTransferImportRollback, err)}
 	}
+	a.publishSuppressedPins(suppressed)
 	return rep, nil
 }
 
@@ -1192,6 +1226,9 @@ func (s *archiveTransferStore) ReadTransferCheckpoint(key string, dst any) error
 func (s *archiveTransferStore) WriteTransferCheckpoint(key string, val any) error {
 	if s == nil || s.a == nil {
 		return ErrTransferPipelineIncomplete
+	}
+	if cp, ok := val.(TransferCheckpoint); ok && key == transferStatePrefKey && cp.State == TransferCompleted && cp.DocumentTarget != "" {
+		return s.a.writePhoneResultWithDocuments(cp)
 	}
 	return s.a.writeSetting(key, val)
 }
@@ -1633,6 +1670,7 @@ type PhoneTransferManager struct {
 	recoveryChecked       bool
 	recoveryFailed        bool
 	retryCleanupOnConnect bool
+	recoveredDocuments    *documentRecovery
 	phoneResults          [2]*phoneResultRecord
 	recoveryNotice        string
 	interruptedAtMS       int64
@@ -2271,7 +2309,11 @@ func openPhoneTransferStatusSheet(mgr *PhoneTransferManager) {
 			}
 			startBackgroundPhoneTransferFrom(mgr, requested, src)
 		}
-		if snap.State == TransferCancelled {
+		if snap.ErrorCode == TransferErrResultNotSaved && snap.AckSent && phoneResultSlot(snap.Mode) >= 0 {
+			errHeadline = "Chưa lưu được kết quả đồng bộ"
+			retryDetail = "Lưu lại kết quả trên máy tính"
+			retryFn = func() { online.recoverPhoneTransfer(mgr) }
+		} else if snap.State == TransferCancelled {
 			errHeadline = "Đã dừng trên máy tính"
 		} else if snap.Mode == ModePCBackupUpload {
 			errHeadline = "Sao lưu không thành công"
@@ -3754,6 +3796,9 @@ func (m *PhoneTransferManager) finishTransferACK(ackErr error) (TransferSnapshot
 	m.activeCancel = nil
 	cp := m.buildCheckpointLocked()
 	cp.State, cp.LastErrorCode, cp.LastError = TransferCompleted, TransferErrNone, ""
+	if ackErr == nil && cp.ImportedCommitted && phoneResultSlot(cp.Mode) >= 0 {
+		cp.DocumentTarget = m.documentTarget()
+	}
 	if ackErr != nil {
 		cp.State, cp.LastErrorCode = TransferAckPending, TransferErrAckFailed
 		cp.LastError = transferFailureStep(ackErr.Error())
@@ -3768,6 +3813,12 @@ func (m *PhoneTransferManager) finishTransferACK(ackErr error) (TransferSnapshot
 	if err := m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
 		if err = m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil && cp.AckSent {
 			cp.State, cp.LastErrorCode = TransferFailed, TransferErrResultNotSaved
+			if slot := phoneResultSlot(cp.Mode); slot >= 0 {
+				// If just the pending job fails, preserve the accepted ACK in
+				// the existing row. Recovery can retry the local transaction.
+				cp.PhoneResults[slot] = summaryOfPhoneResult(cp)
+				err = errors.Join(err, m.store.WriteTransferCheckpoint(transferStatePrefKey, cp))
+			}
 			ackErr = &TransferError{Code: TransferErrResultNotSaved, Message: "save acknowledged transfer result failed", Err: err}
 		}
 	}
@@ -3903,6 +3954,25 @@ func (m *PhoneTransferManager) recoverSavedTransfer(parent context.Context) (*Tr
 	}
 	if !cp.AccountID.IsEmpty() && cp.AccountID != m.selfID {
 		return nil, &TransferError{Code: TransferErrAccountMismatch, Message: "saved transfer checkpoint belongs to another account", Err: ErrTransferAccountMismatch}
+	}
+	// If the last local write also failed, the running process can still
+	// distinguish an accepted ACK from a missing server response.
+	m.mu.Lock()
+	if m.errCode == TransferErrResultNotSaved && m.ackSent && m.importedCommitted && cp.SessionID == m.sessionID && cp.Mode == m.mode {
+		cp = m.buildCheckpointLocked()
+		cp.DocumentTarget = m.documentTarget()
+	}
+	m.mu.Unlock()
+	if slot := phoneResultSlot(cp.Mode); slot >= 0 && cp.LastErrorCode == TransferErrResultNotSaved && cp.AckSent && cp.ImportedCommitted {
+		cp.State, cp.LastErrorCode, cp.LastError = TransferCompleted, TransferErrNone, ""
+		cp.PhoneResults[slot] = summaryOfPhoneResult(cp)
+		if err := m.store.WriteTransferCheckpoint(transferStatePrefKey, cp); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		m.restoreTransferProgressLocked(cp)
+		m.setStateLocked(TransferCompleted, TransferErrNone, "")
+		m.mu.Unlock()
 	}
 	interrupted := isActiveTransferState(cp.State) && !cp.ImportedCommitted && !cp.AckSent
 	if (interrupted || cp.DisposePending) && !cp.needsCompletionACK() && !cp.AckSent && (cp.Mode == ModePhoneTransferV1 || cp.Mode == ModePhoneTransferV2) {
@@ -5230,7 +5300,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 
 		var entries []TransferMessageEntry
 		unmappedRows := 0
-		counts := make(map[string]int)
+		counts := make(syncV2BatchRows)
 		for _, protoBytes := range protoChunks {
 			if dbType == "conversation" && !IsSync2MessageChunkWire(protoBytes) {
 				convChunk, perr := UnmarshalSync2ConversationChunk(protoBytes)
@@ -5257,7 +5327,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 				return &TransferError{Code: TransferErrPayloadInvalid, Message: "decode Sync2.Message.SyncChunk failed", Err: perr}
 			}
 			for _, part := range msgChunk.Partitions {
-				counts[part.ID] += len(part.Messages)
+				scopes.rowsInQuery(counts, part.ID, part.Messages)
 			}
 			globalToPC, resolveErr := m.resolveSync2GlobalIDs(ctx, msgChunk)
 			if resolveErr != nil {
@@ -5303,7 +5373,7 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 		m.mu.Unlock()
 		// Only verified, committed data can satisfy a requested range.
 		if dbType == "message" {
-			scopes.observe(desc.Scopes, counts, batchType == zalo.SyncV2BatchMetadataEmbedded)
+			scopes.observePage(desc.ChunkIndex, desc.Scopes, counts, batchType == zalo.SyncV2BatchMetadataEmbedded)
 		}
 		m.emitSnapshot()
 		return nil
@@ -5529,6 +5599,10 @@ func (m *PhoneTransferManager) receiveVerifyDecryptImportV2(ctx context.Context,
 	if missing := scopes.missingResponses(); dbType == "message" && missing > 0 {
 		m.traceCall(fmt.Sprintf("V2 · unanswered partitions=%d", missing))
 		return nil, &TransferError{Code: TransferErrPartial, Message: "unanswered message partitions"}
+	}
+	if open := scopes.openRanges(); dbType == "message" && open > 0 {
+		m.traceCall(fmt.Sprintf("V2 · incomplete ranges=%d", open))
+		return nil, &TransferError{Code: TransferErrPartial, Message: "incomplete message ranges"}
 	}
 	return discoveredConvs, nil
 }

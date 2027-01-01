@@ -204,17 +204,19 @@ func photoPreviewSources(c inbox.Card, album bool) [4]string {
 func photoFailurePriority(status int, network bool) int {
 	switch {
 	case network:
-		return 3
+		return 4
 	case status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500:
-		return 2
+		return 3
 	case status == http.StatusGone:
 		return 0
-	default:
+	case status == http.StatusNotFound || status == http.StatusFound:
 		return 1
+	default:
+		return 2
 	}
 }
 
-func photoPreviewFailure(c inbox.Card, album bool) (caption string, retry bool) {
+func photoPreviewFailure(m inbox.Message, c inbox.Card, album bool) (caption string, retry bool) {
 	var best avatarFailure
 	priority := -1
 	for _, link := range photoPreviewSources(c, album) {
@@ -240,7 +242,10 @@ func photoPreviewFailure(c inbox.Card, album bool) (caption string, retry bool) 
 		return "Ảnh đã hết hạn", false
 	case http.StatusForbidden:
 		return "Máy chủ từ chối tải ảnh", true
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusFound:
+		if photoMissingExpired(m, best.status, previews.clock()) {
+			return "Ảnh đã hết hạn", false
+		}
 		return "Không tìm thấy ảnh", true
 	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 		return "Đã hết thời gian chờ tải ảnh", true
@@ -253,6 +258,40 @@ func photoPreviewFailure(c inbox.Card, album bool) (caption string, retry bool) 
 		return "Tạm thời không tải được ảnh", true
 	}
 	return "Không tải được ảnh", true
+}
+
+// A signed URL called HD may still return a reduced image. Never replace a
+// sharper rendition that has already been decoded for this photo. Ignore a
+// separate poster, which may be cropped or belong to several album children.
+func (a *avatarCache) sharpestCachedPhoto(current *tex, link string, sources [4]string) *tex {
+	best := link
+	area := func(t *tex) int {
+		if t.pw > 0 && t.ph > 0 {
+			return t.pw * t.ph
+		}
+		return t.w * t.h
+	}
+	detail := area(current)
+	for _, other := range sources[:3] {
+		if other == "" || other == link {
+			continue
+		}
+		k := a.key(other)
+		cached := textures[k]
+		if activePaintSub != nil && mainTexturesRef[k] != nil {
+			cached = mainTexturesRef[k]
+		}
+		if cached == nil || area(cached) <= detail || !mediaURL(other) {
+			continue
+		}
+		best, detail = other, area(cached)
+	}
+	if best != link {
+		if t := a.displayPreview(best, 0, false); t != nil {
+			return t
+		}
+	}
+	return current
 }
 
 // A photo can have the same URL for several roles. Try a single network
@@ -298,6 +337,9 @@ func resolvePhotoPreview(c inbox.Card, side int) (t *tex, failed, hasAny bool) {
 			return nil, false, true
 		}
 		if t = previews.displayPreview(link, side, !waiting); t != nil {
+			if side == 0 {
+				t = previews.sharpestCachedPhoto(t, link, sources)
+			}
 			return t, false, true
 		}
 		if previews.pending[link] != 0 || !previewFailed(link) {

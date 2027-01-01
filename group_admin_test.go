@@ -829,7 +829,10 @@ func TestGroupAdminDeputiesAndTransferStaleGuard(t *testing.T) {
 			removeAdminCalls++
 			return 200, `{"error_code":0,"data":{}}`
 		case "/api/group/quota/members-comm":
-			return 200, fmt.Sprintf(`{"error_code":0,"data":{"isQualified":%v}}`, commQualified)
+			if req.Params["grId"] != "800" || req.Params["uid"] != "200" || len(req.Params) != 3 {
+				t.Errorf("wrong community successor quota request: %v", req.Params)
+			}
+			return 200, fmt.Sprintf(`{"error_code":0,"data":{"canUpgr":%v,"othersCanUpgr":true}}`, commQualified)
 		case "/api/group/change-owner":
 			changeOwnerCalls++
 			changeOwnerTarget = fmt.Sprint(req.Params["newAdminId"])
@@ -964,9 +967,9 @@ func TestCommunityInviteLinkLifecycleAndUpgrade(t *testing.T) {
 			}
 			return 200, `{"error_code":0,"data":{"groupId":"902","name":"Nhóm Mở"}}`
 		case "/api/group/quota/community":
-			return 200, fmt.Sprintf(`{"error_code":0,"data":{"quota":%d,"used":%d,"needKyc":%v,"maxMember":1000}}`, quota, used, needKYC)
-		case "/api/group/quota/members-comm":
-			return 200, `{"error_code":0,"data":{"maxMember":1000}}`
+			return 200, fmt.Sprintf(`{"error_code":0,"data":{"canUpgr":true,"quota":%d,"used":%d,"needKyc":%v,"maxMember":1000}}`, quota, used, needKYC)
+		case "/api/social/profile/verification/status":
+			return 200, `{"error_code":0,"data":{"status":1}}`
 		case "/api/group/upgrade/community":
 			upgradeCalls++
 			if upgradeErrCode != 0 {
@@ -1293,9 +1296,9 @@ func TestGroupAdminSheetFlowsSDL(t *testing.T) {
 		case "/api/group/link/detail":
 			return 200, fmt.Sprintf(`{"error_code":0,"data":{"link":"https://zalo.me/g/sdltest","enabled":1,"expiration_date":%d}}`, nowMS+86400000)
 		case "/api/group/quota/community":
-			return 200, `{"error_code":0,"data":{"quota":3,"used":1,"maxMember":1000}}`
-		case "/api/group/quota/members-comm":
-			return 200, `{"error_code":0,"data":{"maxMember":1000}}`
+			return 200, `{"error_code":0,"data":{"canUpgr":true,"quota":3,"used":1,"maxMember":1000}}`
+		case "/api/social/profile/verification/status":
+			return 200, `{"error_code":0,"data":{"status":1}}`
 		case "/api/group/pending-mems/list":
 			return 200, `{"error_code":0,"data":{"users":[{"uid":"401","dpn":"Chờ Duyệt"}]}}`
 		case "/api/group/blockedmems/list":

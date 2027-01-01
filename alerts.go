@@ -240,7 +240,6 @@ func (n *network) listenAlerts() {
 const (
 	alertBannerDuration      = 4500 * time.Millisecond
 	alertFlashCooldown       = 4 * time.Second
-	alertSoundCooldown       = 5 * time.Second
 	alertGlobalSoundCooldown = 500 * time.Millisecond
 )
 
@@ -275,16 +274,18 @@ func (a *desktopAlerts) playSoundIfReady(id model.ID, now time.Time) {
 			return
 		}
 	}
-	if a.lastSoundByConv == nil {
-		a.lastSoundByConv = make(map[model.ID]time.Time)
-	}
-	if prev, ok := a.lastSoundByConv[id]; ok && !prev.IsZero() {
-		if d := now.Sub(prev); d >= 0 && d < alertSoundCooldown {
-			return
+	if interval := currentPopupSoundInterval(); interval > 0 {
+		if a.lastSoundByConv == nil {
+			a.lastSoundByConv = make(map[model.ID]time.Time)
 		}
+		if prev, ok := a.lastSoundByConv[id]; ok && !prev.IsZero() {
+			if d := now.Sub(prev); d >= 0 && d < interval {
+				return
+			}
+		}
+		a.lastSoundByConv[id] = now
 	}
 	a.lastGlobalSound = now
-	a.lastSoundByConv[id] = now
 	alertSound()
 }
 
@@ -296,7 +297,7 @@ func (a *desktopAlerts) soundAt(id model.ID, now time.Time) {
 }
 
 // soundLockedAt plays the notification chime when App Lock is engaged (matching
-// Zalo PC compact-app-pc.pretty.js:229402), honoring 5s per-conv cooldown and activeCall.
+// Zalo PC compact-app-pc.pretty.js:229402), respecting sound limits and activeCall.
 func (a *desktopAlerts) soundLockedAt(id model.ID, now time.Time) {
 	a.playSoundIfReady(id, now)
 }

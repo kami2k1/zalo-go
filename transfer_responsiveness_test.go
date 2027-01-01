@@ -104,17 +104,38 @@ func TestPhoneLargeImportResidentSDL(t *testing.T) {
 	done := make(chan error, 1)
 	started := time.Now()
 	go func() {
-		entries := make([]TransferMessageEntry, perPackage)
+		// Exercise the actual partition decoder and identity planner. Rows
+		// created directly as TransferMessageEntry bypass both V2 paths.
 		for offset := 0; offset < count; offset += perPackage {
 			size := min(count-offset, perPackage)
+			var chunk Sync2MessageChunk
+			var last string
 			for i := range size {
 				pos := offset + i + 1
-				tid := model.ID(strconv.Itoa(200 + (pos/900)%groupsN))
-				id := strconv.Itoa(pos)
-				entries[i] = TransferMessageEntry{ThreadID: tid, Message: inbox.Message{ID: id, ThreadID: tid.String(), At: 1700000000000 + int64(pos), Text: "Tin nhắn thử lưu lịch sử trong khi cửa sổ đồng bộ đang hiển thị."}}
+				tid := "group/" + strconv.Itoa(200+(pos/900)%groupsN)
+				if tid != last {
+					chunk.Partitions = append(chunk.Partitions, Sync2Partition{ID: tid})
+					last = tid
+				}
+				global := strconv.Itoa(pos)
+				if pos%997 == 0 && pos != count {
+					global = "0"
+				}
+				part := &chunk.Partitions[len(chunk.Partitions)-1]
+				part.Messages = append(part.Messages, Sync2Message{GlobalID: global, ClientID: uint64(700000000 + pos), SenderID: "707", MsgType: Sync2MsgTypeText, Timestamp: 1700000000000 + uint64(pos), Content: "Tin nhắn thử lưu lịch sử trong khi cửa sổ đồng bộ đang hiển thị."})
+			}
+			decoded, decodeErr := UnmarshalSync2MessageChunk(MarshalSync2MessageChunk(chunk))
+			if decodeErr != nil {
+				done <- decodeErr
+				return
+			}
+			entries := Sync2MessageChunkToTransferEntries(decoded, self, "", nil)
+			if len(entries) != size {
+				done <- fmt.Errorf("wire offset %d: got %d of %d rows", offset, len(entries), size)
+				return
 			}
 			cp := TransferCheckpoint{Mode: ModePhoneTransferV2, ImportedMessages: offset}
-			rep, err := store.ImportTransferBatch(ctx, self, entries[:size], &cp)
+			rep, err := store.ImportTransferBatch(ctx, self, entries, &cp)
 			if err != nil || rep.Imported != size {
 				done <- fmt.Errorf("offset %d: %+v %v", offset, rep, err)
 				return
@@ -174,6 +195,11 @@ func TestPhoneLargeImportResidentSDL(t *testing.T) {
 	if err := a.reader().QueryRow("SELECT count(*) FROM history WHERE hidden=0").Scan(&total); err != nil || total != count+archivePruneBatch {
 		t.Fatalf("missing rows %d: %v", total, err)
 	}
+	var provisional int
+	if err := a.reader().QueryRow("SELECT COUNT(*) FROM history WHERE length(global_mid)=17 AND substr(global_mid,1,1)=x'02' AND hidden=0").Scan(&provisional); err != nil || provisional != (count-1)/997 {
+		t.Fatalf("provisional records after restart=%d want=%d err=%v", provisional, (count-1)/997, err)
+	}
+	t.Logf("wire_v2=true provisional=%d", provisional)
 	// Row counts alone do not guarantee the regular chat reader can see the
 	// imported history, or that the subsequent live writes were preserved.
 	for _, check := range []struct{ thread, last int }{

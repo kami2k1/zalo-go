@@ -205,6 +205,7 @@ type popoutChatWindow struct {
 	grabX, grabY    int32
 	lastLocalRev    uint64
 	pins            popoutPinState
+	search          popoutSearchState
 	tl              popoutChatTimelineState
 	hits            popoutChatHitsState
 	comp            popoutChatComposerState
@@ -311,6 +312,8 @@ func pruneClosedPopoutChats() {
 		if pc == nil || pc.sub == nil || pc.sub.closing {
 			if pc != nil {
 				pc.pins.stop()
+				pc.search.cancelJump()
+				pc.search.panel.reset()
 				pc.comp.suggestions.cancelLookup()
 			}
 			continue
@@ -615,12 +618,15 @@ func initPopoutChatState(pc *popoutChatWindow) {
 	pc.initPins()
 	if groups.store != nil {
 		pc.tl.page, pc.tl.older, _, pc.tl.pageError = readTimelineWindow(groups.store, pc.slot, -1, nil)
-		if online != nil && online.archive != nil && len(pc.tl.page) < inbox.MaxPage {
-			var oldest inbox.Message
+		if online != nil && online.archive != nil {
+			// The journal can predate a completed phone import, even when
+			// all 32 slots are occupied. Reopen from the archive head and
+			// keep one overlap row for the surviving RAM boundary.
+			limit := inbox.MaxPage
 			if len(pc.tl.page) > 0 {
-				oldest = pc.tl.page[len(pc.tl.page)-1]
+				limit++
 			}
-			pc.requestArchiveWindow(oldest, false, false)
+			pc.requestArchiveWindowLimit(inbox.Message{}, false, false, limit)
 		}
 	}
 	if online != nil && pc.slot != selected && online.drafts[pc.threadID] != "" {
@@ -633,6 +639,10 @@ func initPopoutChatState(pc *popoutChatWindow) {
 // A child chat owns its own paging cursor. A wheel event here cannot
 // cancel a request in the main window or change the selected thread there.
 func (pc *popoutChatWindow) requestArchiveWindow(edge inbox.Message, newer, pageRequest bool) bool {
+	return pc.requestArchiveWindowLimit(edge, newer, pageRequest, inbox.MaxPage)
+}
+
+func (pc *popoutChatWindow) requestArchiveWindowLimit(edge inbox.Message, newer, pageRequest bool, limit int) bool {
 	if pc == nil || online == nil || online.archive == nil || pc.tl.archiveCh != nil {
 		return false
 	}
@@ -645,7 +655,7 @@ func (pc *popoutChatWindow) requestArchiveWindow(edge inbox.Message, newer, page
 	fetch := func() {
 		ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 		defer cancel()
-		msgs, err := arch.window(ctx, tid, edge, newer)
+		msgs, err := documentViewWindowLimit(ctx, arch, tid, edge, newer, limit)
 		ch <- popoutArchivePageResult{threadID: tid, edge: edge, pageRequest: pageRequest, newer: newer, msgs: msgs, err: err}
 		wakeUI()
 	}
@@ -770,6 +780,8 @@ func closePopoutChat(pc *popoutChatWindow) {
 	}
 
 	pc.pins.stop()
+	pc.search.cancelJump()
+	pc.search.panel.reset()
 	flushPopoutChatDraft(pc)
 	if pc.sameSession() {
 		returnSelectedComposer(pc)
@@ -859,6 +871,9 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	prevSearchInChat := searchInChat
 	prevFindText := findText
 	prevFindPreedit := findPreedit
+	prevRestoreInfo := wasInfoOpenBeforeSearch
+	prevPanel, prevSearchState := inChatPanel, inChatSearchState
+	prevSearchQuery, prevSearchThread, prevSearchCard := inChatSearchQuery, inChatSearchThread, inChatSearchCard
 	prevPointerX, prevPointerY := pointerX, pointerY
 	prevPointerIn := pointerInWindow
 	prevUIHover := uiHover
@@ -1031,9 +1046,10 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 	settings = false
 	filter = false
 	convMoreMenuOpen = false
-	searchInChat = false
-	findText = ""
-	findPreedit = ""
+	searchInChat, wasInfoOpenBeforeSearch = pc.search.open, pc.search.restoreInfo
+	findText, findPreedit = pc.search.text, pc.search.preedit
+	inChatPanel, inChatSearchState = pc.search.panel, pc.search.status
+	inChatSearchQuery, inChatSearchThread, inChatSearchCard = pc.search.query, pc.search.thread, pc.search.card
 	pointerX, pointerY = pc.mouseX, pc.mouseY
 	pointerInWindow = pc.pointerInWindow
 	uiHover = pc.hits.uiHover
@@ -1166,6 +1182,13 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 
 	defer func() {
 		// Write back pc's updated state.
+		if pc.search.jump != nil && (!searchInChat || findText != pc.search.text) {
+			pc.search.cancelJump()
+		}
+		pc.search.open, pc.search.restoreInfo = searchInChat, wasInfoOpenBeforeSearch
+		pc.search.text, pc.search.preedit = findText, findPreedit
+		pc.search.panel, pc.search.status = inChatPanel, inChatSearchState
+		pc.search.query, pc.search.thread, pc.search.card = inChatSearchQuery, inChatSearchThread, inChatSearchCard
 		if groups != nil {
 			pc.tl.page = groups.page
 			pc.tl.history = groups.history
@@ -1345,6 +1368,9 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 		searchInChat = prevSearchInChat
 		findText = prevFindText
 		findPreedit = prevFindPreedit
+		wasInfoOpenBeforeSearch = prevRestoreInfo
+		inChatPanel, inChatSearchState = prevPanel, prevSearchState
+		inChatSearchQuery, inChatSearchThread, inChatSearchCard = prevSearchQuery, prevSearchThread, prevSearchCard
 		pointerX, pointerY = prevPointerX, prevPointerY
 		pointerInWindow = prevPointerIn
 		uiHover = prevUIHover
@@ -1587,6 +1613,7 @@ func drawPopoutChatSubWindow(sub *sdlSubWindow) {
 		pc.hits.visibleBottom = H - composerHeight()
 		drawDragDropOverlays()
 		drawComposerInlinePopovers()
+		drawInChatSearchPanel()
 		if sheet != nil {
 			sheet.draw()
 		}
@@ -1794,8 +1821,6 @@ func handoffPopoutToMain(threadID model.ID, action string) {
 		closeChatSearch()
 		wasInfoOpenBeforeSearch = false
 		infoOpen = true
-	case "search":
-		toggleChatSearch()
 	case "members":
 		openRightPanelScreen(rpMembers)
 	case "mutual":
@@ -1965,12 +1990,6 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 			popoutMainDirty = true
 			return false
 		}
-		// Ctrl+Shift+F hands off in-chat search to Main Window for this thread.
-		if pc.comp.sheet == nil && len(pc.comp.menuItems) == 0 && ctrlMod && shiftMod && !altMod && (code == 'f' || code == 'F') {
-			handoffPopoutToMain(pc.threadID, "search")
-			return true
-		}
-
 		dirty := false
 		withRenderTarget(sub, func() {
 			withChildChatContext(pc, func() {
@@ -2001,6 +2020,10 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 		}
 		withRenderTarget(sub, func() {
 			withChildChatContext(pc, func() {
+				if sheet == nil && len(menuItems) == 0 && inChatSearchText(s) {
+					syncTextInputRect()
+					return
+				}
 				before := draft
 				appendInput(s)
 				if online != nil {
@@ -2053,7 +2076,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					return
 				}
 				if sheet != nil && sheet.entry.selecting && leftHeld {
-					sheet.placeInput(mx-sheet.bounds().x, true)
+					sheet.dragSelection(mx, my)
 					syncTextInputRect()
 					dirty = true
 					return
@@ -2062,6 +2085,12 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					if sheetHover(mx, my) {
 						dirty = true
 					}
+					return
+				}
+				if inChatSearchCovers(mx, my) {
+					timelineHasHover = false
+					clearTooltipHover()
+					dirty = true
 					return
 				}
 				if editor.selecting && focus == "draft" && leftHeld {
@@ -2240,6 +2269,10 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					if sheetRightClick(mx, my) {
 						return
 					}
+					if inChatSearchRightClick(mx, my) {
+						syncTextInputRect()
+						return
+					}
 					if stickerSuggestions.visible && stickerSuggestions.current() && stickerSuggestionRect().contains(mx, my) {
 						stickerSuggestionHide()
 						return
@@ -2286,7 +2319,7 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					}
 				}
 
-				// Header region: route Info / Search / Member Panel cleanly to Main Window.
+				// Search is local. The shared info and member panels use Main.
 				if my >= titleH && my < titleH+headerH {
 					btns := hdrActionRects
 					if chatHeaderRectsStale(selected) || len(btns) == 0 {
@@ -2301,7 +2334,8 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 							return
 						}
 						if hb.kind == hdrActSearch {
-							handoffMain = "search"
+							toggleChatSearch()
+							syncTextInputRect()
 							return
 						}
 					}
@@ -2441,6 +2475,10 @@ func handlePopoutChatSubEvent(sub *sdlSubWindow, ev [64]byte) bool {
 					dirty = true
 					return
 				}
+				if inChatSearchWheel(mx, my, dy, pixels) {
+					dirty = true
+					return
+				}
 				if stickerSuggestionWheel(mx, my, dy) || timelinePinWheel(mx, my, dy) {
 					dirty = true
 					return
@@ -2502,6 +2540,18 @@ func handlePopoutChatKey(pc *popoutChatWindow, code int, ctrl, shift, alt bool) 
 	}
 	if sheet != nil {
 		sheet.keyMods(code, ctrl, shift)
+		return true
+	}
+	if ctrl && !alt && (code == 'f' || code == 'F') {
+		if !searchInChat {
+			startFind()
+		} else {
+			focus = "find"
+			inChatPanel.selectAll = true
+		}
+		return true
+	}
+	if inChatSearchKey(code, ctrl, shift, alt) {
 		return true
 	}
 	if code == 27 && timelinePinEsc() {
@@ -2621,6 +2671,16 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 			continue
 		}
 		pc.pollPins()
+		if pc.search.open && !pc.sub.hidden && !pc.sub.minimized {
+			withChildChatContext(pc, func() {
+				if tickInChatSearch(now) {
+					pc.sub.dirty = true
+				}
+			})
+		}
+		if pc.pollSearchJump() {
+			pc.sub.dirty = true
+		}
 		if name := people[pc.slot].name; name != "" && name != pc.title {
 			pc.title = name
 			pc.sub.setTitle("Zalo - " + name)
@@ -2663,7 +2723,7 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 			}
 
 			if online == nil && pc.sub.focused && !pc.sub.hidden && !pc.sub.minimized && !screenLock.open() &&
-				pc.atLatest() && groups.store != nil && row.Unread > 0 && row.LastID != "" {
+				!pc.search.open && pc.atLatest() && groups.store != nil && row.Unread > 0 && row.LastID != "" {
 				groups.store.ClearUnreadUpTo(pc.threadID, row.LastID)
 				if mainDirty != nil {
 					*mainDirty = true
@@ -2755,6 +2815,9 @@ func popoutChatNextDeadline(now time.Time) time.Time {
 		}
 		if pc.tl.highlightID != "" && !pc.tl.highlightUntil.IsZero() {
 			dl = earlierDeadline(dl, pc.tl.highlightUntil)
+		}
+		if pc.search.open && !screenLock.open() {
+			dl = earlierDeadline(dl, pc.search.panel.deadline())
 		}
 		if pc.hits.hoverGraceMsg != "" && !pc.hits.hoverGraceUntil.IsZero() {
 			dl = earlierDeadline(dl, pc.hits.hoverGraceUntil)

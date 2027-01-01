@@ -2042,45 +2042,6 @@ func drawOverlays() {
 			drawMenuLevel(sub, false)
 		}
 	}
-	if searchInChat && social == nil && sheet == nil {
-		x := split() - 342
-		y := top + 4
-		box(x, y, 334, 46, 7, p.line)
-		box(x+1, y+1, 332, 44, 6, p.bg)
-		icon := "outline-search"
-		if online != nil && online.search != nil {
-			icon = "icon-outline-sync"
-		}
-		ico(icon, x+20, y+23, 17, p.sub)
-		composing := focus == "find" && findPreedit != ""
-		if findText == "" && !composing {
-			str(x+38, y+23, 14, trim("Tìm tin nhắn", 165, 14, 0), p.soft, 0)
-			if focus == "find" {
-				fill(x+38, y+14, 1, 18, p.fg)
-			}
-		} else if composing {
-			pre := trim(findPreedit, 165, 14, 0)
-			preW := width(pre, 14, 0)
-			base := trim(findText, max(0, 165-preW), 14, 0)
-			baseW := width(base, 14, 0)
-			if base != "" {
-				str(x+38, y+23, 14, base, p.fg, 0)
-			}
-			str(x+38+baseW, y+23, 14, pre, p.fg, 0)
-			fill(x+38+baseW, y+31, max(1, preW), 1, p.accent)
-			fill(x+38+baseW+preW, y+14, 1, 18, p.fg)
-		} else {
-			shown := trim(findText, 165, 14, 0)
-			str(x+38, y+23, 14, shown, p.fg, 0)
-			if focus == "find" {
-				fill(x+38+width(shown, 14, 0), y+14, 1, 18, p.fg)
-			}
-		}
-		ico("outline-calendar", x+219, y+23, 18, p.fg)
-		ico("caret-up", x+251, y+23, 12, p.fg)
-		ico("caret-down", x+281, y+23, 12, p.fg)
-		ico("Close_24_Line", x+313, y+23, 17, p.sub)
-	}
 	if modalTitle != "" && dangerDialog != nil {
 		dangerDialog.draw()
 	} else if modalTitle != "" {
@@ -2252,24 +2213,13 @@ func overlayClick(x, y int) bool {
 			return true
 		}
 	}
-	if searchInChat && y >= top && y < top+55 && x >= split()-342 {
-		switch {
-		case x > split()-50:
-			closeChatSearch()
-		case x > split()-75:
-			findNext(-1)
-		case x > split()-108:
-			findNext(1)
-		case x > split()-140:
-			openCalendar()
-		default:
-			focus = "find"
-		}
+	if inChatSearchClick(x, y) {
 		return true
 	}
 	return false
 }
 func copyText(s string) bool {
+	cancelPhotoCopy()
 	if api.SetClipboardText != nil && api.SetClipboardText(strings.ReplaceAll(s, "\x00", "")) == 0 {
 		notice("Đã sao chép")
 		return true
@@ -2661,6 +2611,10 @@ func openContext(x, y int) {
 	}
 	closeMenu()
 
+	if inChatSearchRightClick(x, y) {
+		return
+	}
+
 	// Sidebar Search input right-click (P6B-16) — works across Messages & Contacts tabs.
 	if !isPopoutChatRenderTarget() {
 		shell := computeShellLayout(W, H, infoOpen)
@@ -2710,14 +2664,6 @@ func openContext(x, y int) {
 	}
 	chatTopY := mainContentTopY() + headerH
 	if x < cl || x >= split() || y < chatTopY {
-		return
-	}
-	// In-Chat Find input right-click (P6B-16) — intercept BEFORE message bubbles!
-	if searchInChat && y >= top && y < top+55 && x >= split()-342 && x < split()-140 {
-		focus = "find"
-		openPlainStringInputContextMenu("find", x, y, &findText, 120, func() {
-			findPreedit = ""
-		})
 		return
 	}
 	if groups.picking() {
@@ -3440,20 +3386,7 @@ func canCopyMessageContent(m inbox.Message, blockShare bool, now int64) (label, 
 }
 
 func canSaveMedia(m inbox.Message, blockShare bool, now int64) bool {
-	if m.Recalled || isMessageExpired(m, now) || m.Transient {
-		return false
-	}
-	c := m.Card()
-	switch messageKind(m) {
-	case model.MsgTypeFile:
-		return mediaURL(c.URL)
-	case model.MsgTypePhoto, model.MsgTypeVideo, model.MsgTypeGIF:
-		if blockShare {
-			return false
-		}
-		return mediaURL(c.URL) || mediaURL(c.HDURL) || mediaURL(c.AnimURL) || mediaURL(c.Thumbnail)
-	}
-	return false
+	return len(messageDownloadFiles(m, blockShare, now)) > 0
 }
 
 func canForwardMessage(m inbox.Message, blockShare bool, now int64) bool {
@@ -3503,14 +3436,11 @@ func pinReferencesMessage(pin, m inbox.Message) bool {
 	if pin.ID != "" && pin.ID != "0" {
 		return pin.ID == m.ID
 	}
-	if pin.ClientID == "" || pin.ClientID == "0" || m.ClientID != pin.ClientID || pin.UID == "" {
-		return false
+	var self string
+	if online != nil && online.c != nil {
+		self = online.c.SelfID().String()
 	}
-	sender := m.UID
-	if m.Self && (sender == "0" || sender == "") && online != nil && online.c != nil {
-		sender = online.c.SelfID().String()
-	}
-	return sender != "" && sender != "0" && sender == pin.UID
+	return clientPinMatches(pin, m, self)
 }
 
 func messageWithPin(m inbox.Message, row inbox.Row) inbox.Message {
@@ -3733,6 +3663,14 @@ func extractFirstPhone(s string) string {
 }
 
 func downloadedFilePathForMessage(m inbox.Message) string {
+	if m.GlobalMsgID() != "" && !unavailableDownload(m) && !isMessageExpired(m, time.Now().UnixMilli()) {
+		key := (photoEntry{message: m, itemIndex: -1}).savedKey()
+		if path := viewerSavedPaths[key]; path != "" {
+			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+				return path
+			}
+		}
+	}
 	if st := getFileTransfer(messageStateKey(m)); st != nil && strings.TrimSpace(st.localPath) != "" {
 		return st.localPath
 	}
@@ -3746,36 +3684,11 @@ func downloadedFilePathForMessage(m inbox.Message) string {
 }
 
 func copyMessageImageAction(m inbox.Message) {
-	if copyImageToClipboardFn != nil {
-		if copyImageToClipboardFn(m) {
-			notice("Đã sao chép hình ảnh")
-		} else {
-			notice("Không thể sao chép hình ảnh")
-		}
-		return
+	entry, ok := buildPhotoEntry(m, -1)
+	if !ok {
+		entry = photoEntry{message: m, itemIndex: -1}
 	}
-	if p := downloadedFilePathForMessage(m); p != "" {
-		if api.SetClipboardText(strings.ReplaceAll(p, "\x00", "")) == 0 {
-			notice("Đã sao chép hình ảnh")
-			return
-		}
-	}
-	c := m.Card()
-	for _, cand := range []string{c.HDURL, c.URL, c.Thumbnail} {
-		if strings.TrimSpace(cand) != "" {
-			if api.SetClipboardText(strings.ReplaceAll(cand, "\x00", "")) == 0 {
-				notice("Đã sao chép hình ảnh")
-				return
-			}
-		}
-	}
-	if m.Image > 0 {
-		if api.SetClipboardText(fmt.Sprintf("image:%d", m.Image)) == 0 {
-			notice("Đã sao chép hình ảnh")
-			return
-		}
-	}
-	notice("Không thể sao chép hình ảnh")
+	copyPhotoEntry(entry, nil)
 }
 
 func openPhotoEditAction(m inbox.Message) {
@@ -3971,9 +3884,14 @@ func messageMenu(m inbox.Message, x, y int) {
 		excerptSel := selText
 		b.add("Copy_24_Line", "Copy nội dung đã chọn", func() { copyText(excerptSel) })
 	}
-	if kind == model.MsgTypePhoto && !blockShare && !isCallMessage(m) && !isSystemOrSpecialCard(m) &&
-		(m.Image > 0 || mediaURL(c.URL) || mediaURL(c.HDURL) || mediaURL(c.Thumbnail)) {
-		b.add("Photo_24_Line", "Copy hình ảnh", func() { copyMessageImageAction(m) })
+	if kind == model.MsgTypePhoto && !blockShare && !isCallMessage(m) && !isSystemOrSpecialCard(m) {
+		if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) != 0 {
+			if entry, ok := albumPhotoAtMenu(m, c, x, y); ok && !entry.isVideo() && mediaURL(entry.downloadURL(true)) {
+				b.add("Photo_24_Line", "Copy hình ảnh", func() { copyPhotoEntry(entry, nil) })
+			}
+		} else if m.Image > 0 || mediaURL(c.URL) || mediaURL(c.HDURL) || mediaURL(c.OriginalURL) {
+			b.add("Photo_24_Line", "Copy hình ảnh", func() { copyMessageImageAction(m) })
+		}
 	}
 	// The renderer selects one copy target from the element under the
 	// pointer. Scanning the entire body would copy an unrelated link or
@@ -4059,8 +3977,23 @@ func messageMenu(m inbox.Message, x, y int) {
 	if kind == model.MsgTypeSticker && (local != nil || online != nil) && slot >= 0 {
 		b.add("Sticker_24_Line", "Xem bộ sticker", func() { openStickerPackPreview(m, c) })
 	}
-	if canSaveMedia(m, blockShare, now) {
-		b.add("Download_24_Line", "Lưu về máy", func() { attachmentMenu(m) })
+	if batch := albumMenuFiles(m, c, x, y); len(batch) > 0 {
+		count := len(selectedDownloadFiles(batch, row.ID, blockShare))
+		if count > 0 {
+			label := "Lưu về máy"
+			if count > 1 {
+				label = fmt.Sprintf("Lưu %d ảnh/video về máy", count)
+			}
+			b.add("Download_24_Line", label, func() { downloadMessageAlbum(batch, row.ID) })
+		}
+	} else if canSaveMedia(m, blockShare, now) {
+		b.add("Download_24_Line", "Lưu về máy", func() {
+			if c.Type == model.MsgTypeFile {
+				attachmentMenu(m)
+				return
+			}
+			saveMessageMediaAs(m, row.ID)
+		})
 	}
 	if kind == model.MsgTypePhoto && !blockShare && !isCallMessage(m) && !isSystemOrSpecialCard(m) &&
 		(m.Image > 0 || mediaURL(c.URL) || mediaURL(c.HDURL) || mediaURL(c.Thumbnail)) {
@@ -4153,7 +4086,7 @@ func messageMenu(m inbox.Message, x, y int) {
 
 // showActionForPhotoViewItem opens the upstream PTV right-click / More (...) menu
 // for either the active viewer media or a right-rail thumbnail (P6C-01, P6C-02).
-func showActionForPhotoViewItem(entry photoEntry, x, y int) {
+func showActionForPhotoViewItem(entry photoEntry, x, y int, mainImage bool) {
 	m := entry.message
 	now := viewerNowFn().UnixMilli()
 	var row inbox.Row
@@ -4170,7 +4103,8 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int) {
 	}
 	tid := row.ID
 	blockShare := tid != "" && blockSharingActive(tid)
-	sampleMode := viewer != nil && viewer.sample >= 0
+	origin := viewer
+	sampleMode := origin != nil && origin.sample >= 0
 
 	var b menuBuilder
 	// Group 1: Copy, Forward, Download, OCR
@@ -4179,11 +4113,9 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int) {
 			b.addDisabled("Copy_24_Line", "Copy", nil)
 		} else {
 			b.add("Copy_24_Line", "Copy", func() {
-				if viewer != nil && (sampleMode || viewer.entry.primaryKey() == entry.primaryKey()) {
-					viewer.copyCurrentImage()
-					return
+				if origin != nil && origin == viewer {
+					copyPhotoEntry(entry, origin)
 				}
-				copyMessageImageAction(m)
 			})
 		}
 	}
@@ -4201,26 +4133,28 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int) {
 			})
 		}
 
-		canDL := !blockShare && !m.Transient && !m.Recalled && !m.Expire(now) && mediaURL(entry.downloadURL(viewer != nil && viewer.hdMode))
+		canDL := !blockShare && !m.Transient && !m.Recalled && !m.Expire(now) && mediaURL(origin.downloadEntryURL(entry))
 		if blockShare {
 			b.addDisabled("Download_24_Line", "Lưu về máy", nil)
 		} else if canDL {
 			b.add("Download_24_Line", "Lưu về máy", func() {
-				if viewer != nil {
-					viewer.startDownloadEntry(entry)
+				if origin != nil && origin == viewer {
+					origin.startDownloadEntry(entry)
 				}
 			})
 		} else {
 			b.addDisabled("Download_24_Line", "Lưu về máy", nil)
 		}
 	}
-	if !entry.isVideo() {
-		if blockShare {
+	// PC emits an OCR action only for the main image. A rail item or
+	// the footer menu must not run recognition on the current slide.
+	if mainImage && !entry.isVideo() {
+		if blockShare || origin == nil || origin.failed || origin.lastPixels == nil || origin.ocr != nil {
 			b.addDisabled("ScanText_24_Line", "Trích xuất văn bản", nil)
 		} else {
 			b.add("ScanText_24_Line", "Trích xuất văn bản", func() {
-				if viewer != nil {
-					viewer.runOCR()
+				if origin != nil && origin == viewer && (sampleMode || origin.entry.sameSelection(entry)) {
+					origin.runOCR()
 				}
 			})
 		}
@@ -4498,15 +4432,16 @@ func settingsMenu() {
 	navPopover = "settings"
 }
 func startFind() {
-	if groups == nil || len(people) == 0 {
+	if groups == nil || len(people) == 0 || selected < 0 || selected >= len(groups.rows) || selectedBlocked() || selectedPopout() != nil || screenLock.open() {
 		return
 	}
-	if searchActive() {
+	if !inChatIsChild() && searchActive() {
 		closeGlobalSearch()
 	}
-	if online != nil {
+	if !inChatIsChild() && online != nil {
 		online.cancelSearch()
 	}
+	saved := inChatPanel.saved
 	resetInChatSearchState()
 	findPreedit = ""
 	groups.selection = nil
@@ -4517,17 +4452,21 @@ func startFind() {
 	searchInChat = true
 	focus = "find"
 	findText = ""
+	if inChatPanel.bind() {
+		inChatPanel.restoreQuery(saved)
+	}
 }
 
 func closeChatSearch() {
 	if !searchInChat {
 		return
 	}
-	if online != nil {
+	if !inChatIsChild() && online != nil {
 		online.cancelSearch()
 	}
 	resetInChatSearchState()
 	searchInChat = false
+	findText = ""
 	findPreedit = ""
 	if focus == "find" {
 		focus = ""
@@ -4600,13 +4539,9 @@ func openPinnedTopicItem(slot, idx int) {
 		openRightPanelScreen(rpBoard)
 		return
 	}
-	if m.ID == "" && m.ClientID != "" && selected == slot {
-		for _, page := range [][]inbox.Message{groups.page, groups.history} {
-			if j := slices.IndexFunc(page, func(v inbox.Message) bool { return !v.Recalled && pinReferencesMessage(m, v) }); j >= 0 {
-				m.ID = page[j].ID
-				break
-			}
-		}
+	if _, typed := pinDisplay(m); hasClientPin(m) || typed {
+		openMessagePin(slot, groups.rows[slot].ID, m)
+		return
 	}
 	if m.ID != "" && (local != nil || online != nil) {
 		jumpToMessage(slot, groups.rows[slot].ID, m.ID, m.Text)
@@ -4938,6 +4873,9 @@ func appendInput(s string) {
 		dst = &query
 		offset = 0
 	} else if focus == "find" {
+		if inChatSearchText(s) {
+			return
+		}
 		findPreedit = ""
 		dst = &findText
 	} else if len(people) == 0 || selected < 0 || selectedBlocked() || groups.picking() || composerReadOnly() {

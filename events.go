@@ -463,10 +463,15 @@ func activeTextInputRect() (rect, bool) {
 		if !searchInChat {
 			return rect{}, false
 		}
-		x := split() - 342
-		y := top + 4
-		cx := x + 38 + min(165, width(findText+findPreedit, 14, 0))
-		return rr(cx, y+14, 2, 18), true
+		r, _ := inChatSearchInput()
+		if inChatPanel.filters.active == inChatDatePicker {
+			if r.W <= 0 {
+				return rect{}, false
+			}
+			return rr(inChatPanel.filters.dates.caretX(), r.cy()-9, 2, 18), true
+		}
+		_, cx := inChatPanel.editField(inChatPanel.filters.active == inChatSenderPicker).measure(r, findPreedit)
+		return rr(cx, r.cy()-9, 2, 18), true
 	case "contact-search":
 		return contactsWorkspace.textInputRect()
 	case "draft":
@@ -944,7 +949,9 @@ func resolveUIHover(x, y int) uiHoverTarget {
 }
 
 func mainChatExposed() bool {
-	if selectedPopout() != nil || !windowHasInputFocus() {
+	// The search toolbar and mini results can cover the unread head. Wait
+	// for a fresh unobscured presentation before acknowledging it.
+	if searchInChat || selectedPopout() != nil || !windowHasInputFocus() {
 		return false
 	}
 	if dragDropOverlay.active || pinOpen && groups != nil && len(groups.board) > 0 || anyComposerInlinePopoverOpen() {
@@ -1821,8 +1828,7 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 		pasteSearchClipboard()
 		return true
 	}
-	if ctrl && !alt && (code == 'v' || code == 'V') && focus == "find" && searchInChat {
-		pasteFindClipboard()
+	if code != 27 && focus == "find" && !mainPhotoOverlayOpen() && inChatSearchKey(code, ctrl, shift, alt) {
 		return true
 	}
 	if !mainPhotoOverlayOpen() && (globalSearch.active || focus == "search") {
@@ -1978,42 +1984,11 @@ func keyWithModsAlt(code int, ctrl, shift, alt bool) bool {
 			return true
 		}
 	}
-	if code == 27 && searchInChat {
-		if findPreedit != "" {
-			findPreedit = ""
-			return true
-		}
-		closeChatSearch()
+	if (code == 27 || focus != "find") && inChatSearchKey(code, ctrl, shift, alt) {
 		return true
 	}
 	if code == 27 && replyTo != nil {
 		replyTo = nil
-		return true
-	}
-	if searchInChat && code == 1073741884 { // F3 / Shift+F3 navigates in-chat search matches
-		findPreedit = ""
-		if shift {
-			runFindNextWithPanelState(-1)
-		} else {
-			runFindNextWithPanelState(1)
-		}
-		return true
-	}
-	if focus == "find" {
-		if code == 13 {
-			if findPreedit != "" {
-				return true
-			}
-			if shift {
-				runFindNextWithPanelState(-1)
-			} else {
-				runFindNextWithPanelState(1)
-			}
-		} else if code == 8 {
-			findPreedit = ""
-			deleteLast(&findText)
-			inChatSearchState = inChatSearchIdle
-		}
 		return true
 	}
 	if groups != nil && !mainPhotoOverlayOpen() && focus != "search" && !alt && (code == 1073741906 || code == 1073741905) {
@@ -2179,6 +2154,9 @@ func loop(done <-chan error, stay bool) {
 			dirty = true
 		}
 		if welcomeCarouselTick(now) {
+			dirty = true
+		}
+		if tickInChatSearch(now) {
 			dirty = true
 		}
 		if toast != "" && !now.Before(toastUntil) {
@@ -2832,11 +2810,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			break
 		}
 		before := draft
-		beforeFind := findText
 		appendInput(s)
-		if findText != beforeFind {
-			inChatSearchState = inChatSearchIdle
-		}
 		if online != nil {
 			if draft != before && mainChatExposed() {
 				online.passiveRestore = ""
@@ -2889,7 +2863,7 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			break
 		}
 		if sheet != nil && sheet.entry.selecting && val(16)&1 != 0 {
-			sheet.placeInput(*mouseX-sheet.bounds().x, true)
+			sheet.dragSelection(*mouseX, *mouseY)
 			syncTextInputRect()
 			*dirty = true
 			break
@@ -2949,6 +2923,20 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			if userStatusPopoverHover(*mouseX, *mouseY) {
 				*dirty = true
 			}
+			break
+		}
+		if len(menuItems) == 0 && inChatSearchCovers(*mouseX, *mouseY) {
+			uiHover = uiHoverTarget{}
+			hovering = -1
+			timelineHasHover = false
+			setTooltipHover("", "", rect{}, time.Now())
+			r, _ := inChatSearchInput()
+			if r.contains(*mouseX, *mouseY) {
+				setSystemCursor(sdlCursorIBeam)
+			} else {
+				setSystemCursor(sdlCursorHand)
+			}
+			*dirty = true
 			break
 		}
 		if editor.selecting && focus == "draft" && val(16)&1 != 0 {
@@ -3125,6 +3113,11 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			noModalOrPop := !settingsModalOpen() && !shortcutsModalOpen() && !todoModalOpen() && !bizOverlayOpen() &&
 				!userStatusPopoverOpen() && !bizToolsPopoverOpen() && !zcloudPopoverOpen() && !bankCardPopoverOpen()
 			if noModalOrPop && !isFullWidthNavTab(currentNavTab()) {
+				if inChatSearchRightClick(mx, my) {
+					syncTextInputRect()
+					*dirty = true
+					break
+				}
 				// Filter label chip / popover label row right-click -> 6B-3 openFilterLabelContextMenu.
 				if filter {
 					for _, lh := range labelPopoverHits {
@@ -3292,6 +3285,10 @@ func handleLoopEvent(ev *[64]byte, mouseX, mouseY *int, dirty *bool) (keepRunnin
 			break
 		}
 		if userStatusPopoverOpen() || bizToolsPopoverOpen() || zcloudPopoverOpen() {
+			break
+		}
+		if inChatSearchWheel(*mouseX, *mouseY, ticks, pixels) {
+			*dirty = true
 			break
 		}
 		if stickerSuggestionWheel(*mouseX, *mouseY, ticks) {

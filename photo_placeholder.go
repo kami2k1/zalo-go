@@ -4,7 +4,8 @@ import "zalo-go/internal/inbox"
 
 // Inline thumbnails are renderer-local and deliberately kept out of the
 // remote preview cache. They must never satisfy an HD request or a download.
-const inlinePhotoTexType = 19
+// Kept separate from the animation slot cache and its independent LRU.
+const inlinePhotoTexType = 21
 
 func embeddedPhotoTexture(raw string) *tex {
 	if len(raw) == 0 || len(raw) > embeddedPhotoMaxChars || renderer == 0 || textures == nil {

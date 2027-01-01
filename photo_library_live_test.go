@@ -139,6 +139,29 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 	settingsUI.prefs.PreloadImages = false
 	defer func() { previews, settingsUI.prefs.PreloadImages = oldPreviews, oldPref }()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	// Include only copies saved explicitly from this exact outgoing
+	// message. The worker checks file identity and current visibility again.
+	ctx = withSavedPhotoSession(ctx)
+	cache := sessionPhotos(ctx)
+	cache.attach(a, nil)
+	defer cache.shutdown(false)
+	saved := make(map[int]map[string]string)
+	for i, m := range photos {
+		ref := withSavedPhotoMessage(ctx, id, m)
+		for _, link := range galleryLinks(m) {
+			if link == "" {
+				continue
+			}
+			if tile := cache.tile(ref, link); tile != nil {
+				if saved[i] == nil {
+					saved[i] = make(map[string]string)
+				}
+				saved[i][tile.texture] = link
+			}
+		}
+	}
+	savedRendered := make(map[int]bool)
 	var workers sync.WaitGroup
 	stats := map[string]int{}
 	record := func(category string) { stats[category]++ }
@@ -221,6 +244,16 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 						break
 					}
 				}
+				for texture, link := range saved[i] {
+					if tx := textures[previews.key(texture)]; tx != nil {
+						decoded[photoCompatibilityURL(link)] = true
+						if copied[tx.id] {
+							active = tx
+							drawn[photoCompatibilityURL(link)] = true
+							savedRendered[i] = true
+						}
+					}
+				}
 				if active != nil {
 					ready++
 					if min(active.w, active.h) < tile-1 {
@@ -255,6 +288,7 @@ func TestLivePhotoLibraryReadOnly(t *testing.T) {
 	unresolved := len(photos) - len(marked) - missing - missed
 	t.Logf("gallery sources %v hops=%v", stats, probe.snapshotHops())
 	t.Logf("gallery terminal_photos=%v source_outcomes=%v roles=%v", counts.photos, counts.terminal, counts.roles)
+	t.Logf("gallery saved_candidates=%d saved_rendered=%d", len(saved), len(savedRendered))
 	t.Logf("gallery total=%d rendered=%d unavailable_from_server=%d unresolved=%d missed_by_client=%d", len(photos), len(marked), missing, unresolved, missed)
 	if counts.roles["untried_when_missing"] > 0 {
 		t.Error("missing photo with an untried candidate")

@@ -59,7 +59,11 @@ func (c *savedPhotoCache) key(ctx context.Context, sourceURL string) (savedPhoto
 	if scoped && !ref.valid() || c.archive != nil && (!scoped || sessionPhotos(ctx) != c) {
 		return savedPhotoKey{}, false
 	}
-	return savedPhotoKey{Message: ref, Source: sha256.Sum256([]byte(photoCompatibilityURL(sourceURL)))}, true
+	return savedPhotoKey{Message: ref, Source: savedPhotoSourceDigest(sourceURL)}, true
+}
+
+func savedPhotoSourceDigest(sourceURL string) [sha256.Size]byte {
+	return sha256.Sum256([]byte(photoCompatibilityURL(sourceURL)))
 }
 
 // Loading an account reads one sealed setting. No file is opened until
@@ -74,6 +78,7 @@ func (c *savedPhotoCache) attach(a *archive, s *inbox.Store) {
 		return
 	}
 	c.archive, c.store = a, s
+	c.tiles.Clear()
 	c.entries = make(map[savedPhotoKey]*savedPhotoFile)
 	c.order = nil
 	var idx savedPhotoIndex
@@ -87,6 +92,7 @@ func (c *savedPhotoCache) attach(a *archive, s *inbox.Store) {
 			continue
 		}
 		c.entries[r.Key] = &savedPhotoFile{savedPhotoMetadata: r.savedPhotoMetadata}
+		c.setTile(r.Key, true)
 		c.order = append(c.order, r.Key)
 	}
 }
@@ -121,6 +127,7 @@ func (c *savedPhotoCache) shutdown(forget bool) {
 		_ = c.archive.QueueSetting(savedPhotoSetting, nil)
 	}
 	c.closed = true
+	c.tiles.Clear()
 	c.entries, c.order, c.archive, c.store = nil, nil, nil, nil
 }
 

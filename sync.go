@@ -1262,7 +1262,15 @@ func startNetwork(ctx context.Context, c *zalo.Client, wg *sync.WaitGroup) *netw
 						timeout = 90 * time.Second
 					}
 					req, stop := context.WithTimeout(ctx, timeout)
-					id, err := perform(req, c, &op)
+					var id model.ID
+					var err error
+					send := true
+					if op.action == "threadPin" || op.action == "threadUnpin" {
+						send, err = n.prepareConversationPin(req, op)
+					}
+					if send {
+						id, err = perform(req, c, &op)
+					}
 					stop()
 					select {
 					case n.finished <- result{op, err, id}:
@@ -2166,6 +2174,9 @@ func (n *network) handleFinished(res result, hasRow bool, row inbox.Row) {
 		}
 	}
 	if res.err != nil {
+		if (op.action == "threadPin" || op.action == "threadUnpin") && apiErrorCode(res.err) == 160 {
+			n.refreshConversationPins()
+		}
 		if op.action == "react" && op.optimisticReact && groups != nil && groups.store != nil {
 			if op.reactClientID != 0 {
 				groups.store.CancelSelfReactEcho(strconv.FormatInt(op.reactClientID, 10))
@@ -2513,10 +2524,13 @@ func (n *network) tick() bool {
 		n.unreadRetry.reconnected(now)
 		n.sendTabMarks()
 		refreshPopoutPins(n, "")
+		n.refreshConversationPins()
 		n.recentChecked.Clear()
 		n.lastPreload = time.Time{}
 		needGlobal = true
 		n.refreshHidden()
+	} else if due := n.pinListDeadline(); !due.IsZero() && !now.Before(due) {
+		n.queuePinList(false, now)
 	}
 drainUpdates:
 	for range 64 {
@@ -2597,7 +2611,7 @@ drainReady:
 			}
 			if r.cached {
 				if groups.atLatest() {
-					groups.history = mergeHistory(r.history, groups.history)
+					groups.history = mergeLatestArchive(n.archive, r.history, groups.history)
 					groups.read(-1)
 				}
 				changed = true

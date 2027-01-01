@@ -587,6 +587,10 @@ func (b cloudBatch) records(id model.ID) []record {
 var errCloudSyncBusy = errors.New("cloud sync already running")
 
 func syncCloud(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fetch cloudFetch, progress func(int, int)) (cloudCursor, int, error) {
+	return syncCloudPages(ctx, a, id, cur, fetch, progress, nil)
+}
+
+func syncCloudPages(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fetch cloudFetch, progress func(int, int), documents *documentHistoryJob) (cloudCursor, int, error) {
 	bare, direct := cloudTargetID(id)
 	if a == nil || !validID(bare) {
 		return cur, 0, errors.New("invalid archive or group")
@@ -595,6 +599,16 @@ func syncCloud(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fe
 		return cur, 0, errCloudSyncBusy
 	}
 	defer a.cloudMu.Unlock()
+	if documents != nil {
+		// A different reader may have finished while we waited for cloudMu.
+		var current bool
+		if err := a.reader().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM preferences WHERE k=? AND v=?)", pendingDocumentHistoryKey, documents.saved).Scan(&current); err != nil {
+			return cur, 0, err
+		}
+		if !current {
+			return cur, 0, errDocumentHistorySuperseded
+		}
+	}
 	seen := map[cloudCursor]bool{}
 	total := 0
 	for page := 1; page <= 20; page++ {
@@ -618,7 +632,7 @@ func syncCloud(ctx context.Context, a *archive, id model.ID, cur cloudCursor, fe
 		if ctx.Err() != nil {
 			return cur, total, ctx.Err()
 		}
-		cp := cloudCheckpoint{id: bare, direct: direct}
+		cp := cloudCheckpoint{id: bare, direct: direct, documents: documents}
 		if b.more {
 			if b.next.mid == "" || seen[b.next] {
 				return cur, total, errors.New("repeated or empty cursor")

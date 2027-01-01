@@ -293,6 +293,10 @@ func openPins() {
 		for j, current := range groups.board {
 			if current.ID == m.ID && current.TopicID == m.TopicID && (m.ID != "" || j == i) {
 				boardIndex = j
+				if hasClientPin(current) && selected >= 0 && selected < len(groups.rows) {
+					jumpPinnedClient(selected, groups.rows[selected].ID, current)
+					return
+				}
 				if online != nil && current.ID == "" {
 					if selected >= 0 && selected < len(groups.rows) {
 						managePins(selected)

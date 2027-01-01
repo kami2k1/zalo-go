@@ -16,6 +16,9 @@ import (
 	"time"
 )
 
+// The renderer only excludes Windows releases older than Windows 10.
+func supportsVersionedNotifications() bool { return true }
+
 type linuxNotifOpKind uint8
 
 const (
@@ -210,10 +213,7 @@ func (d *linuxAsyncNotifyDriver) execShow(ctx context.Context, n osNotification)
 	if n.TitlePrefix != "" {
 		title = n.TitlePrefix + title
 	}
-	timeoutMs := "4500"
-	if n.NoAutoClose {
-		timeoutMs = "0"
-	}
+	timeoutMs := strconv.FormatInt(n.lifetime().Milliseconds(), 10)
 	out, err := d.runCmd(ctx, "gdbus", "call", "--session",
 		"--dest", "org.freedesktop.Notifications",
 		"--object-path", "/org/freedesktop/Notifications",

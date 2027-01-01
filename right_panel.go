@@ -2235,6 +2235,9 @@ func rpMediaThumbURL(m inbox.Message) string {
 	if mediaURL(c.HDURL) && libraryKind(m) == 1 {
 		return c.HDURL
 	}
+	if (c.Type == model.MsgTypePhoto || c.Type == inbox.MsgTypeDoodle) && mediaURL(c.OriginalURL) && libraryKind(m) == 1 {
+		return c.OriginalURL
+	}
 	return ""
 }
 
@@ -2312,28 +2315,22 @@ func rpDownloadMediaItem(m inbox.Message) {
 		return
 	}
 	c := m.Card()
-	kind := libraryKind(m)
-	dlURL := c.HDURL
-	if !mediaURL(dlURL) {
-		dlURL = c.URL
+	if c.Type == inbox.MsgTypePhotoGroup {
+		downloadMessageAlbum([]inbox.Message{m}, rightPanel.threadID)
+		return
 	}
-	if !mediaURL(dlURL) && kind == 1 {
-		dlURL = c.Thumbnail
+	if c.Type != model.MsgTypeFile {
+		saveMessageMediaAs(m, rightPanel.threadID)
+		return
 	}
+	dlURL := c.URL
 	if !mediaURL(dlURL) {
 		notice("Không có liên kết tải xuống hợp lệ")
 		return
 	}
 	name := c.FileName
 	if name == "" {
-		switch kind {
-		case 1:
-			name = "image.jpg"
-		case 2:
-			name = "video.mp4"
-		default:
-			name = "attachment.bin"
-		}
+		name = "attachment.bin"
 	}
 	notice("Đang tải xuống " + name + "…")
 	if online == nil || online.wg == nil {
@@ -4417,8 +4414,8 @@ func (rp *rightPanelState) drawBoardCard(x, y, w, clipY, clipH, slot int, row in
 		x: cx, y: y, w: cw, h: cardH,
 		hoverID: hid, cursor: true,
 		onClick: func(int, int) {
-			if t.Kind == topicKindMessage && t.Message != "" {
-				jumpBoardMessage(slot, row.ID, t.Message, t.Title)
+				if t.Kind == topicKindMessage && t.hasMessageTarget() {
+					t.jumpToOriginal(slot, row.ID)
 				return
 			}
 			if t.Kind == topicKindPoll {
@@ -4602,8 +4599,8 @@ func (rp *rightPanelState) drawReminderCard(x, y, w, clipY, clipH, slot int, row
 
 func (rp *rightPanelState) openBoardTopicMenu(slot int, row inbox.Row, t boardTopic, mx, my int) {
 	var b menuBuilder
-	if t.Message != "" {
-		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { jumpBoardMessage(slot, row.ID, t.Message, t.Title) })
+	if t.hasMessageTarget() {
+		b.add("Jumpmsg_24_Line", "Xem tin nhắn gốc", func() { t.jumpToOriginal(slot, row.ID) })
 	}
 	b.add("icon-outline-copy", "Copy nội dung", func() { copyText(t.Title); notice("Đã sao chép") })
 	if online != nil && online.c != nil && validID(t.ID) && !row.Left {

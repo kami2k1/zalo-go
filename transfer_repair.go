@@ -348,7 +348,7 @@ func (a *archive) repairPhoneHistory(ctx context.Context, z *zaloTransferAPI, pr
 	}
 	for _, p := range plans {
 		if p.current == cloud {
-			if err := a.writeSetting(pendingDocumentHistoryKey, true); err != nil {
+			if err := a.ensureDocumentJob(cloud); err != nil {
 				return report, err
 			}
 		}
@@ -412,10 +412,8 @@ func (n *network) repairImportedThreads(ctx context.Context, a *archive) {
 			}
 		})
 	}
-	var pending bool
-	if a.readSetting(pendingDocumentHistoryKey, &pending) == nil && pending && a.syncDocumentHistory(ctx, n.c, false) == nil {
-		refresh()
-	}
+	// Startup resumes pending SendToMe jobs with the phone checkpoint, so
+	// this legacy rebind pass cannot race it or acknowledge the phone again.
 	var last time.Time
 	report, err := a.repairPhoneHistory(ctx, api, func(r phoneRepairReport) {
 		if r.Threads == 1 || time.Since(last) > 30*time.Second {

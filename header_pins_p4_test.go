@@ -342,7 +342,7 @@ func TestHeaderP4ClickRoutingAndSearchInfoMutualExclusion(t *testing.T) {
 	saveAndResetHeaderP4TestState(t)
 	installHeadlessDrawStub(t)
 	live = true
-	online = &network{}
+	online = &network{hidden: knownHiddenState()}
 	rows := []inbox.Row{
 		{ID: "301", Name: "Nhóm Dev", Direct: false, Members: 15},
 		{ID: "u302", Name: "Người Lạ", Direct: true, Friend: false},

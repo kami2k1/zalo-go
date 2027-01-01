@@ -88,9 +88,15 @@ func readPhotoNeighbors(ctx context.Context, a *archive, thread model.ID, anchor
 	return out, nil
 }
 
+// The selected album item may expire independently from the enclosing
+// message. Validate both before touching a cached rail or opening SQLite.
+func (v *photoViewer) hasLiveAnchor(now int64) bool {
+	return v != nil && messageSearchable(v.message, now) && messageSearchable(v.entry.message, now)
+}
+
 func (v *photoViewer) startNeighbors(slot int) {
 	if v.nearby != nil || v.sample >= 0 || v.panelSource != nil || v.message.ID == "" || v.message.At <= 0 ||
-		v.message.Transient || v.message.Recalled || v.message.DeletedForMe || v.message.Expired ||
+		v.message.Transient || !v.hasLiveAnchor(viewerNowFn().UnixMilli()) ||
 		online == nil || online.ctx == nil || online.wg == nil || online.closed.Load() || groups == nil ||
 		groups.store == nil || slot < 0 || slot >= len(groups.rows) {
 		return

@@ -94,6 +94,7 @@ func transferFailureStep(detail string) string {
 		{"resolve group partitions failed", "V2 · tra cứu mã nhóm"},
 		{"unresolved direct partition", "V2 · chưa xác định được hội thoại"},
 		{"unanswered message partitions", "V2 · thiếu dữ liệu hội thoại"},
+		{"incomplete message ranges", "V2 · thiếu một phần lịch sử hội thoại"},
 		{"incomplete Sync V2 transfer", "V2 · thiếu gói dữ liệu"},
 		{"missing Sync V2 final boundary", missingV2EndStep},
 		{"inconsistent transfer chunk boundary", "Số thứ tự và tổng số gói không khớp"},

@@ -865,7 +865,7 @@ func split() int {
 	if isPopoutChatRenderTarget() {
 		return W
 	}
-	if panel() {
+	if panel() || inChatDocked() {
 		return W - rightW
 	}
 	return W
@@ -1219,8 +1219,8 @@ func scene() {
 	}
 	drawDragDropOverlays()
 	drawComposerInlinePopovers()
+	drawInChatSearchPanel()
 	drawOverlays()
-	drawInChatSearchEmptyPanel()
 	if online != nil {
 		online.alerts.draw()
 	}

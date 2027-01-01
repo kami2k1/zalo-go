@@ -400,6 +400,19 @@ def go_symbols(app, core, evidence):
     return result
 
 
+def require_declared_refs(evidence, symbols):
+    """Do not publish a line link that drifted into whitespace or a package header."""
+    missing = []
+    for rows in evidence.values():
+        for row in rows:
+            for col in ("go", "core", "test"):
+                for ref in parts(row[col]):
+                    if ".go:" in ref and (col, ref) not in symbols:
+                        missing.append(f"{row['anchor']} -> {col} {ref}")
+    if missing:
+        raise ValueError("Go references outside a declaration: " + ", ".join(missing))
+
+
 def refs_text(raw, col, app, prefix="", limit=None, symbols=None):
     refs = parts(raw)
     out = []
@@ -533,6 +546,9 @@ PICKS = (
     "Trình ảnh · duyệt hai phía", "Nhận dạng chữ · giao diện gọi OCR", "Thẻ Zinstant V1 · dữ liệu",
     "Đồng bộ V1 · tách trích dẫn", "Đồng bộ V2 · thời hạn riêng", "Chụp màn hình · phím toàn hệ thống",
     "Thu nhỏ đúng cửa sổ", "Menu khay hệ thống", "Chia sẻ màn hình", "Báo trạng thái camera",
+    "Ghim tin · định vị bằng mã máy gửi", "Ghim tin · khi thiếu bản gốc",
+    "Đồng bộ · nối trang sau khi nhập", "Tìm trong chat · khớp cụm từ và tiền tố",
+    "Rời nhóm · kiểm tra phản hồi trước thao tác tiếp theo", "Dải ảnh · giữ vị trí khi thêm trang cũ",
 )
 
 
@@ -733,6 +749,7 @@ def main():
     args = parser.parse_args()
     data, evidence = build(args.root.resolve(), APP, args.core.resolve())
     symbols = go_symbols(APP, args.core.resolve(), evidence)
+    require_declared_refs(evidence, symbols)
     outputs = {APP / "map.md": overview(APP, data, evidence, symbols),
                APP / "docs/JS-EVIDENCE.md": evidence_md(APP, evidence, data, symbols),
                APP / "docs/JS-GO.md": go_index_md(APP, evidence, data, symbols),

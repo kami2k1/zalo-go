@@ -176,7 +176,7 @@ func TestSearchJumpCloudScopeAndIdentity(t *testing.T) {
 }
 
 func TestSearchJumpGlobalExactAndMissingResult(t *testing.T) {
-	for _, mode := range []string{"exact", "missing", "deleted-while-opening", "cleared-while-opening", "slot-moved"} {
+	for _, mode := range []string{"exact", "missing", "deleted-while-opening", "cleared-while-opening", "slot-moved", "wrong-owner"} {
 		t.Run(mode, func(t *testing.T) {
 			searchJumpFixture(t)
 			a, err := openArchive(t.TempDir(), "100")
@@ -184,7 +184,11 @@ func TestSearchJumpGlobalExactAndMissingResult(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer a.close()
-			online.c, _ = newBoardTestClient(t, "777", func(method, path string, params map[string]any) (int, string) {
+			self := a.owner
+			if mode == "wrong-owner" {
+				self = "777"
+			}
+			online.c, _ = newBoardTestClient(t, self, func(method, path string, params map[string]any) (int, string) {
 				t.Errorf("a local search result went to the network: %s", path)
 				return 500, "{}"
 			})
@@ -209,6 +213,12 @@ func TestSearchJumpGlobalExactAndMissingResult(t *testing.T) {
 			}
 			globalSearch.openMessage(hit)
 			online.wg.Wait()
+			if mode == "wrong-owner" {
+				if sheet != nil || groups.highlightID != "" || groups.detached || groups.page[0].ID != "91" {
+					t.Fatal("a search opened the previous account's archive")
+				}
+				return
+			}
 			d := sheet
 			if d == nil || d.pending == nil {
 				t.Fatal("search used a conflicting alias or a stale slot")

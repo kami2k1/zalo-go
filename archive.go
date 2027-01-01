@@ -31,6 +31,8 @@ type archive struct {
 	membership    map[model.ID]bool
 	deletions     sync.Map                // model.ID -> inbox.DeletionBoundary, published after commit
 	deletedAtOpen map[[12]byte][][16]byte // immutable per-thread tags loaded at startup
+	pinBlocks     sync.Map                // pinSuppressionKey -> struct{}, appended only after commit
+	hasPinBlocks  atomic.Bool
 	documents     documentControlView
 	keepAll       atomic.Bool
 	owner         model.ID
@@ -123,6 +125,7 @@ CREATE TABLE IF NOT EXISTS history(
 CREATE INDEX IF NOT EXISTS hist_page ON history(thread,ts DESC);
 CREATE TABLE IF NOT EXISTS preferences(k TEXT PRIMARY KEY, v BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS thread_keys(thread BLOB PRIMARY KEY,identity BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS history_suppressed(thread BLOB NOT NULL, tag BLOB NOT NULL, PRIMARY KEY(thread,tag)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS thread_deletions(thread BLOB PRIMARY KEY,body BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS thread_unread(thread BLOB PRIMARY KEY,body BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS cloud_segments(
@@ -929,6 +932,7 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 		copy(dst, h.Sum(sum[:0]))
 	}
 	indexed := map[model.ID]bool{}
+	var suppressed pinSuppressionBatch
 	var badges map[model.ID]*inbox.UnreadCheckpoint
 	for _, r := range batch {
 		if b, ok := a.deletion(r.id); ok {
@@ -1006,6 +1010,9 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 		}
 		if r.recall {
 			if err := write(); err != nil {
+				return err
+			}
+			if err := a.suppressBeforeRecall(context.Background(), tx, thread, mid, !r.msg.DeletedForMe, &suppressed); err != nil {
 				return err
 			}
 			hidden := 1
@@ -1100,6 +1107,7 @@ func (a *archive) flushCombined(batch []record, checkpoint *cloudCheckpoint, inc
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	a.publishSuppressedPins(suppressed)
 	committed = true
 	return nil
 }
@@ -1286,6 +1294,12 @@ func (a *archive) windowLimit(ctx context.Context, id model.ID, before inbox.Mes
 }
 
 func (a *archive) physicalWindow(ctx context.Context, id model.ID, before inbox.Message, newer bool, limit int) ([]inbox.Message, error) {
+	return a.physicalWindowInRange(ctx, id, before, newer, limit, 0, 0)
+}
+
+// Calendar searches can seek directly to the requested range using the
+// existing (thread, ts, mid) index, including all ties on both dates.
+func (a *archive) physicalWindowInRange(ctx context.Context, id model.ID, before inbox.Message, newer bool, limit int, startMS, endMS int64) ([]inbox.Message, error) {
 	thread := a.tag(id.String())[:12:12]
 	q := "SELECT mid,body FROM history WHERE thread=? AND hidden=0"
 	args := []any{thread}
@@ -1296,6 +1310,14 @@ func (a *archive) physicalWindow(ctx context.Context, id model.ID, before inbox.
 	if before.ID != "" {
 		q += " AND (ts,mid)" + op + "(?,?)"
 		args = append(args, before.At, a.tag(before.ID))
+	}
+	if startMS > 0 {
+		q += " AND ts>=?"
+		args = append(args, startMS)
+	}
+	if endMS > 0 {
+		q += " AND ts<=?"
+		args = append(args, endMS)
 	}
 	args = append(args, limit)
 	rows, err := a.reader().QueryContext(ctx, q+" ORDER BY ts "+order+",mid "+order+" LIMIT ?", args...)

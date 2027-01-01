@@ -41,11 +41,19 @@ func TestDocumentWheelAcrossArchiveWindowsSDL(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDocumentWheelSDL(t, a, id, false)
+	t.Run("after-phone-import", func(t *testing.T) {
+		checkDocumentWheelFromSnapshotSDL(t, a, id, false, true)
+	})
 }
 
 // This helper can also run against the opt-in, read-only account probe.
 // Do not start a listener, send receipts, fetch media, or print identifiers.
 func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) {
+	t.Helper()
+	checkDocumentWheelFromSnapshotSDL(t, a, id, visible, false)
+}
+
+func checkDocumentWheelFromSnapshotSDL(t *testing.T, a *archive, id model.ID, visible, staleHead bool) {
 	t.Helper()
 	var expected []string
 	var candidates []inbox.Message
@@ -131,8 +139,29 @@ func checkDocumentWheelSDL(t *testing.T, a *archive, id model.ID, visible bool) 
 			t.Fatal("wheel could not retrieve the next window")
 		}
 	}
-	online.schedule(id)
-	pump()
+	if staleHead {
+		// Model the existing PC window with an older slice still resident
+		// at the instant the phone commits the missing interval. All rows
+		// are from the read-only reference. Do not write a second copy.
+		if len(expected) <= 2*inbox.MaxPage {
+			t.Skip("not enough history to simulate a gap")
+		}
+		tail, e := a.page(ctx, id, inbox.Message{ID: edge.ID, At: edge.At})
+		if e != nil || len(tail) != 0 {
+			t.Fatal("unexpected reference tail")
+		}
+		groups.history = []inbox.Message{edge}
+		groups.page = []inbox.Message{edge}
+		online.current = id
+		var imported importedWindow
+		if imported.read(ctx, a, id, inbox.Message{}) != nil || groups.showTransferredPage(a, id, imported, inbox.Message{}) != nil || len(groups.page) == 0 {
+			t.Fatal("could not install the imported head")
+		}
+		t.Log("wheel state=after-import")
+	} else {
+		online.schedule(id)
+		pump()
+	}
 	if groups.page[0].ID != expected[0] {
 		t.Fatal("newest document is missing")
 	}

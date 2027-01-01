@@ -165,6 +165,15 @@ class JSMapTests(unittest.TestCase):
             self.assertIn(m.code("Save"), text)
             self.assertIn(m.code("TestRun"), text)
 
+    def test_rejects_shifted_anchor_even_with_valid_line_number(self):
+        row = dict(anchor="ui.tsv:2", go="file.go:6", core="", test="reader_test.go:15")
+        evidence = {"view.js": [row]}
+        names = {("go", "file.go:6"): "Panel.Open"}
+        with self.assertRaisesRegex(ValueError, "ui.tsv:2 -> test reader_test.go:15"):
+            m.require_declared_refs(evidence, names)
+        names["test", "reader_test.go:15"] = "TestPanel"
+        m.require_declared_refs(evidence, names)
+
     def test_rejects_missing_module_and_manifest_escape(self):
         for path in ["../compact-app/a/.js", "./absent.js"]:
             self.file("study/main/main/bundle.json", json.dumps(

@@ -35,8 +35,7 @@ const (
 	notifAvatarSz = 52
 	notifStripeW  = 4
 
-	notifAutoDismissDuration = 4500 * time.Millisecond
-	notifMinResumeDuration   = 1500 * time.Millisecond
+	notifAutoDismissDuration = 10 * time.Second
 )
 
 type notifAvatarKind uint8
@@ -127,77 +126,37 @@ func computeNotifMetrics(scale float64) notifMetrics {
 	}
 }
 
-// notifPopupTimer implements the pure hover-to-pause auto-dismiss timer state
-// machine shared by the Win32 layered popup and unit tests.
+// Only a new payload restarts the popup timer. Mouse motion, repainting
+// and a late avatar do not change its lifetime (znotification @4792).
 type notifPopupTimer struct {
-	visible     bool
-	hovering    bool
-	noAutoClose bool
-	dismissAt   time.Time
-	remaining   time.Duration
+	visible   bool
+	dismissAt time.Time
 }
 
-func (t *notifPopupTimer) Show(now time.Time, noAutoClose bool) (startTimer bool, delay time.Duration) {
-	t.visible = true
-	t.noAutoClose = noAutoClose
-	if noAutoClose {
-		t.remaining = 0
-		t.dismissAt = time.Time{}
-		return false, 0
+func (t *notifPopupTimer) Show(now time.Time, delay time.Duration) {
+	*t = notifPopupTimer{visible: true}
+	if delay > 0 {
+		t.dismissAt = now.Add(delay)
 	}
-	t.remaining = notifAutoDismissDuration
-	if t.hovering {
-		t.dismissAt = time.Time{}
-		return false, 0
-	}
-	t.dismissAt = now.Add(notifAutoDismissDuration)
-	return true, notifAutoDismissDuration
 }
 
-func (t *notifPopupTimer) HoverEnter(now time.Time) (killTimer bool) {
-	if !t.visible || t.hovering {
-		return false
-	}
-	t.hovering = true
-	if t.noAutoClose {
-		return false
-	}
-	rem := notifAutoDismissDuration
-	if !t.dismissAt.IsZero() {
-		rem = t.dismissAt.Sub(now)
-	}
-	if rem < notifMinResumeDuration {
-		rem = notifMinResumeDuration
-	}
-	t.remaining = rem
-	t.dismissAt = time.Time{}
-	return true
+// KillTimer cannot remove a WM_TIMER already in the Win32 queue. Only
+// dismiss the payload whose current deadline has actually passed.
+func (t notifPopupTimer) expired(now time.Time) bool {
+	return t.visible && !t.dismissAt.IsZero() && !now.Before(t.dismissAt)
 }
 
-func (t *notifPopupTimer) HoverLeave(now time.Time) (startTimer bool, delay time.Duration) {
-	if !t.hovering {
-		return false, 0
+// WM_TIMER may be left over from a previous payload, or arrive just
+// before the deadline. Schedule only the remainder, rounded up to avoid
+// a second early wake. Zero means there is no running countdown.
+func (t notifPopupTimer) remainingMS(now time.Time) int64 {
+	if !t.visible || t.dismissAt.IsZero() || !now.Before(t.dismissAt) {
+		return 0
 	}
-	t.hovering = false
-	if !t.visible || t.noAutoClose {
-		return false, 0
-	}
-	rem := t.remaining
-	if rem < notifMinResumeDuration {
-		rem = notifMinResumeDuration
-	}
-	t.remaining = rem
-	t.dismissAt = now.Add(rem)
-	return true, rem
+	return int64(1 + (t.dismissAt.Sub(now)-1)/time.Millisecond)
 }
 
-func (t *notifPopupTimer) Hide() {
-	t.visible = false
-	t.hovering = false
-	t.noAutoClose = false
-	t.dismissAt = time.Time{}
-	t.remaining = 0
-}
+func (t *notifPopupTimer) Hide() { *t = notifPopupTimer{} }
 
 // 6-color deterministic initials avatar palette matching Real Zalo PC.
 var notifFallbackPalette = [6]uint32{

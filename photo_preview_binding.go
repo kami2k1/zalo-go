@@ -15,6 +15,11 @@ type savedPreviewBinding struct {
 	thread, mid string
 	at          int64
 	links       [4]string
+	orientation uint8
+}
+
+func (e photoEntry) previewCard() inbox.Card {
+	return inbox.Card{Type: e.kind, URL: e.stdURL, HDURL: e.hdURL, Thumbnail: e.thumb, OriginalURL: e.originalURL, PhotoOrientation: e.orientation}
 }
 
 func (a *avatarCache) bindSavedPhotoMessage(m inbox.Message, card inbox.Card) {
@@ -22,15 +27,15 @@ func (a *avatarCache) bindSavedPhotoMessage(m inbox.Message, card inbox.Card) {
 		return
 	}
 	a.bindProcessingPhoto(m, card)
-	a.savedPreview = savedPreviewBinding{}
+	a.savedPreview = savedPreviewBinding{
+		frame: frame, orientation: card.PhotoOrientation,
+		links: [4]string{card.URL, card.HDURL, card.Thumbnail, card.OriginalURL},
+	}
 	if m.ThreadID == "" || m.At <= 0 || m.ID == "" || m.Recalled || m.DeletedForMe ||
 		m.Transient || m.Expired || m.Expires != 0 || sessionPhotos(a.imageContext) == nil {
 		return
 	}
-	a.savedPreview = savedPreviewBinding{
-		frame: frame, thread: m.ThreadID, mid: m.ID, at: m.At,
-		links: [4]string{card.URL, card.HDURL, card.Thumbnail, card.OriginalURL},
-	}
+	a.savedPreview.thread, a.savedPreview.mid, a.savedPreview.at = m.ThreadID, m.ID, m.At
 }
 
 // A different card can reuse the same URL within one frame. Any queued
@@ -43,11 +48,15 @@ func (a *avatarCache) clearPhotoBinding() {
 }
 
 func (b *savedPreviewBinding) contextFor(ctx context.Context, link string) context.Context {
-	if b.thread == "" || b.frame != frame || link == "" {
+	if b.frame != frame || link == "" {
 		return ctx
 	}
 	for _, u := range b.links {
 		if u == link {
+			ctx = withPhotoOrientation(ctx, b.orientation)
+			if b.thread == "" {
+				return ctx
+			}
 			return withSavedPhotoMessage(ctx, model.ID(b.thread), inbox.Message{ThreadID: b.thread, ID: b.mid, At: b.at})
 		}
 	}
