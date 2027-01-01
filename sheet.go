@@ -194,6 +194,7 @@ func sheetOutsideClickPassThrough(x, y int) bool {
 // A sheet is owned by the SDL thread. Workers return immutable data and
 // never mutate a screen that may have been closed or replaced.
 type sheetRow struct {
+	person                     *personChoice
 	title, detail, icon, image string
 	danger                     bool
 	pick                       func()
@@ -244,6 +245,7 @@ type deskSheet struct {
 	backOnDismiss                  bool
 	accept                         func(string)
 	pending                        <-chan sheetReply
+	jumpRead                       bool
 	progress                       <-chan string
 	interrupt                      func()
 	cancel                         context.CancelFunc
@@ -424,7 +426,7 @@ func (d *deskSheet) poll() bool {
 	}
 	select {
 	case r := <-d.pending:
-		d.pending, d.cancel = nil, nil
+		d.pending, d.cancel, d.jumpRead = nil, nil, false
 		if d.interrupt != nil {
 			d.interrupt = nil
 			d.recording = nil
@@ -864,7 +866,10 @@ func (d *deskSheet) draw() {
 			drawZaloRadio(left, cy, checked, r.disabled)
 			left += 28
 		}
-		if r.image != "" {
+		if who := r.person; who != nil {
+			drawMemberAvatar(-1, who.id.String(), who.name, who.avatar, left, cy-16, 32)
+			left += 42
+		} else if r.image != "" {
 			if t := previewTexture(r.image); t != nil {
 				drawPreview(t, left, cy-20, 40, 40)
 				strokeBoxAlpha(left, cy-20, 40, 40, 6, c.borderSubtleRGB, c.borderSubtleA)

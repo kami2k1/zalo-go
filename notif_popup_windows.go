@@ -55,7 +55,6 @@ var (
 	procDestroyIcon            = modUser32.NewProc("DestroyIcon")
 	procEnumWindows            = modUser32.NewProc("EnumWindows")
 	procGetWindowThreadProcID  = modUser32.NewProc("GetWindowThreadProcessId")
-	procGetClassNameW          = modUser32.NewProc("GetClassNameW")
 	procIsWindowVisible        = modUser32.NewProc("IsWindowVisible")
 	procIsIconic               = modUser32.NewProc("IsIconic")
 
@@ -78,8 +77,7 @@ const (
 	winWSExNoActivate = 0x08000000
 	winWSPopup        = 0x80000000
 
-	winSWHide    = 0
-	winSWRestore = 9
+	winSWHide = 0
 
 	winSWPNoActivate = 0x0010
 	winSWPShowWindow = 0x0040
@@ -254,7 +252,7 @@ type winShellHost struct {
 
 	// System tray state (shared via trayMu, applied on Win32 UI thread).
 	trayMu          sync.Mutex
-	trayRegistered  bool
+	trayRegistered  atomic.Bool
 	trayCallback    func(trayAction)
 	trayState       trayState
 	trayMsgCreated  uint32
@@ -265,13 +263,12 @@ type winShellHost struct {
 }
 
 var (
-	winHostMu         sync.Mutex
-	activeWinHost     *winShellHost
-	winHostClassOnce  sync.Once
-	winHostPopupCB    uintptr
-	winHostTrayCB     uintptr
-	winHostEnumCB     uintptr
-	winHostFoundMain  atomic.Uintptr
+	winHostMu        sync.Mutex
+	activeWinHost    *winShellHost
+	winHostClassOnce sync.Once
+	winHostPopupCB   uintptr
+	winHostTrayCB    uintptr
+
 	winHostClassPopup = "ZaloGoNotifPopup"
 	winHostClassTray  = "ZaloGoTrayHost"
 )
@@ -363,7 +360,6 @@ func initWinHostCallbacks() {
 	winHostClassOnce.Do(func() {
 		winHostPopupCB = syscall.NewCallback(winPopupWndProc)
 		winHostTrayCB = syscall.NewCallback(winTrayWndProc)
-		winHostEnumCB = syscall.NewCallback(winEnumMainWindowProc)
 	})
 }
 
@@ -620,48 +616,11 @@ func (h *winShellHost) hidePopupWindow(hwnd uintptr) {
 	_, _, _ = procShowWindow.Call(hwnd, winSWHide)
 }
 
-func winEnumMainWindowProc(hwnd, lparam uintptr) uintptr {
-	var pid uint32
-	_, _, _ = procGetWindowThreadProcID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	if pid != uint32(lparam) {
-		return 1
-	}
-	h := getCurrentWinHost()
-	if h != nil && (hwnd == h.popupHwnd || hwnd == h.trayHwnd) {
-		return 1
-	}
-	var cls [64]uint16
-	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&cls[0])), uintptr(len(cls)))
-	if n > 0 {
-		name := syscall.UTF16ToString(cls[:n])
-		if name == winHostClassPopup || name == winHostClassTray {
-			return 1
-		}
-		if name == "SDL_app" {
-			winHostFoundMain.Store(hwnd)
-			return 0
-		}
-	}
-	return 1
-}
-
-// bringMainWindowToFrontWin32 restores & focuses the SDL main window directly
-// during WM_LBUTTONUP (while Windows grants foreground rights to our click).
-func bringMainWindowToFrontWin32() {
-	pid := windows.GetCurrentProcessId()
-	_, _, _ = procAllowSetForegroundWin.Call(uintptr(pid))
-	winHostFoundMain.Store(0)
-	_, _, _ = procEnumWindows.Call(winHostEnumCB, uintptr(pid))
-	mainHwnd := winHostFoundMain.Load()
-	if mainHwnd == 0 {
-		return
-	}
-	if vis, _, _ := procIsWindowVisible.Call(mainHwnd); vis != 0 {
-		if iconic, _, _ := procIsIconic.Call(mainHwnd); iconic != 0 {
-			_, _, _ = procShowWindow.Call(mainHwnd, winSWRestore)
-		}
-		_, _, _ = procSetForegroundWindow.Call(mainHwnd)
-	}
+// Both the main window and detached conversations use the SDL_app
+// class. Preserve the click's foreground grant here, then let the SDL
+// thread restore the actual target after checking ownership and lock state.
+func allowSDLForeground() {
+	_, _, _ = procAllowSetForegroundWin.Call(uintptr(windows.GetCurrentProcessId()))
 }
 
 func winPopupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
@@ -766,7 +725,7 @@ func winPopupWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		clickedID := h.activeID
 		h.hidePopupWindow(hwnd)
 		if !inClose && clickedID != "" {
-			bringMainWindowToFrontWin32()
+			allowSDLForeground()
 			desktopOS.queueNotificationClick(clickedID)
 			wakeUI()
 		}

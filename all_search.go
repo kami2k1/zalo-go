@@ -1000,6 +1000,22 @@ func jumpAccountMatches(n *network) bool {
 func messageJumpGuard(d *deskSheet, i int, id model.ID) func() bool {
 	owner, view, store := online, groups, groups.store
 	child, archive, client := childChatContext, owner.archive, owner.c
+	if d == sheet && client != nil && owner.wg != nil {
+		// Only supersede another message lookup. Sending, recording and
+		// unrelated sheet actions retain their own cancellation and result.
+		if d.jumpRead && d.pending != nil && !d.write {
+			if d.cancel != nil {
+				d.cancel()
+			}
+			d.pending, d.cancel = nil, nil
+		}
+		if d.pending == nil {
+			d.jumpRead = true
+			if child != nil {
+				child.search.cancelJump()
+			}
+		}
+	}
 	slot, seq, joined := selected, owner.sequence, owner.membership.generation(id)
 	return func() bool {
 		if sheet != d {

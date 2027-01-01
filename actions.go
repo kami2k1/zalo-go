@@ -234,6 +234,7 @@ const (
 )
 
 type menuItemStyle struct {
+	person             *personChoice
 	sepBefore          bool
 	danger             bool
 	disabled           bool
@@ -1954,7 +1955,9 @@ func drawMenuLevel(lv *menuLevel, isRoot bool) {
 			}
 		}
 		if vm.hasIcon {
-			if it.icon != "" {
+			if who := st.person; who != nil {
+				drawMemberAvatar(-1, who.id.String(), who.name, who.avatar, curX, cy-pcMenuIconSz/2, pcMenuIconSz)
+			} else if it.icon != "" {
 				icInk := ink
 				if st.iconColor != 0 && !st.disabled {
 					icInk = st.iconColor
@@ -4107,7 +4110,7 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int, mainImage bool) {
 	sampleMode := origin != nil && origin.sample >= 0
 
 	var b menuBuilder
-	// Group 1: Copy, Forward, Download, OCR
+	// Group 1: Copy, optional selected text and OCR, Forward, Download
 	if !entry.isVideo() {
 		if blockShare {
 			b.addDisabled("Copy_24_Line", "Copy", nil)
@@ -4118,6 +4121,9 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int, mainImage bool) {
 				}
 			})
 		}
+	}
+	if mainImage && !entry.isVideo() {
+		origin.addOCRMenu(&b, x, y, entry)
 	}
 	if !sampleMode {
 		canFwd := !blockShare && (local != nil || online != nil) && canForwardMessage(m, blockShare, now)
@@ -4146,20 +4152,6 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int, mainImage bool) {
 			b.addDisabled("Download_24_Line", "Lưu về máy", nil)
 		}
 	}
-	// PC emits an OCR action only for the main image. A rail item or
-	// the footer menu must not run recognition on the current slide.
-	if mainImage && !entry.isVideo() {
-		if blockShare || origin == nil || origin.failed || origin.lastPixels == nil || origin.ocr != nil {
-			b.addDisabled("ScanText_24_Line", "Trích xuất văn bản", nil)
-		} else {
-			b.add("ScanText_24_Line", "Trích xuất văn bản", func() {
-				if origin != nil && origin == viewer && (sampleMode || origin.entry.sameSelection(entry)) {
-					origin.runOCR()
-				}
-			})
-		}
-	}
-
 	// Group 2: Jump to original message, Show in Folder
 	dlPath := viewerDownloadedPath(entry)
 	canJump := !sampleMode && m.ID != "" && groups != nil && slot >= 0 && slot < len(groups.rows)
@@ -4205,7 +4197,6 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int, mainImage bool) {
 						if online != nil {
 							online.submit(op)
 						}
-						closePhoto()
 					})
 				})
 			}
@@ -4221,7 +4212,8 @@ func showActionForPhotoViewItem(entry photoEntry, x, y int, mainImage bool) {
 				})
 			} else if online != nil {
 				b.addDanger("Trash_24_Line", messageDeleteLabel(row.ID), func() {
-					confirmMessageDelete(row, rowName, m, closePhoto)
+					// Wait for the confirmed store event. A rejected delete must keep the current slide.
+					confirmMessageDelete(row, rowName, m, nil)
 				})
 			}
 		}

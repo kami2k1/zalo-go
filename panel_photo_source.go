@@ -86,10 +86,21 @@ func (s *panelPhotoSource) neighbors(current photoEntry) ([]photoEntry, int) {
 		s.entries, _ = collectPhotoEntries(page, photoEntry{})
 		s.entries, _, s.expires, _ = checkRailChildren(s.entries, -1, groups.store, slot)
 	}
+	promoted := -1
 	for i, e := range s.entries {
 		if current.sameSelection(e) {
 			return s.entries, i
 		}
+		if current.itemIndex == e.itemIndex && (current.itemID == "" || current.itemID == e.itemID) && samePromotedPhoto(current.message, e.message) {
+			if promoted != -1 {
+				promoted = -2
+			} else {
+				promoted = i
+			}
+		}
+	}
+	if promoted >= 0 {
+		return s.entries, promoted
 	}
 	return nil, -1
 }

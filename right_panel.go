@@ -85,14 +85,10 @@ type rpMembersResult struct {
 }
 
 type rpMediaResult struct {
-	threadID     model.ID
-	tab          int
-	dateFilter   int
-	appendPage   bool
-	items        []inbox.Message
-	hasMore      bool
-	nextServerID model.ID
-	note         string
+	threadID   model.ID
+	query      libraryQuery
+	appendPage bool
+	page       libraryPage
 }
 
 type rpBoardResult struct {
@@ -172,17 +168,17 @@ type rpMediaState struct {
 	loading      bool
 	items        []inbox.Message
 	hasMore      bool
-	after        inbox.Message
-	serverCursor model.ID
+	cursor       libraryCursor
 	senderFilter string
+	senderUID    model.ID
 	dateFilter   int
 	typeFilter   int
-	senders      []string
+	senders      []personChoice
 	note         string
 	multiSelect  bool
 	picked       map[string]bool
 	loadedTab    int
-	loadedDate   int
+	loadedQuery  libraryQuery
 	loadedThread model.ID
 }
 
@@ -502,7 +498,7 @@ func openRightPanelMediaTab(tab int) {
 	}
 	// "Xem tất cả" starts an unfiltered view, even after returning
 	// from a different category via the header's back button.
-	rightPanel.media.senderFilter = ""
+	rightPanel.media.senderFilter, rightPanel.media.senderUID = "", ""
 	rightPanel.media.dateFilter = libraryDateAll
 	rightPanel.media.typeFilter = 0
 	rightPanel.media.tab = tab
@@ -1041,23 +1037,19 @@ func rightPanelPoll() bool {
 		select {
 		case res := <-rp.mediaCh:
 			rp.stopMediaLoad()
-			if res.threadID == rp.threadID && res.tab == rp.media.tab && res.dateFilter == rp.media.dateFilter {
+			if res.threadID == rp.threadID && res.query == rp.mediaQuery() {
 				rp.media.loaded = true
-				rp.media.loadedTab = res.tab
+				rp.media.loadedTab = res.query.tab
 				rp.media.loadedThread = res.threadID
-				rp.media.loadedDate = res.dateFilter
+				rp.media.loadedQuery = res.query
 				if res.appendPage {
-					rp.media.items = mergeLibraryItems(rp.media.items, res.items)
+					rp.media.items = mergeLibraryItems(rp.media.items, res.page.items)
 				} else {
-					rp.media.items = res.items
+					rp.media.items = res.page.items
 				}
-				rp.media.hasMore = res.hasMore
-				rp.media.serverCursor = res.nextServerID
-				if len(res.items) > 0 {
-					last := res.items[len(res.items)-1]
-					rp.media.after = inbox.Message{ID: last.ID, At: last.At}
-				}
-				rp.media.note = res.note
+				rp.media.cursor = res.page.next
+				rp.media.hasMore = res.page.next.more()
+				rp.media.note = res.page.note
 				rp.collectMediaSenders()
 				changed = true
 			}
@@ -1232,7 +1224,7 @@ func (rp *rightPanelState) ensureScreenLoaded(s rightPanelScreen) {
 			rp.loadMembersAsync(slot, row)
 		}
 	case rpMedia:
-		if !rp.media.loaded || rp.media.loadedTab != rp.media.tab || rp.media.loadedThread != row.ID || rp.media.loadedDate != rp.media.dateFilter {
+		if !rp.media.loaded || rp.media.loadedTab != rp.media.tab || rp.media.loadedThread != row.ID || mediaHasWorker() && rp.media.loadedQuery != rp.mediaQuery() {
 			rp.loadMediaAsync(slot, row, false)
 		}
 	case rpBoard:
@@ -1555,24 +1547,36 @@ func (rp *rightPanelState) stopBoardLoad() {
 	rp.board.loading = false
 }
 
+func mediaHasWorker() bool {
+	return online != nil && online.wg != nil && (online.archive != nil || online.c != nil)
+}
+
+func (rp *rightPanelState) mediaFilterChanged() {
+	rp.setScrollOffset(0)
+	rp.media.multiSelect = false
+	rp.media.picked = nil
+	if mediaHasWorker() && rp.current() == rpMedia {
+		rp.ensureScreenLoaded(rpMedia)
+	}
+}
+
 func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bool) {
 	tab := rp.media.tab
 	if tab < libraryTabMedia || tab > libraryTabLink {
 		tab = libraryTabMedia
 		rp.media.tab = tab
 	}
-	dateFilter := rp.media.dateFilter
-	// loaded* describes the key of the pending request as well. Repaints
-	// must keep polling its existing channel instead of replacing the worker.
-	if rp.media.loading && rp.media.loadedThread == row.ID && rp.media.loadedTab == tab && rp.media.loadedDate == dateFilter {
+	query := rp.mediaQuery()
+	same := rp.media.loadedThread == row.ID && rp.media.loadedQuery == query
+	if rp.media.loading && same {
 		return
 	}
+	appendPage = appendPage && same
 	rp.stopMediaLoad()
-	rp.media.loadedTab, rp.media.loadedThread, rp.media.loadedDate = tab, row.ID, dateFilter
+	rp.media.loadedTab, rp.media.loadedThread, rp.media.loadedQuery = tab, row.ID, query
 	if !appendPage {
 		rp.media.loaded = false
-		rp.media.after = inbox.Message{}
-		rp.media.serverCursor = ""
+		rp.media.cursor = libraryCursor{}
 		rp.media.items = nil
 		rp.media.hasMore = false
 	}
@@ -1582,7 +1586,6 @@ func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bo
 		rp.media.loading = false
 		rp.media.loadedTab = tab
 		rp.media.loadedThread = row.ID
-		rp.media.loadedDate = rp.media.dateFilter
 		rp.media.items = items
 		rp.media.hasMore = false
 		rp.media.note = ""
@@ -1610,15 +1613,11 @@ func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bo
 	rp.media.loading = true
 	tid := row.ID
 	direct := row.Direct
-	after := rp.media.after
-	cursor := rp.media.serverCursor
+	cursor := rp.media.cursor
 	var initial []inbox.Message
-	if !appendPage && groups != nil {
-		for _, m := range groups.page {
-			if libraryTabForKind(libraryKind(m)) == tab {
-				initial = append(initial, m)
-			}
-		}
+	if groups != nil {
+		// Later pages still need live removals while disk catches up.
+		initial = slices.Clone(groups.page)
 	}
 	c := online.c
 	a := online.archive
@@ -1628,34 +1627,27 @@ func (rp *rightPanelState) loadMediaAsync(slot int, row inbox.Row, appendPage bo
 	rp.mediaCancel = cancel
 	online.wg.Go(func() {
 		defer cancel()
-		items, more, nextID, note := loadMediaStorePage(ctx, c, a, tid, direct, tab, after, cursor, initial)
-		ch <- rpMediaResult{
-			threadID:     tid,
-			tab:          tab,
-			dateFilter:   dateFilter,
-			appendPage:   appendPage,
-			items:        items,
-			hasMore:      more,
-			nextServerID: nextID,
-			note:         note,
+		if !appendPage && query.needle != "" {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(180 * time.Millisecond):
+			}
 		}
+		page, err := readLibraryPage(ctx, c, a, tid, direct, query, cursor, initial, libraryLocalLimit(query.tab, 60))
+		if ctx.Err() == context.Canceled {
+			return
+		}
+		if err != nil {
+			page = libraryPage{next: libraryCursor{localDone: true, serverDone: true}, note: "Chưa tải được kho lưu trữ"}
+		}
+		ch <- rpMediaResult{threadID: tid, query: query, appendPage: appendPage, page: page}
 		wakeUI()
 	})
 }
 
 func (rp *rightPanelState) collectMediaSenders() {
-	seen := map[string]bool{}
-	var names []string
-	for _, m := range rp.media.items {
-		s := strings.TrimSpace(m.Sender)
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		names = append(names, s)
-	}
-	sort.Strings(names)
-	rp.media.senders = names
+	rp.media.senders = mediaSenderChoices(rp.threadID, rp.slot, mediaSenderCandidates(rp.media.items, rp.media.senders, rp.media.senderUID), rp)
 }
 
 func (rp *rightPanelState) loadBoardAsync(slot int, row inbox.Row, tab int, appendPage bool) {
@@ -2337,9 +2329,10 @@ func rpDownloadMediaItem(m inbox.Message) {
 		return
 	}
 	thread := rightPanel.threadID
+	dest := activeDownloadTarget()
 	rightPanel.runAsyncAction("dl", 0, func(ctx context.Context, _ *zalo.Client) (string, func(), error) {
 		ctx = withSavedPhotoMessage(ctx, thread, m)
-		dir, err := safeDownloadDir()
+		dir, err := dest.forSave()
 		if err != nil {
 			return "", nil, err
 		}
@@ -3735,27 +3728,12 @@ func (rp *rightPanelState) pickedMediaItems() []inbox.Message {
 }
 
 func (rp *rightPanelState) filteredMediaItems() []inbox.Message {
-	lib := &chatLibrary{
-		tab:          rp.media.tab,
-		senderFilter: rp.media.senderFilter,
-		dateFilter:   rp.media.dateFilter,
-		typeFilter:   rp.media.typeFilter,
-	}
-	needle := searchFold(strings.TrimSpace(rp.search.query))
-	now := time.Now()
+	query, now := rp.mediaQuery(), time.Now()
 	out := make([]inbox.Message, 0, len(rp.media.items))
 	for _, m := range rp.media.items {
-		if !lib.matchesFilters(m, now) {
-			continue
+		if query.matches(m, now) {
+			out = append(out, m)
 		}
-		if needle != "" {
-			c := m.Card()
-			hay := searchFold(m.Text + " " + m.Sender + " " + c.FileName + " " + c.Title + " " + c.URL + " " + c.Domain)
-			if !strings.Contains(hay, needle) {
-				continue
-			}
-		}
-		out = append(out, m)
 	}
 	return out
 }
@@ -3819,21 +3797,7 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 	if rp.media.senderFilter != "" {
 		senderLbl = rp.media.senderFilter
 	}
-	drawFilterPill(senderLbl, rp.media.senderFilter != "", func(mx, my int) {
-		var items []menuEntry
-		items = append(items, menuEntry{"User_24_Line", "Tất cả người gửi", func() {
-			rp.media.senderFilter = ""
-			rp.setScrollOffset(0)
-		}})
-		for _, nm := range rp.media.senders {
-			who := nm
-			items = append(items, menuEntry{"User_24_Line", who, func() {
-				rp.media.senderFilter = who
-				rp.setScrollOffset(0)
-			}})
-		}
-		popupAt(mx, my, items...)
-	})
+	drawFilterPill(senderLbl, rp.media.senderFilter != "", rp.openMediaSenderChooser)
 
 	dateLabels := []string{"Ngày gửi", "Hôm nay", "7 ngày qua", "30 ngày qua"}
 	dateLbl := dateLabels[max(0, min(len(dateLabels)-1, rp.media.dateFilter))]
@@ -3843,8 +3807,7 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 			v := idx
 			items = append(items, menuEntry{"outline-clock", opt, func() {
 				rp.media.dateFilter = v
-				rp.setScrollOffset(0)
-				rp.loadMediaAsync(slot, row, false)
+				rp.mediaFilterChanged()
 			}})
 		}
 		popupAt(mx, my, items...)
@@ -3866,7 +3829,7 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 				v := opt
 				items = append(items, menuEntry{"icon-outline-file", lib.typeFilterLabel(v), func() {
 					rp.media.typeFilter = v
-					rp.setScrollOffset(0)
+					rp.mediaFilterChanged()
 				}})
 			}
 			popupAt(mx, my, items...)
@@ -3950,15 +3913,15 @@ func (rp *rightPanelState) drawMedia(x, y, w, h, slot int, row inbox.Row) {
 			}
 		}
 
-		if rp.media.hasMore {
-			if rp.media.loading {
-				rpCenter(x+w/2, curY+20, pcFontFootnote, "Đang tải thêm…", p.sub, 0)
-				curY += 40
-			} else {
-				curY = rp.drawFullWidthNeutralBtn(x, curY, w, bodyY, bodyH, "Tải thêm", func(int, int) {
-					rp.loadMediaAsync(slot, row, true)
-				})
-			}
+	}
+	if rp.media.hasMore {
+		if rp.media.loading {
+			rpCenter(x+w/2, curY+20, pcFontFootnote, "Đang tải thêm…", p.sub, 0)
+			curY += 40
+		} else {
+			curY = rp.drawFullWidthNeutralBtn(x, curY, w, bodyY, bodyH, "Tải thêm", func(int, int) {
+				rp.loadMediaAsync(slot, row, true)
+			})
 		}
 	}
 
@@ -4414,8 +4377,8 @@ func (rp *rightPanelState) drawBoardCard(x, y, w, clipY, clipH, slot int, row in
 		x: cx, y: y, w: cw, h: cardH,
 		hoverID: hid, cursor: true,
 		onClick: func(int, int) {
-				if t.Kind == topicKindMessage && t.hasMessageTarget() {
-					t.jumpToOriginal(slot, row.ID)
+			if t.Kind == topicKindMessage && t.hasMessageTarget() {
+				t.jumpToOriginal(slot, row.ID)
 				return
 			}
 			if t.Kind == topicKindPoll {

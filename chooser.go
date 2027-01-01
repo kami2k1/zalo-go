@@ -18,6 +18,7 @@ import (
 type listChooser struct {
 	order, matches             []int
 	label                      func(int) string
+	person                     func(int) *personChoice
 	choose                     func(int)
 	icon, hint, query, preedit string
 	x, y, start                int
@@ -61,7 +62,11 @@ func (c *listChooser) showWithHover(mouseX, mouseY int, preserveMouse bool) {
 	b.addDisabled("outline-search", label, nil)
 	for _, slot := range c.matches[c.start:end] {
 		s := slot
-		b.add(c.icon, c.label(s), func() { c.choose(s) })
+		var style menuItemStyle
+		if c.person != nil {
+			style.person = c.person(s)
+		}
+		b.push(c.icon, c.label(s), func() { c.choose(s) }, style)
 	}
 	if len(c.matches) == 0 {
 		// Empty-result placeholder row is strictly non-clickable/disabled (P-05).

@@ -966,12 +966,9 @@ func (m *desktopManager) shutdown() {
 func (m *desktopManager) loadPrefs(a *archive) error {
 	p := defaultDesktopPrefs()
 	if a != nil {
-		var stored desktopPrefs
-		if err := a.readSetting(desktopPrefsKey, &stored); err != nil {
+		// A missing row leaves defaults intact. A stored all-false value is valid.
+		if err := a.readSetting(desktopPrefsKey, &p); err != nil {
 			return err
-		}
-		if stored != (desktopPrefs{}) {
-			p = stored
 		}
 	}
 	m.mu.Lock()
@@ -1237,7 +1234,7 @@ func (m *desktopManager) syncUnreadBadge(now time.Time) bool {
 			w.SetTitle(title)
 			changed = true
 		}
-		if locked || unread == 0 || focused {
+		if locked || noFlash || unread == 0 || focused {
 			if flashing {
 				w.Flash(0)
 				m.mu.Lock()
@@ -1279,13 +1276,52 @@ func desktopHandleClose() bool {
 	return desktopOS.handleCloseRequest()
 }
 
+// Start can complete before Explorer accepts the icon. Other backends
+// with synchronous registration continue to use trayActive alone.
+func (m *desktopManager) trayReadyLocked() bool {
+	if !m.trayActive {
+		return false
+	}
+	if t, ok := m.tray.(interface{ Ready() bool }); ok {
+		return t.Ready()
+	}
+	return true
+}
+
+// Called on the SDL thread after the shell reports losing a registered
+// icon. Keep a taskbar entry without activating a background conversation.
+func (m *desktopManager) recoverLostTray() bool {
+	m.mu.Lock()
+	if !m.hiddenToTray || m.quitting || m.trayReadyLocked() {
+		m.mu.Unlock()
+		return false
+	}
+	m.hiddenToTray = false
+	w := m.window
+	m.mu.Unlock()
+	if w != nil {
+		w.Show()
+		w.Minimize()
+	}
+	return true
+}
+
 func (m *desktopManager) hideToTray() {
 	m.mu.Lock()
 	w := m.window
-	m.hiddenToTray = true
+	ready := m.trayReadyLocked()
+	wasHidden := m.hiddenToTray
+	m.hiddenToTray = ready
 	m.mu.Unlock()
 	if w != nil {
-		w.Hide()
+		if ready {
+			w.Hide()
+		} else {
+			if wasHidden {
+				w.Show()
+			}
+			w.Minimize()
+		}
 	}
 	if online != nil {
 		online.onPresenceBackground(m.now())
@@ -1836,12 +1872,68 @@ func (m *desktopManager) queueNotificationClick(notiID string) {
 	wakeUI()
 }
 
-func highlightNotifMessage(msgID string) {
-	if msgID == "" || groups == nil {
-		return
+// A notification can take over a prior message lookup in this window.
+// Leave unrelated dialogs and pending writes intact.
+func prepareNotificationJump() bool {
+	if sheet == nil {
+		return true
 	}
-	groups.highlightID = msgID
-	groups.highlightUntil = time.Now().Add(2 * time.Second)
+	if !sheet.jumpRead || sheet.write || sheet.pending == nil {
+		return false
+	}
+	dismissSheet()
+	return true
+}
+
+// A notification carries the exact server message ID. A global/client
+// alias must never redirect a click to another row of the conversation.
+func (m *desktopManager) openNotificationTarget(id model.ID, mid string, raiseMain bool) bool {
+	slot := slotByThreadID(id)
+	if !jumpTargetAvailable(slot, id) || slot >= len(people) || !jumpAccountMatches(online) ||
+		screenLock.open() || online != nil && online.closed.Load() {
+		return false
+	}
+	// A chat may have been hidden since the notification was delivered.
+	if !chatAccess(id) {
+		return false
+	}
+	if pc := findPopoutChatByThreadID(id); pc != nil {
+		if !pc.sameSession() {
+			return false
+		}
+		pc.slot = slot
+		if !pc.canDisplay() {
+			return false
+		}
+		pc.sub.raise()
+		if mid != "" {
+			withChildChatContext(pc, func() {
+				if prepareNotificationJump() {
+					pc.jumpToExactMessage(slot, id, mid, true)
+				}
+			})
+		}
+		return true
+	}
+	if raiseMain {
+		m.showFromTray()
+	}
+	if !prepareNotificationJump() {
+		return true
+	}
+	switchMainNavTabByName("messages")
+	compactShowChat = isCompactLayout(W)
+	// Reselecting the same row discards its RAM-only history and anchor.
+	if selected != slot || mid == "" {
+		focusConversation(slot)
+	}
+	if selected != slot || !jumpTargetAvailable(slot, id) || !chatAccess(id) {
+		return false
+	}
+	if mid != "" {
+		jumpSearchResult(slot, id, mid)
+	}
+	return true
 }
 
 func (m *desktopManager) handleNotificationClick(notiID string) bool {
@@ -1857,8 +1949,8 @@ func (m *desktopManager) handleNotificationClick(notiID string) bool {
 	if !ok {
 		return false
 	}
-	m.showFromTray()
 	if screenLock.open() {
+		m.showFromTray()
 		// Defer navigation strictly in memory until App Lock is unlocked.
 		m.mu.Lock()
 		m.pendingNotifThread = rec.threadID
@@ -1866,11 +1958,7 @@ func (m *desktopManager) handleNotificationClick(notiID string) bool {
 		m.mu.Unlock()
 		return true
 	}
-	if !openConversationByID(rec.threadID) {
-		return false
-	}
-	highlightNotifMessage(rec.msgID)
-	return true
+	return m.openNotificationTarget(rec.threadID, rec.msgID, true)
 }
 
 func focusConversationByID(id model.ID) bool {
@@ -1912,10 +2000,7 @@ func (m *desktopManager) flushAfterUnlock() bool {
 	m.mu.Unlock()
 	changed := false
 	if target != "" {
-		if openConversationByID(target) {
-			highlightNotifMessage(msgID)
-			changed = true
-		}
+		changed = m.openNotificationTarget(target, msgID, false)
 	}
 	if m.flushProtocolURIs() {
 		changed = true
@@ -1928,9 +2013,13 @@ func (m *desktopManager) tick(now time.Time) bool {
 	m.mu.Lock()
 	active := m.active
 	hasQueuedURIs := len(m.pendingURIs) > 0
+	hidden := m.hiddenToTray
 	m.mu.Unlock()
 	if !active && !hasQueuedURIs {
 		return changed
+	}
+	if hidden && m.recoverLostTray() {
+		changed = true
 	}
 drainActions:
 	for range 16 {

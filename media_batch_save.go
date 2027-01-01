@@ -20,8 +20,9 @@ import (
 // runByMultiMsg opens the native directory chooser once for the batch.
 // No transfer should hold up logout while a user is still deciding.
 var pickMediaSaveDirectory = func(done func(string, error)) {
+	initial, owner := activeDownloadTarget().path, mediaSaveDialogOwner()
 	go func() {
-		dir, err := chooseFolder()
+		dir, err := chooseFolderAt(initial, owner)
 		runOnSDLThread(func() { done(dir, err) })
 	}()
 }

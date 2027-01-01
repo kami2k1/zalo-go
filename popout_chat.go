@@ -1182,7 +1182,7 @@ func withChildChatContext(pc *popoutChatWindow, fn func()) {
 
 	defer func() {
 		// Write back pc's updated state.
-		if pc.search.jump != nil && (!searchInChat || findText != pc.search.text) {
+		if req := pc.search.jump; req != nil && !req.notification && (!searchInChat || findText != pc.search.text) {
 			pc.search.cancelJump()
 		}
 		pc.search.open, pc.search.restoreInfo = searchInChat, wasInfoOpenBeforeSearch
@@ -2702,6 +2702,7 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 			outboxCnt := countOutboxForThread(pc.threadID)
 			localChanged := local != nil && pc.lastLocalRev != popoutLocalReloadRev
 			if row.Received != pc.tl.lastReceived || row.RecallVersion != pc.tl.lastRecall || outboxCnt != pc.tl.lastOutboxLen || localChanged {
+				received := row.Received > pc.tl.lastReceived
 				pc.tl.lastReceived = row.Received
 				pc.tl.lastRecall = row.RecallVersion
 				pc.tl.lastOutboxLen = outboxCnt
@@ -2711,12 +2712,14 @@ func tickPopoutChatWindows(now time.Time, mainDirty *bool) {
 						local.loadPage()
 					})
 				} else if groups.store != nil {
+					if !pc.atLatest() {
+						withChildChatContext(pc, func() {
+							groups.refreshScrolledWindow(row, received, true)
+						})
+					}
 					if pc.atLatest() {
 						pc.readLatestWindow()
 						pc.tl.incomingAtBottom = row.Incoming
-					} else {
-						groups.store.ApplyChanges(pc.slot, pc.tl.page)
-						groups.store.ApplyChanges(pc.slot, pc.tl.history)
 					}
 				}
 				pc.sub.dirty = true

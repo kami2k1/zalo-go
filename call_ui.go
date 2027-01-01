@@ -835,9 +835,16 @@ func (a *callState) muteMic() {
 	if a == nil || a.bridge == nil {
 		return
 	}
-	next := !a.bridge.muted.Load()
-	a.bridge.muted.Store(next)
 	a.mu.Lock()
+	next := !a.bridge.muted.Load()
+	if a.phase == callEnded || a.released.Load() || !next && a.mediaHeldLocked() {
+		a.mu.Unlock()
+		return
+	}
+	a.bridge.muted.Store(next)
+	if a.mediaHeldLocked() && next {
+		a.preHoldMuted = true
+	}
 	if p := a.findParticipantLocked(a.selfID); p != nil {
 		p.MicMuted = next
 	}
@@ -847,64 +854,76 @@ func (a *callState) muteMic() {
 	a.markDirty()
 }
 
+func (a *callState) mediaHeldLocked() bool {
+	return a.localHold || a.remoteHold || a.phase == callHeld
+}
+
+func (a *callState) canEnableCameraLocked(version uint64) bool {
+	return a.cameraOffVersion == version && !a.mediaHeldLocked() && a.phase != callEnded &&
+		!a.released.Load() && !a.screenSharing && (a.screenChange == nil || !a.screenChange.enable)
+}
+
+// A newer OFF wins over any prior camera snapshot, including a delayed
+// unhold, video upgrade, or the end of a screen capture.
+func (a *callState) rememberCameraOffLocked() {
+	a.cameraOffVersion++
+	if a.mediaHeldLocked() {
+		a.preHoldPaused = true
+	}
+	a.bridge.screenMu.Lock()
+	a.bridge.preScreenCamPaused = true
+	a.bridge.paused.Store(true)
+	a.bridge.screenMu.Unlock()
+}
+
 func (a *callState) pauseCamera() {
 	if a == nil || a.bridge == nil {
 		return
 	}
 	a.mu.Lock()
-	isVideo := a.video
-	sharing := a.screenSharing
 	starting := a.screenChange != nil && a.screenChange.enable
-	a.mu.Unlock()
-	if !isVideo {
+	desiredPaused := starting || !a.bridge.paused.Load()
+	if !a.video || a.phase == callEnded || a.released.Load() || !desiredPaused && a.mediaHeldLocked() {
+		a.mu.Unlock()
 		return
 	}
+	sharing, version := a.screenSharing, a.cameraOffVersion
+	if desiredPaused {
+		a.rememberCameraOffLocked()
+	}
+	a.mu.Unlock()
 	if starting {
 		a.stopSharingKeepCameraOff()
-		a.bridge.paused.Store(true)
-		a.reconcileVideoGate()
-		a.bridge.setCameraPaused(true)
-		a.sendLocalMediaState()
-		a.markDirty()
-		return
 	}
 	// If screen sharing is active and user explicitly turns camera ON, stop
 	// screen share first so camera and screen capture never collide on b.videoOut.
-	if sharing && a.bridge.paused.Load() {
-		_ = a.changeScreenShare(false, false, true)
-		if !a.bridge.paused.Load() {
-			a.markDirty()
+	if sharing && !desiredPaused {
+		if err := a.changeScreenShare(false, false, true); err != nil {
 			return
 		}
 	}
 	// Close the sender gate before stopping the device. Terminating capture
 	// can take time and its output queue may still contain encoded frames.
-	a.mu.Lock()
-	desiredPaused := !a.bridge.paused.Load()
-	// Publish OFF before any blocking device or session operation, so a
-	// concurrently completing session cannot restore an older ON snapshot.
-	a.bridge.paused.Store(desiredPaused)
-	sharing = a.screenSharing
-	a.mu.Unlock()
-	if desiredPaused && !sharing {
+	if desiredPaused {
 		a.reconcileVideoGate()
+		a.bridge.setCameraPaused(true)
 	}
-	a.bridge.setCameraPaused(desiredPaused)
-	paused := a.bridge.paused.Load()
 	a.mu.Lock()
+	if !desiredPaused {
+		if !a.canEnableCameraLocked(version) {
+			a.mu.Unlock()
+			return
+		}
+		a.bridge.setCameraPaused(false)
+	}
+	paused := a.bridge.paused.Load()
 	if p := a.findParticipantLocked(a.selfID); p != nil {
 		p.CamOff = paused
 	}
 	if paused && a.warning != "" && strings.Contains(strings.ToLower(a.warning), "camera") {
 		a.warning = ""
 	}
-	sharing = a.screenSharing
 	a.mu.Unlock()
-	if sharing {
-		a.bridge.screenMu.Lock()
-		a.bridge.preScreenCamPaused = paused
-		a.bridge.screenMu.Unlock()
-	}
 	if paused && onSDLThread() {
 		callSelfPipImg = nil
 		callSelfPipGen = 0
@@ -1399,6 +1418,7 @@ func (a *callState) controls() []callControl {
 	sharing := a.screenSharing
 	changing := a.screenChange
 	connected := a.phase == callConnected
+	held := a.mediaHeldLocked()
 	splitOn := a.splitScreen
 	spotOn := a.spotlightMode
 	a.mu.Unlock()
@@ -1436,7 +1456,7 @@ func (a *callState) controls() []callControl {
 		icon:     "videocall_video_on",
 		label:    "Tắt camera",
 		tooltip:  "Tắt camera",
-		disabled: !video && !isGroup,
+		disabled: !video && !isGroup || held && (!video || camPaused),
 		action: func() {
 			if video {
 				a.pauseCamera()
@@ -1445,7 +1465,7 @@ func (a *callState) controls() []callControl {
 			}
 		},
 	}
-	if cam.disabled {
+	if !video && !isGroup {
 		cam.tooltip = "Camera chỉ dành cho cuộc gọi video"
 		cam.label = cam.tooltip
 	} else if !video || camPaused {
@@ -1466,11 +1486,12 @@ func (a *callState) controls() []callControl {
 	out = append(out, endBtn)
 
 	mic := callControl{
-		id:      "mic",
-		icon:    "Mic_24_Filled",
-		label:   "Tắt tiếng",
-		tooltip: "Tắt tiếng",
-		action:  a.muteMic,
+		disabled: held && muted,
+		id:       "mic",
+		icon:     "Mic_24_Filled",
+		label:    "Tắt tiếng",
+		tooltip:  "Tắt tiếng",
+		action:   a.muteMic,
 	}
 	if muted {
 		mic.off = true
@@ -1535,6 +1556,7 @@ func (a *callState) barLayout(x, y, w, h int) callBarLayout {
 	sharing := a.screenSharing
 	changing := a.screenChange
 	connected := a.phase == callConnected
+	held := a.mediaHeldLocked()
 	splitOn := a.splitScreen
 	spotOn := a.spotlightMode
 	a.mu.Unlock()
@@ -1585,17 +1607,17 @@ func (a *callState) barLayout(x, y, w, h int) callBarLayout {
 	}
 
 	// Center Zone (240px): [Camera 40x40 + ^ 37x37] [EndCall 40x40 #EF4E49] [Mic 40x40 + ^ 37x37].
-	camDisabled := !video && !isGroup
+	camDisabled := !video && !isGroup || held && (!video || camPaused)
 	camTip := "Tắt camera"
 	camOff := !video || camPaused
-	if camDisabled {
+	if !video && !isGroup {
 		camTip = "Camera chỉ dành cho cuộc gọi video"
 		camOff = false
 	} else if camOff {
 		camTip = "Bật camera"
 	}
 	camMenuTip := "Cài đặt camera"
-	if camDisabled {
+	if !video && !isGroup {
 		camMenuTip = "Camera chỉ dành cho cuộc gọi video"
 	}
 	layout.buttons = append(layout.buttons,
@@ -1651,14 +1673,15 @@ func (a *callState) barLayout(x, y, w, h int) callBarLayout {
 	}
 	layout.buttons = append(layout.buttons,
 		callBarBtn{
-			id:      "mic",
-			rect:    rr(int(layout.micCapsule.X), barY+5, 40, 40),
-			cx:      int(layout.micCapsule.X) + 20,
-			cy:      cy,
-			icon:    "Mic_24_Filled",
-			tooltip: micTip,
-			off:     muted,
-			action:  a.muteMic,
+			id:       "mic",
+			disabled: held && muted,
+			rect:     rr(int(layout.micCapsule.X), barY+5, 40, 40),
+			cx:       int(layout.micCapsule.X) + 20,
+			cy:       cy,
+			icon:     "Mic_24_Filled",
+			tooltip:  micTip,
+			off:      muted,
+			action:   a.muteMic,
 		},
 		callBarBtn{
 			id:      "mic_menu",
@@ -3436,9 +3459,10 @@ func (a *callState) draw() {
 		boxAlpha(rx, ry, rw, rh, 19, white, 20)
 		strokeBoxAlpha(rx, ry, rw, rh, 19, white, borderA)
 	}
-	camDisabled := !video && !isGroup
+	held := phase == callHeld || localHold || remoteHold
+	camDisabled := !video && !isGroup || held && (!video || a.bridge != nil && a.bridge.paused.Load())
 	drawCapsule(bl.camCapsule, camDisabled)
-	drawCapsule(bl.micCapsule, false)
+	drawCapsule(bl.micCapsule, held && muted)
 
 	// Render every control icon in Left / Center / Right zones.
 	for _, b := range bl.buttons {

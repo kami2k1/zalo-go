@@ -2,6 +2,10 @@
 
 **Bản mặc định trên Windows** chạy qua `dist/ZaloGo.cmd` hoặc `dist/windows/ZaloGo.exe`. Xem mã bản dựng và SHA-256 trong `dist/build.json`. Tệp `dist/ZaloGo.exe` ở thư mục trên là bản cũ. Các thay đổi nằm ở cả `zalo-go` và core `zalo-api`. Chưa có bằng chứng cho thấy quá trình làm sạch JS gây ra những lỗi này.
 
+## Chuyển nguồn hình khi gọi
+
+Khi dừng chia sẻ, ứng dụng đọc lại trạng thái camera hiện tại. Nếu người dùng tắt camera trong lúc dừng bộ mã hóa, ứng dụng phải giữ camera tắt. Mỗi lần tắt hoặc thay nguồn hình làm mất hiệu lực các khung cũ còn chờ. Cả cuộc gọi riêng và nhóm đều kiểm tra nguồn trước khi gửi từng gói. Thử nghiệm [ở ứng dụng](../call_camera_privacy_test.go) và [ở core](https://github.com/kami2k1/zalo-api/blob/main/call_video_source_test.go) dùng nguồn giả lập và UDP nội bộ. Chưa kiểm tra với thiết bị thật ở đầu bên kia.
+
 ## Tải bù khi mở lại và theo dõi đồng bộ
 
 ### Mốc tải, xác nhận và tin đã đọc

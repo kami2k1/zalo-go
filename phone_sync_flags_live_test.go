@@ -41,6 +41,8 @@ func TestLivePhoneSyncFlagsReadOnly(t *testing.T) {
 	} else {
 		logSyncFeaturePresence(t, "settings", version.ZPWVersion, response)
 	}
+	ocr := c.PhotoOCRConfig()
+	t.Logf("viewer OCR configured=%t enabled=%t pixels=%d entries=%d copy_selected=%t", ocr.Configured, ocr.Enabled, ocr.MaxPixels, ocr.CacheEntries, ocr.CopySelected)
 	img, chat := c.ImageLoadConfig(), c.ChatDisplayConfig()
 	t.Logf("desktop features image_configured=%t window_ms=%d delay_ms=%d retries=%d profile_groups=%t friends_groups=%t", img.Configured, img.MaxServerProcessMS, img.NotReadyDelayMS, img.MaxRetries, chat.CommonGroupsProfile, chat.CommonGroupsFriendList)
 	flags := c.PhoneSyncConfig()
@@ -79,13 +81,15 @@ func TestLivePhoneSyncClientVersionComparisonReadOnly(t *testing.T) {
 	// The 26.12.20 desktop renderer reports client_version=700. Use an
 	// in-memory copy for the comparison; do not migrate the saved session here.
 	cfg.SessionFile = ""
-	for _, version := range []int{saved.ZPWVersion, 700} {
+	for _, version := range []int{694, desktopAPIVersion} {
+		cfg.DesktopVersion = version
 		c, err := zalo.NewClient(cfg)
 		if err != nil {
 			t.Fatal("cannot create in-memory feature probe")
 		}
 		snapshot := saved
-		snapshot.ZPWVersion = version
+		snapshot.ZPWVersion = 694 // simulate reopening a pre-upgrade session
+		snapshot.ChatDisplay.PhotoOCR = zalo.PhotoOCRConfig{}
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		if err := c.Auth.LoginSession(ctx, snapshot); err != nil {
 			cancel()
@@ -94,6 +98,7 @@ func TestLivePhoneSyncClientVersionComparisonReadOnly(t *testing.T) {
 		}
 		response, requestErr := c.Auth.GetServerInfo(ctx)
 		flags := c.PhoneSyncConfig()
+		t.Logf("profile version=%d effective=%d viewer_ocr=%t", version, c.Session().ZPWVersion, c.PhotoOCRConfig().Enabled)
 		logSyncFeaturePresence(t, "server-info", version, response)
 		// Do not refresh login credentials or open another listener.
 		cancel()
@@ -131,9 +136,9 @@ func logSyncFeaturePresence(t *testing.T, stage string, version int, raw json.Ra
 				}
 			}
 		}
-		for _, section := range []string{"out_app_notification", "date_picker_filter"} {
+		for _, section := range []string{"out_app_notification", "date_picker_filter", "zocr"} {
 			flags, _ := features[section].(map[string]any)
-			for _, key := range []string{"enable_v2", "enable_presets", "enable_improve_by_window_version", "min_sound_interval_per_user", "time_out_to_close_noti_window", "time_out_to_close_noti_other_platform"} {
+			for _, key := range []string{"is_enabled", "max_pixel_size", "max_session_cache_entries", "context_menu_copy_selected", "enable_v2", "enable_presets", "enable_improve_by_window_version", "min_sound_interval_per_user", "time_out_to_close_noti_window", "time_out_to_close_noti_other_platform"} {
 				switch value := flags[key].(type) {
 				case bool:
 					t.Logf("desktop switch %s.%s=%t", section, key, value)

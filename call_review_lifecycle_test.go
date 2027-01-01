@@ -186,7 +186,7 @@ func TestReviewScreenStopDrainsOldFramesBeforeCameraResume(t *testing.T) {
 				t.Fatal("screen stop lost the prior camera pause setting")
 			}
 			b.setCameraPaused(false)
-			b.offerCameraPacket(frames, []byte("new camera frame"))
+			b.offerCameraPacket(b.cameraGeneration, frames, []byte("new camera frame"))
 			if len(frames) != 1 || string(<-frames) != "new camera frame" {
 				t.Fatal("camera resume transmitted old desktop data")
 			}

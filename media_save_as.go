@@ -153,8 +153,13 @@ func saveMediaAs(f selectedMediaFile, thread model.ID, v *photoViewer, key strin
 		}
 		v.dlChoosing = true
 	}
+	// Leave the first suggestion empty unless the account chose a folder.
+	// The native picker resolves its default on the worker.
 	recent := ""
-	if cache := sessionPhotos(b.owner.ctx); cache != nil {
+	if target := activeDownloadTarget(); target.custom {
+		recent = target.path
+	}
+	if cache := sessionPhotos(b.owner.ctx); cache != nil && cache.dialogDir != "" {
 		recent = cache.dialogDir
 	}
 	suggest := mediaSuggestedName(f)

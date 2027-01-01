@@ -560,18 +560,100 @@ func TestAttachmentRoutingAndMD5Checksum(t *testing.T) {
 	if err != nil || id != "m202" || len(routes) != 3 || routes[0] != "POST /api/message/video/file/upload" || routes[1] != "POST /api/message/video/thumb/upload" || routes[2] != "POST /api/message/forward" {
 		t.Fatalf("SendVideo+Thumb failed: id=%s err=%v routes=%v", id, err, routes)
 	}
+}
 
-	// 7. CORE-0268 GetMediaUploadURL: exact WS cmd 800 payload + clean ErrSocketClosed offline
-	dmPayload := buildMediaUploadURLPayload("42", false, "cli-1", "report.pdf", 12, 0, 0)
-	if dmPayload["clientType"] != 30 || dmPayload["clientVersion"] != 694 || dmPayload["httpVer"] != 1 || dmPayload["destId"] != "42" || dmPayload["destType"] != 3 {
-		t.Fatalf("unexpected DM cmd 800 payload: %+v", dmPayload)
-	}
-	grpPayload := buildMediaUploadURLPayload("g99", true, "cli-2", "pic.png", 1024, 640, 480)
-	if grpPayload["destId"] != "99" || grpPayload["destType"] != 5 {
-		t.Fatalf("unexpected Group cmd 800 payload: %+v", grpPayload)
-	}
-	if _, err := requestMediaUploadURL(t.Context(), client, "12", true, "cli-1", "report.pdf", int64(len(docData)), 0, 0); !errors.Is(err, zalo.ErrSocketClosed) {
-		t.Fatalf("expected ErrSocketClosed offline, got %v", err)
+func TestAttachmentAsyncFileHTTPRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		id                      model.ID
+		direct, auto, noReceipt bool
+	}{
+		{"direct", "u15", true, false, false},
+		{"group", "12", false, false, false},
+		{"my_documents", "u777", true, false, false},
+		{"split_group", "12", false, true, false},
+		{"split_direct", "u15", true, true, false},
+		{"destination_list_is_not_a_receipt", "u15", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix, typ := "/api/group/asyncfile/", "11"
+			if tc.direct {
+				prefix, typ = "/api/message/asyncfile/", "2"
+			}
+			content := []byte("end of fixture")
+			wantChunks := 1
+			if tc.auto {
+				content = append(bytes.Repeat([]byte{0x23}, asyncFileThreshold), content...)
+				wantChunks = 2
+			}
+			name := "fixture.bin"
+			path := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(path, content, 0600); err != nil {
+				t.Fatal(err)
+			}
+			a, err := inspectAttachment(path, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.asyncUpload = !tc.auto
+			var uploaded, chunks, published int
+			client := makeMockFileClient(t, func(r *http.Request) (*http.Response, error) {
+				if r.Method != "POST" || r.URL.Host != "mock.invalid" {
+					t.Fatal("unexpected request destination")
+				}
+				var body string
+				switch r.URL.Path {
+				case prefix + "upload":
+					if r.URL.Query().Get("type") != typ || published != 0 {
+						t.Fatal("incorrect HTTP upload type or ordering")
+					}
+					f, h, err := r.FormFile("chunkContent")
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err := io.ReadAll(f)
+					f.Close()
+					if r.MultipartForm != nil {
+						defer r.MultipartForm.RemoveAll()
+					}
+					end := min(uploaded+asyncFileThreshold, len(content))
+					if err != nil || h.Filename != name || !bytes.Equal(got, content[uploaded:end]) {
+						t.Fatal("bad upload part")
+					}
+					chunks++
+					uploaded = end
+					switch {
+					case tc.noReceipt:
+						body = `{"error_code":0,"data":{"urls":[{"cliFileId":"400","listUrls":["https://other.invalid/unused"]}]}}`
+					case uploaded < len(content):
+						body = `{"error_code":0,"data":{"chunkId":1}}`
+					default:
+						body = `{"error_code":0,"data":{"fileId":"801","fileUrl":"https://files.zadn.vn/fixture.bin"}}`
+					}
+				case prefix + "msg":
+					if uploaded != len(content) || tc.noReceipt || published != 0 {
+						t.Fatal("published before receiving the completed file")
+					}
+					published++
+					body = `{"error_code":0,"data":{"clientId":"400","msgId":"501"}}`
+				default:
+					t.Fatal("unexpected file route")
+				}
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Request: r, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			op := operation{action: "upload", id: tc.id, direct: tc.direct, file: a, clientID: "400"}
+			id, err := sendAttachment(t.Context(), client, &op)
+			if uploaded != len(content) || chunks != wantChunks {
+				t.Fatalf("uploaded %d bytes in %d requests, expected %d in %d", uploaded, chunks, len(content), wantChunks)
+			}
+			if tc.noReceipt {
+				if err == nil || id != "" || published != 0 {
+					t.Fatal("upload destinations were treated as a finished file")
+				}
+			} else if err != nil || id != "501" || published != 1 {
+				t.Fatalf("unexpected upload result id=%s publishes=%d err=%v", id, published, err)
+			}
+		})
 	}
 }
 

@@ -74,6 +74,7 @@ type settingsModalPrefs struct {
 	DownloadDir             string `json:"downloadDir"`
 	ExcelPasteMode          string `json:"excelPasteMode"` // "image", "text", "ask"
 	DoubleClickReply        bool   `json:"doubleClickReply"`
+	HideIncomingTyping      bool   `json:"hideIncomingTyping,omitempty"`
 	AutoDownload30MB        bool   `json:"autoDownload30MB"`
 	PreloadImages           bool   `json:"preloadImages"`
 	ShowFileThumbs          bool   `json:"showFileThumbs"`
@@ -186,6 +187,7 @@ type settingsModalState struct {
 	dropdown                settingsDropdownState
 	prefs                   settingsModalPrefs
 	prefsLoaded             bool
+	folderRequest           *downloadFolderRequest
 
 	// Hydrated async state
 	statusMsg     string
@@ -1128,6 +1130,7 @@ func openSettingsModal(tab int) {
 		settingsUI.storageLoaded = false
 		settingsUI.storageErr = ""
 	}
+	settingsUI.folderRequest = nil
 	settingsUI.open = true
 	settingsUI.tab = tab
 	settingsUI.navScroll, settingsUI.navMaxScroll = 0, 0
@@ -1159,6 +1162,7 @@ func closeSettingsModal() {
 	if !settingsUI.open {
 		return
 	}
+	settingsUI.folderRequest = nil
 	settingsUI.open = false
 	settingsUI.cameras.close()
 	settingsUI.dropdown.open = false
@@ -1206,6 +1210,7 @@ func (s *settingsModalState) selectTab(tab int) {
 	if !settingsTabVisible(tab) {
 		return
 	}
+	s.folderRequest = nil
 	s.tab = tab
 	s.subpage = ""
 	s.compactInPane = true
@@ -3259,9 +3264,9 @@ func (s *settingsModalState) drawTabMessages(x, y, w, clipTop, clipBot int) int 
 	})
 	y += 18
 
-	y = s.drawCardHeader(x, y, w, "Phân loại & Tải tệp", "")
-	s.drawCardBox(x, y, w, 108)
-	y = s.drawToggleRow(x, y, w, "msg:priority", "Chia mục Ưu tiên và Khác", "", s.prefs.PriorityOtherSplit, false, clipTop, clipBot, func() {
+	y = s.drawCardHeader(x, y, w, "Phân loại trò chuyện", "")
+	s.drawCardBox(x, y, w, 46)
+	y = s.drawToggleRow(x, y, w, "msg:priority", "Chia mục Ưu tiên", "", s.prefs.PriorityOtherSplit, false, clipTop, clipBot, func() {
 		s.prefs.PriorityOtherSplit = !s.prefs.PriorityOtherSplit
 		saveSettingsModalPrefs()
 		if groups != nil {
@@ -3273,28 +3278,8 @@ func (s *settingsModalState) drawTabMessages(x, y, w, clipTop, clipBot int) int 
 			groups.filter()
 		}
 	})
-	fill(x+16, y, w-32, 1, p.lightLine)
-	dlDir := s.prefs.DownloadDir
-	if dlDir == "" {
-		if d, err := safeDownloadDir(); err == nil {
-			dlDir = d
-		}
-	}
-	displayDlDir := strings.ReplaceAll(dlDir, "Downloads\\ZaloGo", "Downloads\\Zalo")
-	displayDlDir = strings.ReplaceAll(displayDlDir, "Downloads/ZaloGo", "Downloads/Zalo")
-	str(x+16, y+18, 13, "File được lưu tại thư mục:", p.fg, 0)
-	str(x+16, y+38, 12, trim(displayDlDir, w-120, 12, 0), p.sub, 0)
-	openDlR := rr(x+w-96, y+16, 80, 28)
-	box(int(openDlR.X), int(openDlR.Y), int(openDlR.W), int(openDlR.H), 4, p.tile)
-	center(int(openDlR.X+openDlR.W/2), int(openDlR.Y+openDlR.H/2), 12, "Mở thư mục", p.fg, 1)
-	if y+58 > clipTop && y < clipBot {
-		s.addHit(openDlR, "msg:openDl", func() {
-			if dlDir != "" {
-				_ = openFolderInOS(dlDir)
-			}
-		})
-	}
-	y += 78
+	y += 18
+	y = s.drawDownloadFolder(x, y, w, clipTop, clipBot)
 
 	// Optional image preloading is off for new and migrated accounts.
 	y = s.drawCardHeader(x, y, w, "Ảnh trong trò chuyện", "")
@@ -3320,16 +3305,14 @@ func (s *settingsModalState) drawTabMessages(x, y, w, clipTop, clipBot int) int 
 
 	// Runtime-backed chat toggles ("Cài đặt khác")
 	y = s.drawCardHeader(x, y, w, "Cài đặt khác", "")
-	o := personal()
-	ensureDefaultSharing(o)
 	toggles := []struct {
 		id    string
 		label string
 		val   bool
 		act   func()
 	}{
-		{"msg:t1", "Nhấn đúp vào tin nhắn để trả lời", s.prefs.DoubleClickReply, func() { s.prefs.DoubleClickReply = !s.prefs.DoubleClickReply; saveSettingsModalPrefs() }},
-		{"msg:t4", "Hiển thị trạng thái đang soạn tin", o.Sharing.Typing, func() { o.Sharing.Typing = !o.Sharing.Typing; o.Sharing.DefaultsApplied = true; _ = o.save() }},
+		{"msg:t1", "Bấm đúp vào vùng cạnh tin nhắn để trả lời", s.prefs.DoubleClickReply, func() { s.prefs.DoubleClickReply = !s.prefs.DoubleClickReply; saveSettingsModalPrefs() }},
+		{"msg:t4", "Bạn sẽ thấy bạn bè bạn đang soạn tin nhắn", !s.prefs.HideIncomingTyping, s.toggleIncomingTyping},
 	}
 	s.drawCardBox(x, y, w, len(toggles)*46)
 	for i, tg := range toggles {

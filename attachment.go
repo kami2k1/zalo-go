@@ -199,69 +199,6 @@ func dropFile(ev *[64]byte) {
 	prepareFiles([]string{string(path)}, true)
 }
 
-// buildMediaUploadURLPayload builds the exact Zalo PC WebSocket cmd 800 payload
-// for FileService.GetMediaUploadURL (CORE-0268): destType 3 = DM, 5 = Group.
-func buildMediaUploadURLPayload(targetID model.ID, isGroup bool, cliFileID, fileName string, fileSize int64, width, height int) map[string]any {
-	destType := 3
-	if isGroup {
-		destType = 5
-	}
-	if cliFileID == "" {
-		cliFileID = fmt.Sprintf("f-%d", fileSize)
-	}
-	item := map[string]any{
-		"cliFileId": cliFileID,
-		"fileName":  fileName,
-		"fileSize":  fileSize,
-	}
-	if width > 0 {
-		item["width"] = width
-	}
-	if height > 0 {
-		item["height"] = height
-	}
-	return map[string]any{
-		"clientType":    30,
-		"clientVersion": 694,
-		"httpVer":       1,
-		"destId":        targetID.StripGroupPrefix(),
-		"destType":      destType,
-		"payload":       []map[string]any{item},
-	}
-}
-
-// requestMediaUploadURL queries the active WebSocket (cmd 800) for media upload
-// endpoints (CORE-0268 FileService.GetMediaUploadURL). Callers treat socket
-// unavailability cleanly as a fallback to HTTP chunk upload endpoints.
-func requestMediaUploadURL(ctx context.Context, c *zalo.Client, targetID model.ID, isGroup bool, cliFileID, fileName string, fileSize int64, width, height int) ([]string, error) {
-	if c == nil || c.File == nil {
-		return nil, errors.New("file service unavailable")
-	}
-	payload := buildMediaUploadURLPayload(targetID, isGroup, cliFileID, fileName, fileSize, width, height)
-	raw, err := c.File.GetMediaUploadURL(ctx, payload)
-	if err != nil {
-		return nil, err
-	}
-	var reply struct {
-		URLs []struct {
-			CliFileID string   `json:"cliFileId"`
-			ListURLs  []string `json:"listUrls"`
-		} `json:"urls"`
-	}
-	if json.Unmarshal(decodeObject(raw), &reply) != nil {
-		return nil, errors.New("invalid upload url response")
-	}
-	var out []string
-	for _, entry := range reply.URLs {
-		for _, u := range entry.ListURLs {
-			if mediaURL(u) {
-				out = append(out, u)
-			}
-		}
-	}
-	return out, nil
-}
-
 func extractUploadFields(raw json.RawMessage) (fileID, fileURL string) {
 	data := decodeObject(raw)
 	var m map[string]json.RawMessage
@@ -500,10 +437,8 @@ func sendAttachment(ctx context.Context, c *zalo.Client, op *operation) (model.I
 			res, err = c.File.SendPhotoDirect(ctx, req)
 		}
 	case op.file.asyncUpload || len(data) > asyncFileThreshold:
-		// CORE-0268: Best-effort WS cmd 800 upload URL query; falls back cleanly
-		// to HTTP chunked upload when the socket is disconnected or returns empty.
-		_, _ = requestMediaUploadURL(ctx, c, id, !op.direct, op.clientID, op.file.info.Name(), int64(len(data)), 0, 0)
-		// CORE-0267 + CORE-0275: Chunked async upload + MD5 checksum + SendAsyncFile.
+		// The core posts chunks to the configured file service. WS 800 is
+		// specific to the separate multi-site uploader that consumes its URLs.
 		upRaw, upErr := c.File.UploadAsyncChunk(ctx, zalo.UploadChunkReq{
 			TargetID:  id,
 			IsGroup:   !op.direct,

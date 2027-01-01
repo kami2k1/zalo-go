@@ -2086,16 +2086,17 @@ func attachmentMenu(m inbox.Message) {
 				return
 			}
 		}
+		dest := activeDownloadTarget()
 		d.asyncFor(false, 3*time.Minute, func(ctx context.Context, _ *zalo.Client) (func(), error) {
-			home, e := os.UserHomeDir()
+			dir, e := dest.forSave()
 			if e != nil {
 				return nil, e
 			}
-			path, e := downloadAttachment(ctx, http.DefaultClient, filepath.Join(home, "Downloads", "ZaloGo"), name, link, 256<<20)
+			path, e := downloadAttachment(ctx, http.DefaultClient, dir, name, link, 256<<20)
 			return func() { confirm("Đã lưu tệp", path, nil) }, e
 		})
 	}
-	d.add("outline-download", "Tải xuống", "Downloads/Zalo", d.download)
+	d.add("outline-download", "Tải xuống", "", d.download)
 }
 
 func voiceNote(i int) {

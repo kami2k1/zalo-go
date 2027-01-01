@@ -189,10 +189,16 @@ func (a *callState) reconcileVideoGate() bool {
 	return setSessionVideoEnabled(a.session, enabled)
 }
 
-func bindSessionKeyframeRequester(b *mediaBridge, sess callMediaSession) {
+func bindSessionVideoCallbacks(b *mediaBridge, sess callMediaSession) {
 	if b == nil {
 		return
 	}
+	b.pliMu.Lock()
+	b.invalidateSender = nil
+	if sender, ok := sess.(interface{ InvalidateVideoSource() }); ok {
+		b.invalidateSender = sender.InvalidateVideoSource
+	}
+	b.pliMu.Unlock()
 	if kr, ok := sess.(keyframeRequestMediaSession); ok {
 		b.setKeyframeRequester(kr.RequestRemoteKeyframe)
 	} else {
@@ -467,6 +473,7 @@ type callState struct {
 	remoteHold          bool
 	preHoldMuted        bool
 	preHoldPaused       bool
+	cameraOffVersion    uint64 // under mu; invalidate pending requests that would enable capture
 	screenSharing       bool
 	screenChange        *screenChange
 	screenAudioReady    <-chan bool
@@ -1732,7 +1739,7 @@ func (a *callState) runLiveCall(ctx context.Context, cfg zalo.MediaCallConfig, i
 		a.callID = cid
 	}
 	a.mu.Unlock()
-	bindSessionKeyframeRequester(a.bridge, session)
+	bindSessionVideoCallbacks(a.bridge, session)
 	a.reconcileVideoGate()
 	a.emitEvent(callEvent{phase: callDialing, status: "Đang kết nối…", callID: session.CallID()})
 
@@ -1769,7 +1776,7 @@ func (a *callState) runLiveCall(ctx context.Context, cfg zalo.MediaCallConfig, i
 			ring = nil
 			a.emitEvent(callEvent{phase: callRinging, status: "Đang đổ chuông…"})
 		case <-answer:
-			a.bridge.connected.Store(true)
+			a.connectMediaIfActive()
 			timer.Stop()
 			ring, answer = nil, nil
 			a.emitEvent(callEvent{phase: callConnected, status: "Đã kết nối"})
@@ -1863,10 +1870,10 @@ func (a *callState) runIncomingGroupCall(ctx context.Context, cfg zalo.MediaCall
 	}
 	a.mu.Unlock()
 	if groupSess != nil {
-		bindSessionKeyframeRequester(a.bridge, groupSess)
+		bindSessionVideoCallbacks(a.bridge, groupSess)
 		a.reconcileVideoGate()
 	}
-	a.bridge.connected.Store(true)
+	a.connectMediaIfActive()
 	a.emitEvent(callEvent{phase: callConnected, status: "Đã tham gia cuộc gọi nhóm"})
 
 	pingTicker := time.NewTicker(10 * time.Second)
@@ -1897,19 +1904,12 @@ func (a *callState) runIncomingGroupCall(ctx context.Context, cfg zalo.MediaCall
 			if ctx.Err() != nil {
 				return
 			}
-			audioSt := 1
-			if a.bridge.muted.Load() {
-				audioSt = 0
-			}
-			videoSt := 0
-			if a.video && !a.bridge.paused.Load() {
-				videoSt = 1
-			}
+			callSt, audioSt, videoSt := a.groupWireMediaState()
 			_, _ = tr.GroupCallPing(ctx, map[string]any{
 				"callId":     ic.CallID,
 				"hostCall":   hostStr,
 				"userId":     selfStr,
-				"callstate":  a.groupWireCallState(),
+				"callstate":  callSt,
 				"audiostate": audioSt,
 				"videostate": videoSt,
 				"params":     "",
@@ -1991,6 +1991,7 @@ type incomingGroupRTPSession struct {
 	cfg          zalo.MediaCallConfig
 	videoEnabled atomic.Bool
 	videoSendMu  sync.Mutex
+	videoEpoch   uint64 // protected by videoSendMu
 	ringCh       chan struct{}
 	answerCh     chan struct{}
 	doneCh       chan struct{}
@@ -2009,14 +2010,36 @@ func (s *incomingGroupRTPSession) Answered() <-chan struct{} { return s.answerCh
 func (s *incomingGroupRTPSession) Done() <-chan struct{}     { return s.doneCh }
 func (s *incomingGroupRTPSession) SetVideoEnabled(on bool) {
 	s.videoSendMu.Lock()
+	if !on {
+		s.videoEpoch++
+	}
 	s.videoEnabled.Store(on)
 	s.videoSendMu.Unlock()
 }
 
-func (s *incomingGroupRTPSession) writeVideoDatagram(packet []byte) bool {
+func (s *incomingGroupRTPSession) InvalidateVideoSource() {
+	s.videoSendMu.Lock()
+	s.videoEpoch++
+	s.videoSendMu.Unlock()
+}
+
+func (s *incomingGroupRTPSession) takeVideoFrame() ([]byte, uint64) {
 	s.videoSendMu.Lock()
 	defer s.videoSendMu.Unlock()
-	if !s.videoEnabled.Load() {
+	if s.videoEnabled.Load() {
+		select {
+		case au := <-s.cfg.H264Input:
+			return au, s.videoEpoch
+		default:
+		}
+	}
+	return nil, s.videoEpoch
+}
+
+func (s *incomingGroupRTPSession) writeVideoDatagram(epoch uint64, packet []byte) bool {
+	s.videoSendMu.Lock()
+	defer s.videoSendMu.Unlock()
+	if epoch != s.videoEpoch || !s.videoEnabled.Load() {
 		return false
 	}
 	if _, err := s.rtpConn.WriteToUDP(packet, s.rtpAddr); err == nil {
@@ -2192,48 +2215,54 @@ func (s *incomingGroupRTPSession) runLoop(ctx context.Context) {
 			default:
 			}
 		case <-vidTicker.C:
-			if !s.videoEnabled.Load() || s.cfg.H264Input == nil {
+			au, epoch := s.takeVideoFrame()
+			if len(au) == 0 || len(au) > 1<<20 {
 				continue
 			}
-			select {
-			case au := <-s.cfg.H264Input:
-				if len(au) == 0 || len(au) > 1<<20 {
-					continue
+			const maxChunk = 1200
+			frameComplete := true
+			for off := 0; off < len(au); off += maxChunk {
+				end := min(len(au), off+maxChunk)
+				pkt := buildRTP(videoPT, end == len(au), vidSeq, vidTS, au[off:end])
+				vidSeq++
+				if !s.writeVideoDatagram(epoch, pkt) {
+					frameComplete = false
+					break
 				}
-				const maxChunk = 1200
-				frameComplete := true
-				for off := 0; off < len(au); off += maxChunk {
-					end := min(len(au), off+maxChunk)
-					pkt := buildRTP(videoPT, end == len(au), vidSeq, vidTS, au[off:end])
-					vidSeq++
-					if !s.writeVideoDatagram(pkt) {
-						frameComplete = false
-						break
-					}
-				}
-				vidTS += 3750
-				if frameComplete {
-					s.txVidFrm.Add(1)
-				}
-			default:
+			}
+			vidTS += 3750
+			if frameComplete {
+				s.txVidFrm.Add(1)
 			}
 		}
 	}
 }
 
-func (a *callState) groupWireCallState() int {
+// Keep all three fields of the heartbeat on the same snapshot. The send
+// worker can race with hold, a video upgrade, or a host muting this participant.
+func (a *callState) groupWireMediaState() (state, audio, video int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.localHold || a.remoteHold || a.phase == callHeld {
-		return 4
+	if a.phase == callEnded || a.released.Load() {
+		return 0, 0, 0
 	}
+	if a.mediaHeldLocked() {
+		return 4, 0, 0
+	}
+	state = 2
 	if a.phase == callConnected {
-		return 3
+		state = 3
 	}
-	if a.phase == callEnded {
-		return 0
+	return state, boolInt(!a.bridge.muted.Load()), boolInt(a.video && !a.bridge.paused.Load())
+}
+
+// A delayed transport answer must not reopen a held or ended call.
+func (a *callState) connectMediaIfActive() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.mediaHeldLocked() && a.phase != callEnded && !a.released.Load() {
+		a.bridge.connected.Store(true)
 	}
-	return 2
 }
 
 func (a *callState) handleSignal(s event.CallSignal) bool {
@@ -2305,7 +2334,9 @@ func (a *callState) handleSignal(s event.CallSignal) bool {
 				}
 				becameConnected = true
 			}
-			a.bridge.connected.Store(true)
+			if !a.mediaHeldLocked() {
+				a.bridge.connected.Store(true)
+			}
 			if isGroup && actor != "" {
 				a.upsertParticipantLocked(actor, "", "member", "connected")
 			}
@@ -2400,20 +2431,20 @@ func (a *callState) handleSignal(s event.CallSignal) bool {
 
 	case "holdreq", "hold_req":
 		a.mu.Lock()
-		releasedPTT := false
-		if a.phase == callConnected || a.phase == callHeld {
-			releasedPTT = a.releasePTTLocked()
+		changed := !a.remoteHold && (a.phase == callConnected || a.phase == callHeld)
+		if changed {
+			if !a.localHold {
+				a.pauseMediaForHoldLocked()
+			}
 			a.remoteHold = true
 			a.phase = callHeld
 			a.status = "Đối phương đang giữ cuộc gọi"
 		}
-		tr := a.transport
-		peer := a.peerID
+		tr, peer := a.transport, a.peerID
 		a.mu.Unlock()
-		a.bridge.connected.Store(false)
-		a.stopSharingKeepCameraOff()
-		a.reconcileVideoGate()
-		if releasedPTT {
+		if changed {
+			a.reconcileVideoGate()
+			a.stopSharingKeepCameraOff()
 			a.sendLocalMediaState()
 		}
 		if tr != nil && !a.sample && peer != "" {
@@ -2428,16 +2459,20 @@ func (a *callState) handleSignal(s event.CallSignal) bool {
 
 	case "unholdreq", "unhold_req":
 		a.mu.Lock()
+		resumed := a.remoteHold && !a.localHold && a.phase == callHeld
 		a.remoteHold = false
-		if !a.localHold && a.phase == callHeld {
+		if resumed {
+			a.resumeMediaAfterHoldLocked()
 			a.phase = callConnected
 			a.status = "Đã kết nối"
-			a.bridge.connected.Store(true)
 		}
 		tr := a.transport
 		peer := a.peerID
 		a.mu.Unlock()
 		a.reconcileVideoGate()
+		if resumed {
+			a.sendLocalMediaState()
+		}
 		if tr != nil && !a.sample && peer != "" {
 			go func() {
 				ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
@@ -2538,9 +2573,9 @@ func (a *callState) handleGroupControlSignal(action string, data map[string]any,
 	case "mute_audio", "force_mute", "mute":
 		if target == a.selfID || target == "all" {
 			a.mu.Lock()
-			releasedPTT := a.releasePTTLocked()
+			changed := a.releasePTTLocked() || !a.bridge.muted.Load()
 			a.bridge.muted.Store(true)
-			if a.localHold {
+			if a.mediaHeldLocked() {
 				a.preHoldMuted = true
 			}
 			a.warning = "Người tổ chức đã tắt micrô của bạn"
@@ -2548,7 +2583,7 @@ func (a *callState) handleGroupControlSignal(action string, data map[string]any,
 				p.MicMuted = true
 			}
 			a.mu.Unlock()
-			if releasedPTT {
+			if changed {
 				a.sendLocalMediaState()
 			}
 			a.update()
@@ -2565,10 +2600,9 @@ func (a *callState) handleGroupControlSignal(action string, data map[string]any,
 		}
 	case "mute_video", "stop_video":
 		if target == a.selfID || target == "all" {
-			a.bridge.screenMu.Lock()
-			a.bridge.preScreenCamPaused = true
-			a.bridge.screenMu.Unlock()
-			a.bridge.paused.Store(true)
+			a.mu.Lock()
+			a.rememberCameraOffLocked()
+			a.mu.Unlock()
 			a.reconcileVideoGate()
 			a.bridge.setCameraPaused(true)
 			a.mu.Lock()
@@ -3031,6 +3065,35 @@ func (a *callState) toggleHold() error {
 	return a.setHold(next)
 }
 
+// Local and remote holds can overlap. Save preferences once, stop all
+// producers, and only restore them after BOTH parties release the hold.
+func (a *callState) pauseMediaForHoldLocked() {
+	a.cameraOffVersion++
+	a.releasePTTLocked()
+	a.preHoldMuted = a.bridge.muted.Load()
+	a.preHoldPaused = a.bridge.paused.Load() || a.screenSharing || a.screenChange != nil && a.screenChange.enable
+	a.bridge.connected.Store(false)
+	a.bridge.muted.Store(true)
+	if a.video {
+		a.bridge.setCameraPaused(true)
+	}
+	if p := a.findParticipantLocked(a.selfID); p != nil {
+		p.MicMuted, p.CamOff = true, true
+	}
+}
+
+func (a *callState) resumeMediaAfterHoldLocked() {
+	a.bridge.muted.Store(a.preHoldMuted)
+	if a.video {
+		a.bridge.setCameraPaused(a.preHoldPaused)
+	}
+	if p := a.findParticipantLocked(a.selfID); p != nil {
+		p.MicMuted = a.bridge.muted.Load()
+		p.CamOff = !a.video || a.bridge.paused.Load()
+	}
+	a.bridge.connected.Store(true)
+}
+
 func (a *callState) setHold(hold bool) error {
 	if a == nil {
 		return ErrCallInvalidState
@@ -3046,6 +3109,9 @@ func (a *callState) setHold(hold bool) error {
 	}
 	releasedPTT := hold && a.releasePTTLocked()
 	tr, peer, isGroup, cid, host, sample := a.transport, a.peerID, a.isGroup, a.callID, a.hostID, a.sample
+	held := hold || a.remoteHold
+	resumeAudio := !held && !a.preHoldMuted
+	resumeVideo := !held && a.video && !a.preHoldPaused
 	a.mu.Unlock()
 	if releasedPTT {
 		// Restore mute before the hold request, which can block or fail.
@@ -3059,7 +3125,7 @@ func (a *callState) setHold(hold bool) error {
 		var err error
 		if isGroup {
 			cs := 3
-			if hold {
+			if held {
 				cs = 4
 			}
 			_, err = tr.GroupCallBroadcast(ctx, map[string]any{
@@ -3067,8 +3133,8 @@ func (a *callState) setHold(hold bool) error {
 				"hostCall":   host.String(),
 				"userId":     a.selfID.String(),
 				"callstate":  cs,
-				"audiostate": boolInt(!hold && !a.bridge.muted.Load()),
-				"videostate": boolInt(!hold && a.video && !a.bridge.paused.Load()),
+				"audiostate": boolInt(resumeAudio),
+				"videostate": boolInt(resumeVideo),
 				"params":     "",
 			})
 		} else if hold {
@@ -3090,39 +3156,28 @@ func (a *callState) setHold(hold bool) error {
 		a.mu.Unlock()
 		return ErrCallInvalidState
 	}
+	if a.localHold == hold {
+		a.mu.Unlock()
+		return nil
+	}
 	a.localHold = hold
 	if hold {
-		a.releasePTTLocked()
-		a.preHoldMuted = a.bridge.muted.Load()
-		a.preHoldPaused = a.bridge.paused.Load() || a.screenSharing || a.screenChange != nil && a.screenChange.enable
-		a.bridge.muted.Store(true)
-		if a.video {
-			a.bridge.setCameraPaused(true)
+		if !a.remoteHold {
+			a.pauseMediaForHoldLocked()
 		}
-		a.bridge.connected.Store(false)
 		a.phase = callHeld
 		a.status = "Đang giữ cuộc gọi"
+	} else if a.remoteHold {
+		a.phase = callHeld
+		a.status = "Đối phương đang giữ cuộc gọi"
 	} else {
-		a.bridge.muted.Store(a.preHoldMuted)
-		if a.video {
-			a.bridge.setCameraPaused(a.preHoldPaused)
-		}
-		if a.remoteHold {
-			a.phase = callHeld
-			a.status = "Đối phương đang giữ cuộc gọi"
+		a.resumeMediaAfterHoldLocked()
+		a.phase = callConnected
+		if a.sample {
+			a.status = "Cuộc gọi mẫu"
 		} else {
-			a.bridge.connected.Store(true)
-			a.phase = callConnected
-			if a.sample {
-				a.status = "Cuộc gọi mẫu"
-			} else {
-				a.status = "Đã kết nối"
-			}
+			a.status = "Đã kết nối"
 		}
-	}
-	if p := a.findParticipantLocked(a.selfID); p != nil {
-		p.MicMuted = a.bridge.muted.Load()
-		p.CamOff = !a.video || a.bridge.paused.Load()
 	}
 	a.mu.Unlock()
 	if hold {
@@ -3140,7 +3195,7 @@ func (a *callState) upgradeToVideo() error {
 		return ErrCallInvalidState
 	}
 	a.mu.Lock()
-	if a.phase != callConnected {
+	if a.phase != callConnected || a.screenSharing || a.screenChange != nil || a.released.Load() {
 		a.mu.Unlock()
 		return ErrCallInvalidState
 	}
@@ -3149,6 +3204,7 @@ func (a *callState) upgradeToVideo() error {
 		return nil
 	}
 	tr, peer, isGroup, cid, host, sample := a.transport, a.peerID, a.isGroup, a.callID, a.hostID, a.sample
+	version := a.cameraOffVersion
 	a.mu.Unlock()
 
 	if !sample {
@@ -3161,6 +3217,12 @@ func (a *callState) upgradeToVideo() error {
 			a.mu.Unlock()
 			a.update()
 			return err
+		}
+		a.mu.Lock()
+		allowed := a.canEnableCameraLocked(version) && a.phase == callConnected
+		a.mu.Unlock()
+		if !allowed {
+			return ErrCallInvalidState
 		}
 		if tr != nil {
 			var err error
@@ -3181,6 +3243,13 @@ func (a *callState) upgradeToVideo() error {
 					"status":   1,
 				})
 				if err == nil {
+					a.mu.Lock()
+					allowed = a.canEnableCameraLocked(version) && a.phase == callConnected
+					a.mu.Unlock()
+					if !allowed {
+						a.sendLocalMediaState()
+						return ErrCallInvalidState
+					}
 					_, _ = tr.GetInfo(ctx, map[string]any{
 						"calleeId": peer.String(),
 						"callId":   cid,
@@ -3201,6 +3270,11 @@ func (a *callState) upgradeToVideo() error {
 	}
 
 	a.mu.Lock()
+	if !a.canEnableCameraLocked(version) || a.phase != callConnected {
+		a.mu.Unlock()
+		a.sendLocalMediaState()
+		return ErrCallInvalidState
+	}
 	if a.bridge.surface == nil {
 		a.bridge.surface = newVideoSurface()
 	}
@@ -3222,6 +3296,11 @@ func (a *callState) upgradeToVideo() error {
 	}
 
 	a.mu.Lock()
+	if !a.canEnableCameraLocked(version) || a.phase != callConnected {
+		a.mu.Unlock()
+		a.sendLocalMediaState()
+		return ErrCallInvalidState
+	}
 	a.video = true
 	a.pendingVideoUpgrade = false
 	a.warning = ""
@@ -3643,7 +3722,7 @@ func (a *callState) isMinimized() bool {
 		return false
 	}
 	if callSubWin != nil && !callSubWin.closing {
-		return a.minimized || callSubWin.hidden
+		return a.minimized || callSubWin.hidden || callSubWin.minimized
 	}
 	return a.minimized || (a.screen != nil && sheet != a.screen)
 }
@@ -3944,6 +4023,10 @@ func tickCallInner() bool {
 			}
 			a.mu.Lock()
 			prevPhase := a.phase
+			if a.mediaHeldLocked() && !ev.ended && ev.phase != callEnded && ev.phase != callIdle {
+				// The worker can report an older answer after a hold signal.
+				ev.phase, ev.status = callIdle, ""
+			}
 			if ev.callID > 0 {
 				a.callID = ev.callID
 			}
@@ -4013,9 +4096,11 @@ checkLegacyEvents:
 			return true
 		}
 		a.mu.Lock()
-		a.status = msg
 		connectedNow := false
-		if msg == "Đã kết nối" {
+		if !a.mediaHeldLocked() {
+			a.status = msg
+		}
+		if msg == "Đã kết nối" && !a.mediaHeldLocked() {
 			a.phase = callConnected
 			connectedNow = true
 			if a.since.IsZero() {

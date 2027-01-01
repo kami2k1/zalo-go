@@ -3885,9 +3885,10 @@ func startFileCardDownloadFor(m inbox.Message, c inbox.Card, source inbox.Messag
 	link := c.URL
 	expectedMD5 := c.Checksum
 	knownSize := c.Size
+	dest := activeDownloadTarget()
 	online.wg.Go(func() {
 		defer cancel()
-		dlDir, err := safeDownloadDir()
+		dlDir, err := dest.forSave()
 		if err != nil {
 			fileCardMu.Lock()
 			st.status = fileTransferError

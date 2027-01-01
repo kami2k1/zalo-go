@@ -210,18 +210,15 @@ func (g *groupView) refresh() {
 		g.lastRecall = 0
 		g.incomingAtBottom = 0
 	} else if g.lastSelected != selected || g.lastReceived != g.rows[selected].Received || g.lastRecall != g.rows[selected].RecallVersion {
-		recalled := g.lastRecall != g.rows[selected].RecallVersion
+		if !g.atLatest() {
+			g.refreshScrolledWindow(g.rows[selected], g.lastSelected == selected && g.lastReceived < g.rows[selected].Received, g.lastRecall != g.rows[selected].RecallVersion)
+		}
 		g.lastRecall = g.rows[selected].RecallVersion
 		g.lastSelected = selected
 		g.lastReceived = g.rows[selected].Received
 		if g.atLatest() {
 			g.incomingAtBottom = g.rows[selected].Incoming
 			g.read(-1)
-		} else if recalled {
-			g.store.ApplyChanges(selected, g.page)
-			g.store.ApplyChanges(selected, g.history)
-			g.page = slices.DeleteFunc(g.page, func(m inbox.Message) bool { return m.DeletedForMe })
-			g.history = slices.DeleteFunc(g.history, func(m inbox.Message) bool { return m.DeletedForMe })
 		}
 	}
 }

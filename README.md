@@ -160,6 +160,8 @@ Có thể tắt thông báo trong 1 giờ, 4 giờ, đến 8 giờ sáng hoặc 
 
 ## Dữ liệu trên máy
 
+- **Cài đặt → Tin nhắn → File được lưu tại thư mục → Thay đổi** đặt nơi tải tệp theo tài khoản. Bấm đường dẫn để mở thư mục. Tải trực tiếp sẽ báo lỗi nếu ổ đã chọn không còn kết nối. Đổi nơi tải tệp không di chuyển dữ liệu trò chuyện.
+- Khi tài khoản cho phép nhận dạng chữ trong trình xem ảnh, ứng dụng dùng Windows.Media.Ocr hoặc Tesseract cục bộ. Chất lượng phụ thuộc ngôn ngữ đã cài trên máy.
 - Windows lưu trong `%LOCALAPPDATA%\ZaloGo`. Tệp cookies.json chứa phiên do Windows DPAPI bảo vệ theo người dùng. Khóa mã hóa lịch sử cũng dùng DPAPI.
 - Mở `ZaloGo.cmd --profile 1` và `ZaloGo.cmd --profile 2` để chạy hai hồ sơ riêng. Có thể thêm `--profile 1` sau đường dẫn EXE trong ô **Target** của lối tắt Windows. Mỗi hồ sơ có phiên đăng nhập, lịch sử, bản nháp và cài đặt riêng. Hai lối tắt trỏ cùng thư mục sẽ dùng chung một tiến trình. Mở ứng dụng không có tham số để dùng hồ sơ mặc định.
 - Trong **Cài đặt → Quản lý dữ liệu → Đổi thư mục**, bấm **Chọn thư mục** hoặc nhập đường dẫn tới thư mục trống. Ổ đích cần đủ dung lượng cho bản sao và còn dư ít nhất 1 GiB. Bấm **Lưu**, thoát hoàn toàn rồi mở lại. Ứng dụng sao chép riêng hồ sơ hiện tại khi cơ sở dữ liệu đã đóng. Nếu đích đầy hoặc không còn truy cập được, ứng dụng báo lỗi và tiếp tục dùng thư mục cũ. Hãy kiểm tra lịch sử ở đích mới trước khi tự dọn bản cũ.

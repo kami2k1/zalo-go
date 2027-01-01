@@ -107,13 +107,26 @@ func isLinuxPickerCancelled(err error) bool {
 	return false
 }
 
-func chooseFolder() (string, error) {
+func chooseFolder() (string, error) { return chooseFolderAt("", 0) }
+
+func chooseFolderAt(initial string, _ uintptr) (string, error) {
+	if initial != "" {
+		if st, err := os.Stat(initial); err != nil || !st.IsDir() {
+			initial = ""
+		}
+	}
 	var cmd *exec.Cmd
 	if path, err := exec.LookPath("zenity"); err == nil {
-		cmd = exec.Command(path, "--file-selection", "--directory", "--title=Chọn thư mục")
+		args := []string{"--file-selection", "--directory", "--title=Chọn thư mục"}
+		if initial != "" {
+			args = append(args, "--filename="+strings.TrimRight(initial, "/")+"/")
+		}
+		cmd = exec.Command(path, args...)
 	} else if path, err := exec.LookPath("kdialog"); err == nil {
-		home, _ := os.UserHomeDir()
-		cmd = exec.Command(path, "--title", "Chọn thư mục", "--getexistingdirectory", home)
+		if initial == "" {
+			initial, _ = os.UserHomeDir()
+		}
+		cmd = exec.Command(path, "--title", "Chọn thư mục", "--getexistingdirectory", initial)
 	} else {
 		return "", errors.New("missing folder dialog")
 	}

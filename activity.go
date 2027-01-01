@@ -461,8 +461,21 @@ func itoaSmall(n int) string {
 	return string(buf[i:])
 }
 
+// PC z_tptm governs received indicators only. Outgoing typing is a
+// separate privacy choice and must not change when this row is clicked.
+func (s *settingsModalState) toggleIncomingTyping() {
+	s.prefs.HideIncomingTyping = !s.prefs.HideIncomingTyping
+	if n := online; n != nil && s.prefs.HideIncomingTyping {
+		n.activity.typingByThread = nil
+		n.activity.typing = ""
+		n.activity.until = time.Time{}
+	}
+	saveSettingsModalPrefs()
+	wakeUI()
+}
+
 func typingIndicatorForThread(threadID model.ID, now time.Time) (text string, isFile bool, peers []typingPeer) {
-	if online == nil || threadID == "" {
+	if online == nil || threadID == "" || settingsUI.prefs.HideIncomingTyping {
 		return "", false, nil
 	}
 	peers = online.typingPeers(threadID, now)
@@ -504,6 +517,9 @@ drain:
 		case v := <-a.events:
 			switch v.kind {
 			case composing:
+				if settingsUI.prefs.HideIncomingTyping {
+					continue
+				}
 				if a.typingByThread == nil {
 					a.typingByThread = make(map[model.ID][]typingPeer)
 				}

@@ -34,7 +34,8 @@ func TestReviewGroupVideoStopsDatagrams(t *testing.T) {
 	defer sender.Close()
 	s := &incomingGroupRTPSession{rtpConn: sender, rtpAddr: receiver.LocalAddr().(*net.UDPAddr)}
 	s.SetVideoEnabled(true)
-	if !s.writeVideoDatagram([]byte("frame")) {
+	_, epoch := s.takeVideoFrame()
+	if !s.writeVideoDatagram(epoch, []byte("frame")) {
 		t.Fatal("enabled group video blocked")
 	}
 	var wg sync.WaitGroup
@@ -47,7 +48,7 @@ func TestReviewGroupVideoStopsDatagrams(t *testing.T) {
 					return
 				default:
 				}
-				s.writeVideoDatagram([]byte("frame"))
+				s.writeVideoDatagram(epoch, []byte("frame"))
 				runtime.Gosched()
 			}
 		})
@@ -55,7 +56,7 @@ func TestReviewGroupVideoStopsDatagrams(t *testing.T) {
 	s.SetVideoEnabled(false)
 	afterOff := s.txVid.Load()
 	for i := 0; i < 1000; i++ {
-		if s.writeVideoDatagram([]byte("stale")) {
+		if s.writeVideoDatagram(epoch, []byte("stale")) {
 			t.Error("group video sent after OFF")
 			break
 		}
@@ -72,13 +73,14 @@ func TestReviewCameraOffClearsQueuedFrames(t *testing.T) {
 	frames := make(chan []byte, 3)
 	b := &mediaBridge{cameraFrames: frames}
 	b.connected.Store(true)
-	b.offerCameraPacket(frames, []byte("first"))
-	b.offerCameraPacket(frames, []byte("second"))
+	generation := b.cameraGeneration
+	b.offerCameraPacket(generation, frames, []byte("first"))
+	b.offerCameraPacket(generation, frames, []byte("second"))
 	b.setCameraPaused(true)
 	if len(frames) != 0 {
 		t.Fatalf("camera OFF retained %d old frames", len(frames))
 	}
-	b.offerCameraPacket(frames, []byte("late encoder callback"))
+	b.offerCameraPacket(generation, frames, []byte("late encoder callback"))
 	if len(frames) != 0 {
 		t.Fatal("paused camera enqueued a frame")
 	}
@@ -86,7 +88,7 @@ func TestReviewCameraOffClearsQueuedFrames(t *testing.T) {
 	if len(frames) != 0 {
 		t.Fatal("camera ON resurrected an old frame")
 	}
-	b.offerCameraPacket(frames, []byte("new capture"))
+	b.offerCameraPacket(b.cameraGeneration, frames, []byte("new capture"))
 	if len(frames) != 1 {
 		t.Fatal("camera did not resume enqueue")
 	}

@@ -123,6 +123,7 @@ func (l *limitedBuffer) Bytes() []byte {
 // is written to disk. Bounded queues drop stale frames under backpressure.
 type mediaBridge struct {
 	cameraMu                 sync.Mutex
+	cameraGeneration         uint64 // cameraMu; invalidates in-flight callbacks on OFF or source switch
 	cameraStop               context.CancelFunc
 	cameraCmd                *exec.Cmd
 	cameraSrc                []string
@@ -181,6 +182,7 @@ type mediaBridge struct {
 	remoteDecoderRestarts    atomic.Int32
 	pliMu                    sync.Mutex
 	onRequestKeyframe        func()
+	invalidateSender         func()
 	lastPLINS                atomic.Int64
 	lastVideoErrMu           sync.Mutex
 	lastVideoErr             string
@@ -269,6 +271,17 @@ func (b *mediaBridge) setKeyframeRequester(fn func()) {
 	b.pliMu.Lock()
 	b.onRequestKeyframe = fn
 	b.pliMu.Unlock()
+}
+
+// Queue drains cannot reach a frame already dequeued for packetization.
+// Retire that frame too, including when video stays enabled across sources.
+func (b *mediaBridge) invalidateVideoSource() {
+	b.pliMu.Lock()
+	fn := b.invalidateSender
+	b.pliMu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (b *mediaBridge) requestRemoteKeyframe() {
@@ -385,20 +398,12 @@ func (b *mediaBridge) clearSelfPreview() {
 			callSelfPipGen = 0
 		}
 	})
-	if !b.screenRunning.Load() {
-		b.videoMu.Lock()
-		outCh := b.videoOut
-		b.videoMu.Unlock()
-		if outCh != nil {
-			for {
-				select {
-				case <-outCh:
-				default:
-					return
-				}
-			}
-		}
+	// A late cleanup from an old camera cannot drain a replacement source.
+	b.cameraMu.Lock()
+	if b.paused.Load() {
+		b.discardCameraFramesLocked()
 	}
+	b.cameraMu.Unlock()
 }
 
 func (b *mediaBridge) updateSelfPreviewFrame(rgba []byte, w, h int) {
@@ -1619,7 +1624,6 @@ func (b *mediaBridge) stopScreenCapture() {
 	b.stopSystemAudioLocked()
 	stop := b.screenStop
 	cmd := b.screenCmd
-	wasPaused := b.preScreenCamPaused
 	hadScreen := stop != nil || cmd != nil || b.screenRunning.Load()
 	b.screenStop = nil
 	b.screenCmd = nil
@@ -1635,14 +1639,22 @@ func (b *mediaBridge) stopScreenCapture() {
 			}
 			break
 		}
+		b.invalidateVideoSource()
 	}
 	b.screenMu.Unlock()
 	if stop != nil {
 		stop()
 	}
 	_ = killMediaCmd(cmd)
-	if hadScreen && !wasPaused && b.ctx != nil && b.ctx.Err() == nil {
-		b.setCameraPaused(false)
+	if hadScreen {
+		// Stopping the OS capture may take time. A newer camera OFF, hold
+		// or replacement share must win over the previous camera setting.
+		b.screenMu.Lock()
+		if !b.preScreenCamPaused && b.screenStop == nil && b.screenCmd == nil &&
+			!b.screenRunning.Load() && b.ctx != nil && b.ctx.Err() == nil && b.connected.Load() {
+			b.setCameraPaused(false)
+		}
+		b.screenMu.Unlock()
 	}
 }
 

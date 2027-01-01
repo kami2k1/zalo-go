@@ -730,6 +730,7 @@ func (b *mediaBridge) setCameraPaused(paused bool) {
 	ch := b.cameraChanged
 	b.paused.Store(paused)
 	if paused {
+		b.cameraGeneration++
 		b.discardCameraFramesLocked()
 	}
 	stop := b.cameraStop
@@ -757,6 +758,7 @@ func (b *mediaBridge) toggleCamera() {
 	next := !b.paused.Load()
 	b.paused.Store(next)
 	if next {
+		b.cameraGeneration++
 		b.discardCameraFramesLocked()
 	}
 	if b.cameraChanged == nil {
@@ -810,9 +812,11 @@ func (b *mediaBridge) switchCameraSource(cam []string, camName string) bool {
 	if !ready {
 		return false
 	}
-	b.setActiveCamera(camName)
 	b.setSelfCamPlaceholder(false, "")
 	b.cameraMu.Lock()
+	b.cameraGeneration++
+	b.activeCamera = camName
+	b.activeCameraVirtual.Store(isVirtualCameraName(camName))
 	b.cameraSrc = slices.Clone(cam)
 	b.discardCameraFramesLocked()
 	b.cameraSwapping.Store(b.cameraStop != nil)
@@ -841,12 +845,12 @@ func (b *mediaBridge) cameraActive() bool {
 	return b.cameraRunning.Load()
 }
 
-// cameraMu protects both the pause flag transition and producer enqueue, so
-// an encoder callback that observed ON cannot queue a stale frame after OFF.
-func (b *mediaBridge) offerCameraPacket(frames chan []byte, packet []byte) {
+// A callback may already be decoding a preview when its source is canceled.
+// Check its generation under the same lock that drains the bounded queue.
+func (b *mediaBridge) offerCameraPacket(generation uint64, frames chan []byte, packet []byte) {
 	b.cameraMu.Lock()
 	defer b.cameraMu.Unlock()
-	if !b.paused.Load() && b.connected.Load() {
+	if generation == b.cameraGeneration && !b.paused.Load() && !b.screenRunning.Load() && b.connected.Load() {
 		offerVideoPacket(frames, packet)
 	}
 }
@@ -855,6 +859,7 @@ func (b *mediaBridge) discardCameraFramesLocked() {
 	if b.screenRunning.Load() {
 		return
 	}
+	defer b.invalidateVideoSource()
 	for {
 		select {
 		case _, ok := <-b.cameraFrames:
@@ -918,12 +923,22 @@ func (b *mediaBridge) cameraStreamInto(exe string, src []string, frames chan []b
 					continue
 				}
 			}
+			generation := b.cameraGeneration
 			curSrc := slices.Clone(b.cameraSrc)
 			b.cameraMu.Unlock()
 
 			if len(curSrc) == 0 {
 				cam, camName, resolveErr := cameraSourceWithNameFn(b.ctx, exe)
+				b.cameraMu.Lock()
+				if generation != b.cameraGeneration || b.paused.Load() || b.ctx.Err() != nil {
+					b.cameraMu.Unlock()
+					continue
+				}
 				if resolveErr != nil || len(cam) == 0 {
+					if signaledReady.Load() {
+						b.paused.Store(true)
+					}
+					b.cameraMu.Unlock()
 					if resolveErr == nil {
 						resolveErr = ErrCameraUnavailable
 					}
@@ -931,20 +946,19 @@ func (b *mediaBridge) cameraStreamInto(exe string, src []string, frames chan []b
 						b.fail()
 						return
 					}
-					b.paused.Store(true)
 					b.clearSelfPreview()
 					b.notifyCameraError(resolveErr)
 					continue
 				}
-				b.setActiveCamera(camName)
-				b.cameraMu.Lock()
+				b.activeCamera = camName
+				b.activeCameraVirtual.Store(isVirtualCameraName(camName))
 				b.cameraSrc = slices.Clone(cam)
 				curSrc = slices.Clone(cam)
 				b.cameraMu.Unlock()
 			}
 
 			b.cameraMu.Lock()
-			if b.paused.Load() {
+			if b.paused.Load() || generation != b.cameraGeneration {
 				b.cameraMu.Unlock()
 				continue
 			}
@@ -962,7 +976,7 @@ func (b *mediaBridge) cameraStreamInto(exe string, src []string, frames chan []b
 			if e == nil {
 				b.cameraMu.Lock()
 				b.cameraCmd = cmd
-				shouldAbort := b.paused.Load() || b.ctx.Err() != nil
+				shouldAbort := generation != b.cameraGeneration || b.paused.Load() || ctx.Err() != nil
 				b.cameraMu.Unlock()
 				b.trackProc(cmd)
 				b.cameraRunning.Store(true)
@@ -985,7 +999,7 @@ func (b *mediaBridge) cameraStreamInto(exe string, src []string, frames chan []b
 						if previewFeed != nil {
 							previewFeed(packet)
 						}
-						b.offerCameraPacket(frames, packet)
+						b.offerCameraPacket(generation, frames, packet)
 						return true
 					})
 				}
@@ -1081,14 +1095,11 @@ func (b *mediaBridge) cameraStreamInto(exe string, src []string, frames chan []b
 					return
 				}
 			}
-		drain:
-			for {
-				select {
-				case <-frames:
-				default:
-					break drain
-				}
+			b.cameraMu.Lock()
+			if generation == b.cameraGeneration {
+				b.discardCameraFramesLocked()
 			}
+			b.cameraMu.Unlock()
 		}
 	})
 	timer := time.NewTimer(10 * time.Second)

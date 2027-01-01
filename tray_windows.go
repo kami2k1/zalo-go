@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/png"
 	"math"
@@ -223,41 +224,53 @@ func (h *winShellHost) fillNotifyIconData(st trayState) winNotifyIconDataW {
 	return nid
 }
 
-func (h *winShellHost) addTrayIconLocked() {
-	if h.trayHwnd == 0 {
-		return
-	}
-	h.trayMu.Lock()
-	st := h.trayState
-	h.trayMu.Unlock()
-	nid := h.fillNotifyIconData(st)
-	_, _, _ = procShellNotifyIconW.Call(winNIMAdd, uintptr(unsafe.Pointer(&nid)))
-	h.trayRegistered = true
+func notifyTrayIcon(op uintptr, nid *winNotifyIconDataW) bool {
+	ok, _, _ := procShellNotifyIconW.Call(op, uintptr(unsafe.Pointer(nid)))
+	return ok != 0
 }
 
-func (h *winShellHost) updateTrayIconLocked() {
-	if h.trayHwnd == 0 || !h.trayRegistered {
+// An accepted PostMessage is not proof that Explorer created the icon.
+// Only the shell thread calls Shell_NotifyIconW. SDL observes the result
+// atomically, including a failed re-registration after TaskbarCreated.
+func (h *winShellHost) setTrayReady(ready bool) {
+	if h.trayRegistered.Swap(ready) && !ready {
+		wakeUI()
+	}
+}
+
+func (h *winShellHost) syncTrayIcon(notify func(uintptr, *winNotifyIconDataW) bool, recreate bool) {
+	h.trayMu.Lock()
+	st, wanted := h.trayState, h.trayCallback != nil
+	h.trayMu.Unlock()
+	if !wanted {
 		return
 	}
-	h.trayMu.Lock()
-	st := h.trayState
-	h.trayMu.Unlock()
-	nid := h.fillNotifyIconData(st)
-	if ret, _, _ := procShellNotifyIconW.Call(winNIMModify, uintptr(unsafe.Pointer(&nid))); ret == 0 {
-		_, _, _ = procShellNotifyIconW.Call(winNIMAdd, uintptr(unsafe.Pointer(&nid)))
+	if h.trayHwnd == 0 {
+		h.setTrayReady(false)
+		return
 	}
+	nid := h.fillNotifyIconData(st)
+	if nid.hIcon == 0 {
+		h.setTrayReady(false)
+		return
+	}
+	ok := !recreate && h.trayRegistered.Load() && notify(winNIMModify, &nid)
+	if !ok {
+		ok = notify(winNIMAdd, &nid)
+	}
+	h.setTrayReady(ok)
 }
 
 func (h *winShellHost) removeTrayIconLocked() {
-	if h.trayHwnd == 0 || !h.trayRegistered {
+	if h.trayHwnd == 0 || !h.trayRegistered.Load() {
 		return
 	}
 	var nid winNotifyIconDataW
 	nid.cbSize = uint32(unsafe.Sizeof(nid))
 	nid.hWnd = h.trayHwnd
 	nid.uID = winTrayIconUID
-	_, _, _ = procShellNotifyIconW.Call(winNIMDelete, uintptr(unsafe.Pointer(&nid)))
-	h.trayRegistered = false
+	notifyTrayIcon(winNIMDelete, &nid)
+	h.setTrayReady(false)
 }
 
 func (h *winShellHost) showTrayContextMenu(hwnd uintptr) {
@@ -308,7 +321,7 @@ func (h *winShellHost) showTrayContextMenu(hwnd uintptr) {
 	_, _, _ = procPostMessageW.Call(hwnd, winWMNull, 0, 0)
 	if act, ok := cmdToAction[uint32(cmd)]; ok && cb != nil {
 		if act == trayActionOpen {
-			bringMainWindowToFrontWin32()
+			allowSDLForeground()
 		}
 		cb(act)
 		wakeUI()
@@ -328,9 +341,7 @@ func winTrayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return ret
 	}
 	if h.trayMsgCreated != 0 && msg == h.trayMsgCreated {
-		if h.trayRegistered {
-			h.addTrayIconLocked()
-		}
+		h.syncTrayIcon(notifyTrayIcon, true)
 		return 0
 	}
 	switch msg {
@@ -340,11 +351,8 @@ func winTrayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	case winWMHotkey:
 		h.captureKeys.press(wParam, lParam)
 		return 0
-	case winWMAppTrayAdd:
-		h.addTrayIconLocked()
-		return 0
-	case winWMAppTrayUpdate:
-		h.updateTrayIconLocked()
+	case winWMAppTrayAdd, winWMAppTrayUpdate:
+		h.syncTrayIcon(notifyTrayIcon, false)
 		return 0
 	case winWMAppTrayRemove:
 		h.removeTrayIconLocked()
@@ -357,7 +365,7 @@ func winTrayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			cb := h.trayCallback
 			h.trayMu.Unlock()
 			if cb != nil {
-				bringMainWindowToFrontWin32()
+				allowSDLForeground()
 				cb(trayActionOpen)
 				wakeUI()
 			}
@@ -406,9 +414,19 @@ func (b *winTrayBackend) Start(onAction func(trayAction)) error {
 	h.trayMu.Unlock()
 
 	if hwnd != 0 {
-		_, _, _ = procPostMessageW.Call(hwnd, winWMAppTrayAdd, 0, 0)
+		if ok, _, _ := procPostMessageW.Call(hwnd, winWMAppTrayAdd, 0, 0); ok != 0 {
+			return nil
+		}
 	}
-	return nil
+	_ = b.Close()
+	return errors.New("could not queue tray registration")
+}
+
+func (b *winTrayBackend) Ready() bool {
+	b.mu.Lock()
+	h := b.host
+	b.mu.Unlock()
+	return h != nil && h.trayRegistered.Load()
 }
 
 func (b *winTrayBackend) Update(state trayState) error {

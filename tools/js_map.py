@@ -643,7 +643,8 @@ def overview(app, records, evidence, symbols=None):
         "Mức này chỉ tính phần JS trong file, chưa bao gồm module được nạp, thư viện native hoặc việc chạy thử tính năng.",
         "- **Đã đọc đoạn** có mốc JS và nhận xét cụ thể. Một file có thể chứa nhiều chức năng chưa rà.",
         "- **Trùng đoạn** có nội dung cả file trùng SHA-256 với một file đã đọc đoạn. Cần kiểm tra đường gọi riêng.",
-        "- **Khớp API** chỉ tìm thấy chuỗi đường dẫn API trùng trong mã. Chưa xác minh tham số, quyền hoặc cách giao diện gọi.",
+        "- **Khớp API** chỉ tìm thấy chuỗi đường dẫn API trùng trong mã. Chưa xác minh tham số, quyền hoặc cách giao diện gọi. "
+        "Xem [bảng lời gọi](docs/API-CONTRACTS.tsv) và lọc cột classification theo `unknown_verb` để tìm phương thức HTTP còn thiếu bằng chứng.",
         "- **Chưa rà** chưa có mốc hoặc đường dẫn API đã đối chiếu. **Rỗng** có 0 byte. Dấu — là chưa xác định.",
         "",
         "Các cột Go ưu tiên mốc đọc trực tiếp. Nhãn **Bản tách** chỉ mốc ở bản dễ đọc hoặc module con. "

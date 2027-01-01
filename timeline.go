@@ -270,6 +270,9 @@ type timelineAnchorState struct {
 	measuredThread   model.ID
 	measuredWidth    int
 	viewportHeight   int
+	paintedAnchorID  string
+	paintedAnchorH   int
+	paintedAnchorBox int
 	olderEdge        string
 	albums           timelineAlbumCache
 	documents        documentView
@@ -1434,6 +1437,7 @@ func (g *groupView) resetScroll() {
 	g.pageOffset = 0
 	g.scrollPixels = 0
 	timelineState.measured = nil
+	timelineState.paintedAnchorID, timelineState.paintedAnchorH = "", 0
 	timelineState.olderEdge = ""
 	timelineState.albums = timelineAlbumCache{}
 	timelineState.documents = documentView{}
@@ -4408,24 +4412,41 @@ func (g *groupView) drawChat(right, bottom int) {
 	var anyDateNearTop bool
 
 	widthChanged := timelineState.measuredThread == curRow.ID && timelineState.measuredWidth != right-paneLeft
+	if timelineState.measuredThread != curRow.ID {
+		timelineState.paintedAnchorID, timelineState.paintedAnchorH = "", 0
+	}
 	if timelineState.measured == nil || timelineState.measuredThread != curRow.ID || timelineState.measuredWidth != right-paneLeft || len(timelineState.measured) > 2*historyWindow {
 		timelineState.measured = make(map[string]int)
 		timelineState.measuredThread, timelineState.measuredWidth = curRow.ID, right-paneLeft
 	}
 	previousID, previousBottom := "", y
-	// Reflow can make the anchor shorter than its old pixel offset. Clamp
-	// before painting, moving both edges so its measured height stays exact.
-	keepAnchorVisible := func(index int) {
-		if !widthChanged || index != startIdx || g.scrollPixels <= 1 {
+	// Late photo dimensions, recalls and edits can reflow a card without
+	// changing the width. Preserve its visible top edge before painting.
+	// Do this only on reflow: the gap below the next row is scrollable too.
+	keepAnchorVisible := func(index, bodyHeight int) {
+		if index != startIdx {
 			return
 		}
 		height := previousBottom - y
-		if g.scrollPixels >= height {
-			excess := g.scrollPixels - max(1, height-1)
-			g.scrollPixels -= excess
-			previousBottom -= excess
-			y -= excess
+		prior, priorBox := timelineState.paintedAnchorH, timelineState.paintedAnchorBox
+		same := previousID != "" && timelineState.paintedAnchorID == previousID && prior > 0
+		timelineState.paintedAnchorID, timelineState.paintedAnchorH = previousID, bodyHeight
+		timelineState.paintedAnchorBox = height
+		if g.scrollPixels <= 0 || jumpTile != "" {
+			return
 		}
+		next := g.scrollPixels
+		// The footer can disappear on the first wheel tick. That is not
+		// reflow of the message itself and must not consume the wheel input.
+		if same && bodyHeight != prior {
+			next = max(1, min(height-1, next+height-priorBox))
+		} else if widthChanged && next >= height {
+			next = max(1, height-1)
+		}
+		shift := next - g.scrollPixels
+		g.scrollPixels = next
+		previousBottom += shift
+		y += shift
 	}
 	for i := startIdx; i < len(page) && y > topEdge; i++ {
 		if albumSkipped[i] {
@@ -4480,7 +4501,7 @@ func (g *groupView) drawChat(right, bottom int) {
 		// Centered cards (system events, note/pin, ecard, group polls, group reminders).
 		if card != nil && card.centered {
 			y -= card.h
-			keepAnchorVisible(i)
+			keepAnchorVisible(i, card.h)
 			px := middle - card.w/2
 			if px < paneLeft+chatPad {
 				px = paneLeft + chatPad
@@ -4616,7 +4637,7 @@ func (g *groupView) drawChat(right, bottom int) {
 					g.captureScrollAnchor()
 				}
 			}
-			keepAnchorVisible(i)
+			keepAnchorVisible(i, card.h)
 			cardY := y
 			if targetTile == nil {
 				drawJumpWash(cardY, card.h)
@@ -4846,7 +4867,7 @@ func (g *groupView) drawChat(right, bottom int) {
 			x = right - chatPad - w
 		}
 		y -= h
-		keepAnchorVisible(i)
+		keepAnchorVisible(i, h)
 
 		drawJumpWash(y, h)
 

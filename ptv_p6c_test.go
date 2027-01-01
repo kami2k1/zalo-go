@@ -68,6 +68,7 @@ func makeP6CTestVideoMsg(id, tid, sender, thumb, videoURL, caption string, durMS
 }
 
 func TestPTVP6CBlockSharingPolicyBlocksDownloadForwardCopyAndShortcut(t *testing.T) {
+	installPhotoOCRTestBackend(t)
 	oldW, oldH, oldGroups, oldSelected, oldOnline := W, H, groups, selected, online
 	oldCopyPixels := viewerCopyPixelsFn
 	defer func() {
@@ -150,6 +151,7 @@ func TestPTVP6CBlockSharingPolicyBlocksDownloadForwardCopyAndShortcut(t *testing
 
 	// 5. Turning off BlockSharing re-enables Forward, Download, OCR, and Ctrl+C copy.
 	setBlockSharingPolicy("g555", false)
+	waitPhotoOCRReady(t, viewer)
 	for _, a := range viewer.toolbar() {
 		if (a.id == "forward" || a.id == "download" || a.id == "ocr") && a.disabled {
 			t.Fatalf("expected %q enabled after disabling BlockSharing", a.id)
@@ -163,7 +165,7 @@ func TestPTVP6CBlockSharingPolicyBlocksDownloadForwardCopyAndShortcut(t *testing
 
 func TestPTVP6CV2ChromeThreeGroupFooterReactionsOCRAndOuterBackdrop(t *testing.T) {
 	oldW, oldH, oldGroups, oldSelected, oldOnline, oldPeople := W, H, groups, selected, online, people
-	oldOCR := photoViewerOCRFn
+	installPhotoOCRTestBackend(t)
 	oldReveal := revealFileStartFn
 	defer func() {
 		closePhoto()
@@ -171,7 +173,6 @@ func TestPTVP6CV2ChromeThreeGroupFooterReactionsOCRAndOuterBackdrop(t *testing.T
 		modalTitle = ""
 		modalAction = nil
 		W, H, groups, selected, online, people = oldW, oldH, oldGroups, oldSelected, oldOnline, oldPeople
-		photoViewerOCRFn = oldOCR
 		revealFileStartFn = oldReveal
 	}()
 
@@ -236,26 +237,20 @@ func TestPTVP6CV2ChromeThreeGroupFooterReactionsOCRAndOuterBackdrop(t *testing.T
 		t.Fatalf("expected header close hover, got kind=%q", viewer.hoverKind)
 	}
 
-	// 3. Click OCR center action -> runs photoViewerOCRFn and opens OCR modal.
-	var ocrCalled atomic.Bool
-	photoViewerOCRFn = func(context.Context, *image.NRGBA) (string, error) {
-		ocrCalled.Store(true)
-		return "Số hóa đơn: 12345", nil
-	}
+	// The scan runs on load. Its button toggles the dim layer in-place.
+	online = &network{hidden: knownHiddenState()}
+	waitPhotoOCRReady(t, viewer)
 	ocrRect := acts[3].rect
 	viewer.click((ocrRect.Min.X+ocrRect.Max.X)/2, (ocrRect.Min.Y+ocrRect.Max.Y)/2, false)
-	for until := time.Now().Add(2 * time.Second); viewer.ocr != nil && time.Now().Before(until); {
-		pollPhotoLocked()
-		time.Sleep(time.Millisecond)
+	if !viewer.ocr.dim || modalTitle != "" || !photoOpen() {
+		t.Fatal("OCR button did not toggle the in-image text layer")
 	}
-	if !ocrCalled.Load() || modalTitle != "Trích xuất văn bản (OCR)" || !strings.Contains(modalText, "12345") {
-		t.Fatalf("OCR action failed: called=%v modal=%q text=%q", ocrCalled.Load(), modalTitle, modalText)
-	}
-	photoViewerKeyWithMods(27, false, false) // Esc closes OCR modal without closing PTV!
-	if modalTitle != "" || !photoOpen() {
-		t.Fatalf("Esc on OCR modal should keep PTV open: modal=%q open=%v", modalTitle, photoOpen())
+	viewer.click((ocrRect.Min.X+ocrRect.Max.X)/2, (ocrRect.Min.Y+ocrRect.Max.Y)/2, false)
+	if viewer.ocr.dim {
+		t.Fatal("OCR button did not deactivate")
 	}
 
+	online = nil
 	// 4. Right-side footer: [Inline Reaction, Toggle Slider, More_24_Line (...)].
 	reactR, sliderR, moreR, hasReact, hasSlider := viewer.layoutFooterRight(fy, 2)
 	if !hasReact || !hasSlider || !(reactR.Max.X < sliderR.Min.X && sliderR.Max.X < moreR.Min.X) {

@@ -24,10 +24,11 @@ func (a *callState) queueLocalMediaState() {
 		return
 	}
 	state := &localMediaState{transport: a.transport, group: a.isGroup}
-	muted, camOn := a.bridge.muted.Load(), a.video && !a.bridge.paused.Load()
+	held := a.mediaHeldLocked()
+	muted, camOn := held || a.bridge.muted.Load(), !held && a.video && !a.bridge.paused.Load()
 	if a.isGroup {
 		callState := 3
-		if a.localHold || a.remoteHold || a.phase == callHeld {
+		if held {
 			callState = 4
 		}
 		state.payload = map[string]any{"callId": a.callID, "hostCall": a.hostID.String(), "userId": a.selfID.String(), "callstate": callState, "audiostate": boolInt(!muted), "videostate": boolInt(camOn), "params": ""}

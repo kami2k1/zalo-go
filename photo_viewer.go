@@ -271,6 +271,7 @@ type photoViewer struct {
 	full                   *tex
 	texRenderer            uintptr // SDL_Renderer owning full + railThumbs
 	lastPixels             *image.NRGBA
+	ownedPixels            *photoPixelOwner
 	zoom, rotation, dx, dy int
 	anchorX, anchorY       int
 	dragging               bool
@@ -295,6 +296,7 @@ type photoViewer struct {
 	railHasChildren        bool
 	nearby                 *photoNeighbors
 	ocr                    *photoOCR
+	ocrCache               *photoOCRCache
 	dlCancel               context.CancelFunc
 	dlPending              <-chan viewerDownloadResult
 	dlChoosing             bool
@@ -437,6 +439,7 @@ func (v *photoViewer) cleanupResources() {
 		v.nearby = nil
 	}
 	v.stopOCR()
+	v.ocrCache = nil
 	v.dlChoosing = false
 	if v.cancel != nil {
 		v.cancel()
@@ -473,10 +476,7 @@ func (v *photoViewer) cleanupResources() {
 	v.railThumbOrder = nil
 	v.railThumbPending = nil
 	v.railThumbFailed = nil
-	if v.lastPixels != nil {
-		clear(v.lastPixels.Pix)
-		v.lastPixels = nil
-	}
+	v.releaseViewerPixels()
 }
 
 func viewerCaption(m inbox.Message, c inbox.Card) string {
@@ -653,11 +653,13 @@ func openPhotoEntryFrom(entry photoEntry, keepSliderState bool, railScroll int, 
 	runOpen := func() {
 		prevHide := false
 		var previousRail *photoNeighbors
+		var previousOCR *photoOCRCache
 		var prevThumbs map[string]*tex
 		var prevOrder []string
 		if keepSliderState && viewer != nil {
 			prevHide = viewer.hideSlider
 			previousRail = viewer.nearby
+			previousOCR = viewer.ocrCache
 			// Reuse already-decoded rail thumbnails across slides in the same viewer session.
 			if viewer.texRenderer == 0 || viewer.texRenderer == renderer {
 				prevThumbs = viewer.railThumbs
@@ -689,6 +691,7 @@ func openPhotoEntryFrom(entry photoEntry, keepSliderState bool, railScroll int, 
 			railScroll:      railScroll,
 			railAutoFollow:  autoFollow,
 			panelSource:     panelSource,
+			ocrCache:        previousOCR,
 			railThumbs:      prevThumbs,
 			railThumbOrder:  prevOrder,
 			videoControlsAt: viewerNowFn(),
@@ -1064,7 +1067,8 @@ func (v *photoViewer) setPixels(im *image.NRGBA) {
 	previewUploadID++
 	ck := "ptv-full:" + strconv.FormatUint(previewUploadID, 10)
 	v.full = &tex{id: id, w: w, h: h, src: rr(0, 0, w, h), srcNRGBA: im, cacheKey: ck}
-	v.lastPixels = im
+	v.replaceOCRFrame()
+	v.ownViewerPixels(im)
 	v.texRenderer = renderer
 	v.failed = false
 }
@@ -1534,7 +1538,9 @@ func pollPhotoLocked() bool {
 			one := []inbox.Message{v.message}
 			groups.store.ApplyChanges(slot, one)
 			if one[0].Recalled || one[0].DeletedForMe {
-				closePhoto()
+				if !v.showAfterRemoval(slot, one[0]) {
+					closePhoto()
+				}
 				return true
 			}
 			if one[0].Reaction != v.message.Reaction || one[0].ReactionCount != v.message.ReactionCount {
@@ -1544,6 +1550,11 @@ func pollPhotoLocked() bool {
 		}
 	}
 	changed := v.pollNeighbors()
+	if n := v.nearby; n != nil && n.revision != n.store.Revision() {
+		previous := v.railEntries
+		entries, _ := v.neighborEntries()
+		changed = changed || !slices.Equal(previous, entries)
+	}
 	if changed && v.message.DeletedForMe {
 		closePhoto()
 		return true
@@ -1555,9 +1566,6 @@ func pollPhotoLocked() bool {
 			closePhoto()
 			return true
 		}
-	}
-	if v.pollOCR() {
-		changed = true
 	}
 	if v.pollProcessing(now) {
 		changed = true
@@ -1633,9 +1641,13 @@ func pollPhotoLocked() bool {
 			} else {
 				v.fetchFailed(res)
 			}
+			v.pollOCR()
 			return true
 		default:
 		}
+	}
+	if v.pollOCR() {
+		changed = true
 	}
 	if v.animation.tick(v.full) {
 		changed = true
@@ -1645,7 +1657,7 @@ func pollPhotoLocked() bool {
 
 func isViewerMediaType(t model.MsgType) bool {
 	switch t {
-	case model.MsgTypePhoto, model.MsgTypeVideo, model.MsgTypeGIF, model.MsgTypeSticker, inbox.MsgTypeDoodle, inbox.MsgTypePhotoGroup:
+	case model.MsgTypePhoto, model.MsgTypeVideo, inbox.MsgTypeDoodle, inbox.MsgTypePhotoGroup:
 		return true
 	}
 	return false
@@ -1654,6 +1666,7 @@ func isViewerMediaType(t model.MsgType) bool {
 // collectPhotoEntries orders timeline photos & videos chronologically (oldest -> newest)
 // while keeping grouped album runs strictly ordered by AlbumIndex.
 func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry, int) {
+	page, current = preparePhotoRail(page, current, current.primaryKey() == "")
 	now := viewerNowFn().UnixMilli()
 	runs := inbox.GroupAlbums(page)
 	runByIdx := map[int]inbox.AlbumRun{}
@@ -1689,7 +1702,7 @@ func collectPhotoEntries(page []inbox.Message, current photoEntry) ([]photoEntry
 			// here would restore a revoked or replaced child (and siblings).
 			inlineParentPresent = true
 		}
-		if !isViewerMediaType(c.Type) && !mediaURL(m.Thumb) {
+		if !viewerRailMedia(m, c.Type) {
 			return
 		}
 		if c.Type == inbox.MsgTypePhotoGroup && len(c.Items) > 0 {
@@ -1834,15 +1847,30 @@ func (v *photoViewer) neighborEntries() ([]photoEntry, int) {
 		childStore = groups.store
 		childRevision = childStore.Revision()
 	}
+	// The on-screen timeline may still be a frame behind the inbox at the
+	// time a delete event advances the viewer. Recheck its parent messages
+	// as well as album children before offering that page for navigation.
+	checkTimeline := v.nearby == nil && source == nil && childStore != nil
 	if v.railEntries != nil && (v.railExpires == 0 || now < v.railExpires) &&
-		(!v.railHasChildren || v.railChildStore == childStore && v.railChildRevision == childRevision) &&
+		(!checkTimeline && !v.railHasChildren || v.railChildStore == childStore && v.railChildRevision == childRevision) &&
 		slices.Equal(v.railPage, page) {
 		return v.railEntries, v.railEntryIndex
 	}
 	v.railPage = slices.Clone(page)
 	v.railChildStore, v.railChildRevision = childStore, childRevision
+	if checkTimeline {
+		page = slices.Clone(page)
+		childStore.ApplyChanges(origin, page)
+	}
 	entries, at := collectPhotoEntries(page, v.entry)
 	entries, at, v.railExpires, v.railHasChildren = checkRailChildren(entries, at, childStore, origin)
+	if at >= 0 && at < len(entries) && samePromotedPhoto(v.message, entries[at].message) {
+		v.message, v.entry = entries[at].message, entries[at]
+		v.link = v.entry.primaryKey()
+		if viewer == v {
+			expandedPhoto = v.link
+		}
+	}
 	v.preserveRailPosition(v.railEntries, entries)
 	v.railEntries, v.railEntryIndex = entries, at
 	return v.railEntries, v.railEntryIndex
@@ -1870,7 +1898,10 @@ func (v *photoViewer) next(delta int) {
 	}
 	list, i := v.neighborEntries()
 	if len(list) > 1 && i >= 0 && i < len(list) {
-		nextIdx := (i + delta + len(list)) % len(list)
+		nextIdx := i + delta
+		if nextIdx < 0 || nextIdx >= len(list) {
+			return
+		}
 		if nextIdx <= 2 {
 			v.maybeLoadMore()
 		}
@@ -1988,9 +2019,10 @@ func (v *photoViewer) startDownloadEntry(e photoEntry) {
 	} else {
 		v.dlStatus = "Đang tải ảnh…"
 	}
+	dest := activeDownloadTarget()
 	online.wg.Go(func() {
 		defer stop()
-		dir, err := safeDownloadDir()
+		dir, err := dest.forSave()
 		if err != nil {
 			ch <- viewerDownloadResult{err: err}
 			close(ch)
@@ -2106,14 +2138,17 @@ func (v *photoViewer) toolbar() []viewerAction {
 	noZoomIn := noImage || v.zoom >= v.maxZoom()
 	noZoomOut := noImage || v.zoom <= viewerMinZoom
 
-	return []viewerAction{
+	actions := []viewerAction{
 		{id: "forward", icon: "Share_24_Line", tooltip: "Chia sẻ", group: 0, disabled: noFwd},
 		{id: "download", icon: "Download_24_Line", tooltip: "Lưu về máy (S)", group: 0, disabled: noDL},
 		{id: "rot_left", icon: "Rotation_24_Line", tooltip: "Xoay trái (Shift+R)", group: 1, disabled: noImage},
-		{id: "ocr", icon: "ScanText_24_Line", tooltip: "Trích xuất văn bản", group: 1, disabled: noImage || blockShare || v.lastPixels == nil || v.ocr != nil},
 		{id: "zoom_in", icon: "Zoomin_24_Line", tooltip: "Phóng to (+)", group: 2, disabled: noZoomIn},
 		{id: "zoom_out", icon: "ZoomOut_24_Line", tooltip: "Thu nhỏ (-)", group: 2, disabled: noZoomOut},
 	}
+	if a, ok := v.ocrAction(); ok {
+		actions = slices.Insert(actions, 3, a)
+	}
+	return actions
 }
 
 func (v *photoViewer) layoutFooterCenter(fy int) ([]viewerAction, []int) {
@@ -2760,6 +2795,7 @@ func (v *photoViewer) draw() {
 			clip(0, viewerHeaderH, cw, bodyH)
 			api.SetTextureColorMod(t.id, 255, 255, 255)
 			api.RenderCopyEx(renderer, t.id, &t.src, &dest, float64(v.rotation*90), 0, 0)
+			v.drawOCR()
 			unclip()
 		}
 		if v.loadingIndicator(viewerNowFn()) {
@@ -2926,7 +2962,7 @@ func (v *photoViewer) draw() {
 		fill(dx, fy+(viewerFooterH-16)/2, 1, 16, viewerGroupSepCol)
 	}
 	for _, act := range acts {
-		if !act.disabled && v.hoverKind == "footer" && v.hoverID == act.id {
+		if !act.disabled && (act.on || v.hoverKind == "footer" && v.hoverID == act.id) {
 			box(act.rect.Min.X, act.rect.Min.Y, act.rect.Dx(), act.rect.Dy(), 6, viewerHoverBg)
 		}
 		col := uint32(white)
@@ -3268,6 +3304,9 @@ func (v *photoViewer) click(x, y int, double bool) {
 	if v.failed {
 		return
 	}
+	if v.ocrMouseDown(x, y, double) {
+		return
+	}
 	// Double-click zooms photo
 	if double {
 		if v.zoom > viewerMinZoom {
@@ -3334,6 +3373,9 @@ func (v *photoViewer) keyWithMods(code int, ctrl, shift bool) bool {
 	}
 
 	if ctrl {
+		if v.ocrKeyDown(code) {
+			return true
+		}
 		switch code {
 		case 'c', 'C':
 			v.copyCurrentImage()
@@ -3525,6 +3567,9 @@ func photoViewerRightClick(x, y int) bool {
 	}
 	// Main canvas right-click targets current item.
 	if y >= viewerHeaderH && y < H-viewerFooterH {
+		if v.ocrContextMenu(x, y) {
+			return true
+		}
 		showActionForPhotoViewItem(v.entry, x, y, true)
 		return true
 	}
@@ -3661,6 +3706,9 @@ func photoViewerHover(x, y int) bool {
 		}
 	}
 
+	if v.ocrHover(pt, cw) {
+		changed = true
+	}
 	if v.hoverKind == "" && pt.In(v.retryTarget(cw, bodyH)) && !pt.In(v.captionBoxRect) {
 		v.hoverKind = "retry"
 		v.lastTooltipText = "Thử lại"
@@ -3683,6 +3731,9 @@ func photoViewerMotion(x, y int, leftDown bool) bool {
 	v := currentPhoto()
 	if v == nil {
 		return false
+	}
+	if v.ocrMotion(x, y, leftDown) {
+		return true
 	}
 	if !leftDown {
 		v.dragging = false
@@ -3710,7 +3761,7 @@ func photoViewerMouseUp() bool {
 	if viewer == nil {
 		return false
 	}
-	was := viewer.dragging || viewer.videoScrubbing || viewer.videoVolDragging
+	was := viewer.ocrMouseUp() || viewer.dragging || viewer.videoScrubbing || viewer.videoVolDragging
 	viewer.dragging = false
 	viewer.videoScrubbing = false
 	viewer.videoVolDragging = false

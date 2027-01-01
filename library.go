@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -37,19 +36,18 @@ const (
 var libraryTabs = []string{"Ảnh/Video", "File", "Link"}
 
 type chatLibrary struct {
-	slot          int
-	id            model.ID
-	tab           int
-	after         inbox.Message
-	previous      []inbox.Message
-	serverLastID  model.ID
-	prevServerIDs []model.ID
-	term          string
-	senderFilter  string
-	dateFilter    int
-	typeFilter    int
-	senders       []string
-	serverNote    string
+	slot         int
+	id           model.ID
+	tab          int
+	cursor       libraryCursor
+	previous     []libraryCursor
+	term         string
+	senderFilter string
+	senderUID    model.ID
+	dateFilter   int
+	typeFilter   int
+	senders      []personChoice
+	serverNote   string
 }
 
 // libraryKind classifies a message for the shared media library strictly from
@@ -62,7 +60,7 @@ type chatLibrary struct {
 //	4 = link
 //	5 = voice
 func libraryKind(m inbox.Message) int {
-	if m.Recalled || m.Transient || m.Expire(time.Now().UnixMilli()) {
+	if m.DeletedForMe || m.Expired || m.Recalled || m.Transient || m.Expire(time.Now().UnixMilli()) {
 		return 0
 	}
 	c := m.Card()
@@ -190,33 +188,32 @@ func (l *chatLibrary) eligible(m inbox.Message) bool {
 }
 
 func (l *chatLibrary) matchesFilters(m inbox.Message, now time.Time) bool {
+	return l.matchesFiltersFor(m, now, l.mediaQuery().self)
+}
+
+func (l *chatLibrary) matchesFiltersFor(m inbox.Message, now time.Time, self model.ID) bool {
 	k := libraryKind(m)
 	if libraryTabForKind(k) != l.tab {
 		return false
 	}
-	if l.senderFilter != "" {
-		want := searchFold(l.senderFilter)
-		if searchFold(m.Sender) != want && m.UID != l.senderFilter {
+	if l.senderUID != "" {
+		if mediaSenderIDFor(m, self) != l.senderUID {
+			return false
+		}
+	} else if l.senderFilter != "" {
+		// Legacy and sample filters can carry just a label or a numeric ID.
+		if validSenderUID(l.senderFilter) || l.senderFilter == "0" {
+			if mediaSenderIDFor(m, self).String() != l.senderFilter {
+				return false
+			}
+		} else if searchFold(m.Sender) != searchFold(l.senderFilter) {
 			return false
 		}
 	}
-	if l.dateFilter != libraryDateAll && m.At > 0 {
-		at := time.UnixMilli(m.At)
-		switch l.dateFilter {
-		case libraryDateToday:
-			y1, m1, d1 := now.Date()
-			y2, m2, d2 := at.Date()
-			if y1 != y2 || m1 != m2 || d1 != d2 {
-				return false
-			}
-		case libraryDate7Days:
-			if at.Before(now.AddDate(0, 0, -7)) {
-				return false
-			}
-		case libraryDate30Days:
-			if at.Before(now.AddDate(0, 0, -30)) {
-				return false
-			}
+	if l.dateFilter != libraryDateAll {
+		start, end := l.dateRangeMS(now)
+		if m.At < start || m.At > end {
+			return false
 		}
 	}
 	if l.typeFilter != 0 {
@@ -948,18 +945,7 @@ func fetchServerMediaPreview(ctx context.Context, c *zalo.Client, id model.ID, d
 }
 
 func (l *chatLibrary) collectSenders(list []inbox.Message) {
-	seen := map[string]bool{}
-	var names []string
-	for _, m := range list {
-		s := strings.TrimSpace(m.Sender)
-		if s == "" || seen[s] {
-			continue
-		}
-		seen[s] = true
-		names = append(names, s)
-	}
-	sort.Strings(names)
-	l.senders = names
+	l.senders = mediaSenderChoices(l.id, l.slot, mediaSenderCandidates(list, l.senders, l.senderUID), rightPanel)
 }
 
 func (l *chatLibrary) openFilterSheet() {
@@ -974,10 +960,17 @@ func (l *chatLibrary) openFilterSheet() {
 	}
 	d.add("User_24_Line", "Lọc theo người gửi", senderDetail, func() {
 		s := newSheet("Chọn người gửi", l.openFilterSheet)
-		s.add("User_24_Line", "Tất cả người gửi", "", func() { l.senderFilter = ""; l.resetPaging(); l.open() })
-		for _, name := range l.senders {
-			n := name
-			s.add("User_24_Line", n, "", func() { l.senderFilter = n; l.resetPaging(); l.open() })
+		s.search, s.hint = true, "Tìm kiếm"
+		s.add("User_24_Line", "Tất cả người gửi", "", func() { l.senderFilter, l.senderUID = "", ""; l.resetPaging(); l.open() })
+		for _, who := range l.senders {
+			s.rows = append(s.rows, sheetRow{title: who.name, person: &who, pick: func() {
+				if !l.valid() {
+					return
+				}
+				l.senderFilter, l.senderUID = who.name, who.id
+				l.resetPaging()
+				l.open()
+			}})
 		}
 	})
 
@@ -1008,7 +1001,7 @@ func (l *chatLibrary) openFilterSheet() {
 
 	if l.senderFilter != "" || l.dateFilter != libraryDateAll || l.typeFilter != 0 {
 		d.remove("Xóa tất cả bộ lọc", func() {
-			l.senderFilter = ""
+			l.senderFilter, l.senderUID = "", ""
 			l.dateFilter = libraryDateAll
 			l.typeFilter = 0
 			l.resetPaging()
@@ -1018,10 +1011,8 @@ func (l *chatLibrary) openFilterSheet() {
 }
 
 func (l *chatLibrary) resetPaging() {
-	l.after = inbox.Message{}
+	l.cursor = libraryCursor{}
 	l.previous = nil
-	l.serverLastID = ""
-	l.prevServerIDs = nil
 }
 
 func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expired bool) {
@@ -1114,14 +1105,15 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 				if name == "" {
 					name = title
 				}
-				item.add("Download_24_Line", "Tải xuống", "Downloads/ZaloGo · tối đa 256 MB", func() {
+				item.add("Download_24_Line", "Tải xuống", "Tối đa 256 MB", func() {
 					if !l.valid() {
 						return
 					}
 					thread := l.id
+					dest := activeDownloadTarget()
 					item.asyncFor(false, 3*time.Minute, func(ctx context.Context, _ *zalo.Client) (func(), error) {
 						ctx = withSavedPhotoMessage(ctx, thread, m)
-						dir, err := safeDownloadDir()
+						dir, err := dest.forSave()
 						if err != nil {
 							return nil, err
 						}
@@ -1158,7 +1150,7 @@ func (l *chatLibrary) openItemMenu(d *deskSheet, m inbox.Message, kind int, expi
 	}
 }
 
-func (l *chatLibrary) show(d *deskSheet, list []inbox.Message, more bool, nextServerID model.ID) {
+func (l *chatLibrary) show(d *deskSheet, list []inbox.Message, more bool, next libraryCursor) {
 	if d != sheet || !l.valid() {
 		return
 	}
@@ -1271,21 +1263,11 @@ func (l *chatLibrary) show(d *deskSheet, list []inbox.Message, more bool, nextSe
 			},
 		})
 	}
-	if more && (len(list) > 0 || !nextServerID.IsEmpty()) {
-		var boundary inbox.Message
-		if len(list) > 0 {
-			boundary = list[len(list)-1]
-		}
+	if more && next != l.cursor {
 		d.add("caret-down", "Xem thêm mục cũ hơn", "", func() {
 			l.term = d.input
-			l.previous = append(l.previous, l.after)
-			l.prevServerIDs = append(l.prevServerIDs, l.serverLastID)
-			if boundary.ID != "" {
-				l.after = inbox.Message{ID: boundary.ID, At: boundary.At}
-			}
-			if !nextServerID.IsEmpty() {
-				l.serverLastID = nextServerID
-			}
+			l.previous = append(l.previous, l.cursor)
+			l.cursor = next
 			l.open()
 		})
 	}
@@ -1305,12 +1287,8 @@ func (l *chatLibrary) open() {
 	if len(l.previous) > 0 {
 		d.goBack = func() {
 			n := len(l.previous) - 1
-			l.after = l.previous[n]
+			l.cursor = l.previous[n]
 			l.previous = l.previous[:n]
-			if len(l.prevServerIDs) > 0 {
-				l.serverLastID = l.prevServerIDs[len(l.prevServerIDs)-1]
-				l.prevServerIDs = l.prevServerIDs[:len(l.prevServerIDs)-1]
-			}
 			l.term = d.input
 			l.open()
 		}
@@ -1334,7 +1312,7 @@ func (l *chatLibrary) open() {
 				items = append(items, m)
 			}
 		}
-		l.show(d, items, false, "")
+		l.show(d, items, false, libraryCursor{})
 		if l.tab == libraryTabMedia && l.senderFilter == "" && l.dateFilter == libraryDateAll && l.typeFilter != 2 {
 			for i := range 8 {
 				idx := i
@@ -1345,7 +1323,7 @@ func (l *chatLibrary) open() {
 	}
 
 	var initial []inbox.Message
-	if l.after.ID == "" {
+	if l.cursor.local.ID == "" && !l.cursor.localDone {
 		for _, m := range groups.page {
 			if m.DeletedForMe || m.Recalled || m.Expired || libraryTabForKind(libraryKind(m)) == l.tab {
 				initial = append(initial, m)
@@ -1353,58 +1331,22 @@ func (l *chatLibrary) open() {
 		}
 	}
 	if online == nil || (online.archive == nil && online.c == nil) {
-		l.show(d, initial, false, "")
+		l.show(d, initial, false, libraryCursor{})
 		return
 	}
 
-	a := online.archive
-	start := l.after
-	serverCursor := l.serverLastID
-	direct := l.isDirect()
-	tab := l.tab
+	a, id, direct, query, cursor := online.archive, l.id, l.isDirect(), l.mediaQuery(), l.cursor
 	d.asyncFor(false, 30*time.Second, func(ctx context.Context, client *zalo.Client) (func(), error) {
-		localList := initial
-		localMore := false
-		if a != nil {
-			var err error
-			localList, localMore, err = collectLocalArchiveTab(ctx, a, l.id, tab, start, initial, 100)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		// Merge server media store results (ListMediaStore / ListOneOneMedia)
-		// without ever wiping local archive results if server fails.
-		var serverItems []inbox.Message
-		var serverMore bool
-		var nextServerID model.ID
-		var serverNote string
-		if client != nil && client.File != nil {
-			srv, more, nextID, err := fetchServerMediaStore(ctx, client, l.id, direct, tab, 50, serverCursor)
-			if err == nil {
-				if a != nil && len(srv) > 0 {
-					_ = a.redact(ctx, l.id, srv)
-				}
-				serverItems = srv
-				serverMore = more
-				nextServerID = nextID
-			} else if isHTTPNotFound(err) {
-				// Server media store endpoint is unavailable for this conversation; keep local archive silently.
-			} else if len(localList) > 0 {
-				serverNote = "Đang hiển thị kho lưu trữ trên máy (không đồng bộ được máy chủ)"
-			} else {
-				serverNote = "Chưa tải được dữ liệu từ máy chủ"
-			}
-		}
-
-		merged := mergeLibraryItems(localList, serverItems)
-		if err := filterRemovedMedia(a, l.id, &merged); err != nil {
+		page, err := readLibraryPage(ctx, client, a, id, direct, query, cursor, initial, libraryLocalLimit(query.tab, 100))
+		if err != nil {
 			return nil, err
 		}
-		hasMore := localMore || serverMore
 		return func() {
-			l.serverNote = serverNote
-			l.show(d, merged, hasMore, nextServerID)
+			if d != sheet || !l.valid() || l.cursor != cursor || l.mediaQuery() != query {
+				return
+			}
+			l.serverNote = page.note
+			l.show(d, page.items, page.next.more(), page.next)
 		}, nil
 	})
 }
@@ -1438,6 +1380,7 @@ func (l *chatLibrary) click(d *deskSheet, b sheetBounds, x, y int) bool {
 			tab:          index,
 			term:         d.input,
 			senderFilter: l.senderFilter,
+			senderUID:    l.senderUID,
 			dateFilter:   l.dateFilter,
 		}
 		next.open()
@@ -1469,80 +1412,6 @@ func collectSampleLibraryItems(slot, tab int) []inbox.Message {
 	return items
 }
 
-func collectLocalArchiveTab(ctx context.Context, a *archive, id model.ID, tab int, start inbox.Message, initial []inbox.Message, maxItems int) ([]inbox.Message, bool, error) {
-	if maxItems <= 0 {
-		maxItems = 100
-	}
-	var localList []inbox.Message
-	localMore := false
-	seen := map[string]int{}
-	nowMS := time.Now().UnixMilli()
-	for _, m := range initial {
-		if m.ID == "" && libraryTabForKind(libraryKind(m)) == tab && len(localList) < maxItems {
-			localList = append(localList, m)
-		}
-	}
-	if a != nil {
-		before := start
-		for {
-			page, e := a.page(ctx, id, before)
-			if e != nil {
-				return nil, false, e
-			}
-			if len(page) == 0 {
-				break
-			}
-			for _, m := range page {
-				if libraryTabForKind(libraryKind(m)) == tab && seen[m.ID] == 0 {
-					if len(localList) == maxItems {
-						localMore = true
-						break
-					}
-					seen[m.ID] = len(localList) + 1
-					localList = append(localList, m)
-				}
-			}
-			if localMore || len(page) < inbox.MaxPage || page[len(page)-1].ID == before.ID {
-				break
-			}
-			before = page[len(page)-1]
-		}
-		if start.ID == "" {
-			var fresh []inbox.Message
-			for _, m := range initial {
-				if i := seen[m.ID]; i != 0 && m.ID != "" {
-					localList[i-1] = mergeHistoryCopy(localList[i-1], m, nowMS)
-					continue
-				}
-				if libraryTabForKind(libraryKind(m)) == tab && m.ID != "" && (!localMore || len(localList) == 0 || m.At > localList[0].At) {
-					fresh = append(fresh, m)
-				}
-			}
-			if len(fresh) > 0 {
-				localList = append(fresh, localList...)
-			}
-		}
-		if err := a.redact(ctx, id, localList); err != nil {
-			return nil, false, err
-		}
-		return localList, localMore, nil
-	}
-	for _, m := range initial {
-		if m.ID != "" {
-			if i := seen[m.ID]; i != 0 {
-				localList[i-1] = mergeHistoryCopy(localList[i-1], m, nowMS)
-				continue
-			}
-			if len(localList) >= maxItems || libraryTabForKind(libraryKind(m)) != tab {
-				continue
-			}
-			seen[m.ID] = len(localList) + 1
-			localList = append(localList, m)
-		}
-	}
-	return localList, false, nil
-}
-
 // loadThreadMediaPreviews collects up to 8 Ảnh/Video, 3 File, and 3 Link items
 // from the local archive + FileService PreviewMediaStore/PreviewOneOneMedia for
 // the docked Right Panel GENERAL view.
@@ -1556,12 +1425,12 @@ func loadThreadMediaPreviews(ctx context.Context, c *zalo.Client, a *archive, id
 			}
 		}
 	}
-	removed, err := removedLibraryItems(a, id)
+	removed, err := libraryExclusions(a, id, page)
 	if err != nil {
 		return nil, nil, nil
 	}
 	fetchOne := func(tab, limit int) []inbox.Message {
-		loc, _, _ := collectLocalArchiveTab(ctx, a, id, tab, inbox.Message{}, page, limit*2)
+		loc, _ := readLocalLibrary(ctx, a, id, libraryQuery{tab: tab}, &libraryCursor{}, page, limit*2, removed)
 		merged := mergeLibraryItems(loc, srv)
 		nowMS := time.Now().UnixMilli()
 		filtered := merged[:0]
@@ -1580,36 +1449,4 @@ func loadThreadMediaPreviews(ctx context.Context, c *zalo.Client, a *archive, id
 		return filtered
 	}
 	return fetchOne(libraryTabMedia, 8), fetchOne(libraryTabFile, 3), fetchOne(libraryTabLink, 3)
-}
-
-// loadMediaStorePage loads one merged page (local archive + server media store)
-// for the docked rpMedia sub-view.
-func loadMediaStorePage(ctx context.Context, c *zalo.Client, a *archive, id model.ID, direct bool, tab int, start inbox.Message, serverCursor model.ID, initial []inbox.Message) ([]inbox.Message, bool, model.ID, string) {
-	localList, localMore, _ := collectLocalArchiveTab(ctx, a, id, tab, start, initial, 60)
-	var serverItems []inbox.Message
-	var serverMore bool
-	var nextServerID model.ID
-	var note string
-	if c != nil && c.File != nil && ctx.Err() == nil {
-		srv, more, nextID, err := fetchServerMediaStore(ctx, c, id, direct, tab, 50, serverCursor)
-		if err == nil {
-			if a != nil && len(srv) > 0 {
-				_ = a.redact(ctx, id, srv)
-			}
-			serverItems = srv
-			serverMore = more
-			nextServerID = nextID
-		} else if !isHTTPNotFound(err) {
-			if len(localList) > 0 {
-				note = "Đang hiển thị kho lưu trữ trên máy"
-			} else {
-				note = "Chưa tải được dữ liệu từ máy chủ"
-			}
-		}
-	}
-	merged := mergeLibraryItems(localList, serverItems)
-	if err := filterRemovedMedia(a, id, &merged); err != nil {
-		return nil, false, "", "Chưa tải được kho lưu trữ"
-	}
-	return merged, localMore || serverMore, nextServerID, note
 }

@@ -1,5 +1,21 @@
 # Kiểm tra từng màn hình với Zalo PC
 
+## Lượt rà ngày 02/01/2027
+
+Đối chiếu Zalo PC 26.12.20 và [core 29b4655](https://github.com/kami2k1/zalo-api/commit/29b4655). [Bản đồ JS](../map.md) có 1.050 mốc trong 202 tệp. Riêng 118 tệp gốc của phiên bản này đã đọc hết 62 tệp, đọc một phần 53 và còn 3 chưa đọc trực tiếp. Đối chiếu SHA-256 của cả 4.373 tệp không thấy sai lệch. Trong 436 vị trí gọi API tĩnh, vẫn còn [6 phương thức HTTP chưa xác nhận](API-CONTRACTS.tsv).
+
+| Chức năng | Đã kiểm tra | Giới hạn |
+| --- | --- | --- |
+| Cuộn trong hai cửa sổ | Thử ảnh đổi chiều cao 410 xuống 140 px, dòng đang đọc giữ y=670. Chỉ theo tin mới ở khoảng cách nhỏ hơn ngưỡng tài khoản, mặc định 100 px. | Bài thử dùng SDL và ảnh mẫu. Không lấy số đo của trang cũ sau khi chuyển trang hoặc đổi chiều rộng. |
+| Thư viện | Kiểm tra 180 ảnh cùng mili giây, trước sửa chỉ có 98 mã. Cả kho và bảng bên phải lấy đủ 101 ảnh qua 50, 50 và 1. Lọc theo mã người gửi, loại tin xóa riêng, thu hồi và hết hạn. | Dữ liệu phân trang mô phỏng. Với 14 ảnh đã gửi trên tài khoản thật, hiện 4 ảnh, 9 ảnh không tìm thấy và 1 lỗi tạm thời. Không thấy ảnh tải thành công mà giao diện bỏ qua trong mẫu này. |
+| Cài đặt tin nhắn | Thử bấm đổi và mở thư mục. Kiểm tra hộp chọn Windows bằng COM, hủy, đổi tài khoản, khởi động lại và ổ bị ngắt. Kiểm tra tách trạng thái đang soạn nhận vào và gửi đi. | Chưa chạy hộp thoại trên Linux. Thay đổi nơi tải tệp không di chuyển lịch sử. |
+| Cuộc gọi | Kiểm tra tắt camera khi dừng chia sẻ, đổi thiết bị, giữ cuộc gọi, thu nhỏ và gói đang truyền. Mười bài hồi quy chạy 50 lượt. | Nguồn hình tổng hợp, UDP nội bộ và sự kiện SDL. Chưa đo hình, âm thanh ở máy đối phương. |
+| OCR | Kiểm tra cờ theo tài khoản, chọn từ trên ảnh xoay, hủy khi chuyển ảnh và bộ nhận dạng Windows thật trên ảnh chữ mẫu. | Không bảo đảm ngôn ngữ chưa cài. Chưa đối chiếu độ chính xác với bộ nhận dạng của Zalo. |
+
+Đã chạy 1.650 bài chính, 75 bài nội bộ và công cụ Go, 25 bài Python và kiểm tra tĩnh cho Windows và Linux. Bộ kiểm tra mặc định bỏ qua 21 bài cần điều kiện riêng.
+
+Tám bài chỉ đọc chạy riêng dùng tài khoản đã đăng nhập, kho cục bộ và cửa sổ SDL riêng. My Documents khớp 28/28 tin gần nhất và 535/535 tin cũ trên 13 trang. Khi cuộn hai chiều, 567 bản ghi tạo 564 dòng cùng 3 bản trùng đã gộp. Tìm được tin nằm ngoài 32 tin đầu tiên. Sáu cửa sổ thử hiển thị được 5 bản xem trước ghim nhưng chưa lấy được tin gốc nào trong mẫu. Hai lượt thử 20 gợi ý sticker có 5–6 bộ phát đang hiển thị và 4–5 vùng thay đổi điểm ảnh. Hai nhóm trùng tên cho hai trạng thái khác nhau, nhóm còn tham gia được thử đến bước hủy. Trạng thái V2 đã lưu báo 1.871 gói, 674.154 tin đã nhập, có xác nhận ghi và ACK. Đây là lần chuyển cũ. Chưa chạy lại một lượt đồng bộ điện thoại mới.
+
 ## Lượt rà ngày 01/01/2027
 
 Đối chiếu Zalo PC **26.12.20** với core [8ea1a7a](https://github.com/kami2k1/zalo-api/commit/8ea1a7a89fbce8e6cf88254c3b36c27601791534). [Bản đồ JS](../map.md) có 954 mốc trong 202 tệp. Trong 118 tệp gốc của phiên bản này, đã đọc hết 56, đọc một phần 59 và chưa đọc trực tiếp 3 tệp. Các số liệu bên dưới ghi nhận từng ca kiểm tra tại thời điểm chạy.

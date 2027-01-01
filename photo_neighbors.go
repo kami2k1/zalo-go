@@ -19,73 +19,135 @@ type photoNeighbors struct {
 	cancel                 context.CancelFunc
 	pending                <-chan []inbox.Message
 	archived, live, merged []inbox.Message
+	arrivals               []inbox.Message
+	latest                 inbox.Message
 	revision               uint64
 	dirty                  bool
 }
 
-const (
-	photoNeighborsPerSide = 20
-	// A text-only chat may contain millions of rows. Keep work on opening
-	// one image bounded while allowing several intervening pages of text.
-	photoNeighborScanPages = 16
-)
+const photoNeighborsPerSide = 20
 
-// The archive's indexed (timestamp, message tag) cursor is strict at both
-// ends, including for many messages in the same millisecond.
+// A media query returns the nearest pictures in time, even when several
+// pages of ordinary text lie in between. The SQL cursor is a storage tag,
+// not a presentation key. Finish timestamp ties on both sides of the
+// cursor before trimming to the twenty closest images in either direction.
 func readPhotoNeighbors(ctx context.Context, a *archive, thread model.ID, anchor inbox.Message) ([]inbox.Message, error) {
+	return scanPhotoNeighbors(ctx, a, thread, anchor, nil)
+}
+
+func scanPhotoNeighbors(ctx context.Context, a *archive, thread model.ID, anchor inbox.Message, progress func([]inbox.Message)) ([]inbox.Message, error) {
 	if a == nil || thread == "" || anchor.ID == "" || anchor.At <= 0 || anchor.Transient ||
 		(anchor.ThreadID != "" && !sameViewerThread(anchor.ThreadID, thread.String())) {
 		return nil, nil
 	}
 	now := time.Now().UnixMilli()
-	sides := [2][]inbox.Message{}
-	for side := range sides {
-		newer := side == 1
-		cursor := anchor
-		for range photoNeighborScanPages {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+	const chunk = 4 * inbox.MaxPage
+	limit := time.Now().Add(2500 * time.Millisecond)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(limit) {
+		limit = deadline
+	}
+	type cursor struct {
+		msg  inbox.Message
+		done bool
+	}
+	cursors := [2]cursor{{msg: anchor}, {msg: anchor}}
+	var before, after []inbox.Message
+	take := func(m inbox.Message) {
+		if compareViewerTime(m, anchor, false) < 0 {
+			before = append(before, m)
+		} else {
+			after = append(after, m)
+		}
+	}
+	sortSide := func(rows []inbox.Message, forward bool) []inbox.Message {
+		slices.SortFunc(rows, func(a, b inbox.Message) int {
+			if forward {
+				return compareViewerTime(a, b, false)
 			}
-			page, err := a.window(ctx, thread, cursor, newer)
+			return compareViewerTime(b, a, false)
+		})
+		if len(rows) > photoNeighborsPerSide {
+			clear(rows[photoNeighborsPerSide:])
+			rows = rows[:photoNeighborsPerSide]
+		}
+		return rows
+	}
+	snapshot := func() ([]inbox.Message, error) {
+		out := make([]inbox.Message, 0, len(before)+1+len(after))
+		for i := len(after) - 1; i >= 0; i-- {
+			out = append(out, after[i])
+		}
+		out = append(out, anchor)
+		out = append(out, before...)
+		if err := a.redact(ctx, thread, out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	lastCount := 0
+	for round := 0; !cursors[0].done || !cursors[1].done; round++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for side := range cursors {
+			c := &cursors[side]
+			if c.done {
+				continue
+			}
+			forward := side == 1
+			page, err := a.windowLimit(ctx, thread, c.msg, forward, chunk)
 			if err != nil {
 				return nil, err
 			}
-			if newer {
+			if forward {
 				slices.Reverse(page)
 			}
 			for _, m := range page {
-				if m.ID == anchor.ID || m.ID == "" || m.Transient || m.DeletedForMe || m.Recalled || m.Expired || m.Expire(now) ||
-					!sameViewerThread(m.ThreadID, thread.String()) {
+				if m.ID == "" || m.ID == anchor.ID || m.Transient || !messageSearchable(m, now) || !sameViewerThread(m.ThreadID, thread.String()) || !viewerRailMedia(m, m.Kind()) {
 					continue
 				}
-				if m.Thumb == "" && !isViewerMediaType(m.Details().Type) {
-					continue
-				}
-				if _, ok := buildPhotoEntry(m, -1); !ok {
-					continue
-				}
-				sides[side] = append(sides[side], m)
-				if len(sides[side]) >= photoNeighborsPerSide {
-					break
+				if _, ok := buildPhotoEntry(m, -1); ok {
+					take(m)
 				}
 			}
-			if len(page) < inbox.MaxPage || len(sides[side]) >= photoNeighborsPerSide {
-				break
+			if len(page) < chunk {
+				c.done = true
+				continue
 			}
 			next := page[len(page)-1]
-			if next.ID == "" || (next.At == cursor.At && next.ID == cursor.ID) {
-				break
+			c.done = next.ID == "" || next.At == c.msg.At && next.ID == c.msg.ID
+			c.msg = next
+		}
+		before, after = sortSide(before, false), sortSide(after, true)
+		if len(before) == photoNeighborsPerSide && cursors[0].msg.At < before[len(before)-1].At {
+			cursors[0].done = true
+		}
+		if len(after) == photoNeighborsPerSide && cursors[1].msg.At > after[len(after)-1].At {
+			cursors[1].done = true
+		}
+		if cursors[0].done && cursors[1].done || !time.Now().Before(limit) {
+			break
+		}
+		count := len(before) + len(after)
+		if progress != nil && count > lastCount {
+			rows, err := snapshot()
+			if err != nil {
+				return nil, err
 			}
-			cursor = next
+			progress(rows)
+			lastCount = count
+		}
+		// Sparse chats should neither starve neighboring slides nor keep a
+		// CPU core busy while their archive is scanned in the background.
+		if round >= 3 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(8 * time.Millisecond):
+			}
 		}
 	}
-	slices.Reverse(sides[1])
-	out := append(sides[1], anchor)
-	out = append(out, sides[0]...)
-	if err := a.redact(ctx, thread, out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return snapshot()
 }
 
 // The selected album item may expire independently from the enclosing
@@ -113,14 +175,26 @@ func (v *photoViewer) startNeighbors(slot int) {
 	ch := make(chan []inbox.Message, 1)
 	v.nearby = &photoNeighbors{owner: online, archive: a, thread: row.ID, store: groups.store, cancel: cancel, pending: ch, dirty: true}
 	m, tid := v.message, row.ID
+	n := v.nearby
+	n.revision = n.store.Revision()
+	n.latest = inbox.Message{At: m.At, ID: m.ID, GlobalID: m.GlobalID}
+	if head, _, err := n.store.Page(slot, -1, 1); err == nil && len(head) > 0 && compareViewerTime(head[0], n.latest, false) > 0 {
+		n.latest = inbox.Message{At: head[0].At, ID: head[0].ID, GlobalID: head[0].GlobalID}
+	}
 	online.wg.Go(func() {
 		defer cancel()
-		page, err := readPhotoNeighbors(ctx, a, tid, m)
-		if err != nil {
-			page = nil
+		defer close(ch)
+		publish := func(rows []inbox.Message) {
+			select {
+			case <-ch:
+			default:
+			}
+			ch <- rows
+			wakeUI()
 		}
-		ch <- page
-		wakeUI()
+		if page, err := scanPhotoNeighbors(ctx, a, tid, m, publish); err == nil {
+			publish(page)
+		}
 	})
 }
 
@@ -137,8 +211,11 @@ func (v *photoViewer) pollNeighbors() bool {
 		return false
 	}
 	select {
-	case rows := <-n.pending:
-		n.pending = nil
+	case rows, ok := <-n.pending:
+		if !ok {
+			n.pending = nil
+			return false
+		}
 		if len(rows) == 0 || !n.active(conversationSlotForMessage(v.message)) {
 			return false
 		}
@@ -164,7 +241,7 @@ func (n *photoNeighbors) page(slot int, current inbox.Message, visible []inbox.M
 	}
 	if !slices.Equal(n.live, visible) && len(visible) > 0 {
 		for _, m := range visible {
-			if m.ID == current.ID && (m.ThreadID == "" || sameViewerThread(m.ThreadID, n.thread.String())) {
+			if (m.ID == current.ID || samePromotedPhoto(current, m)) && (m.ThreadID == "" || sameViewerThread(m.ThreadID, n.thread.String())) {
 				n.live = slices.Clone(visible)
 				n.dirty = true
 				break
@@ -173,6 +250,9 @@ func (n *photoNeighbors) page(slot int, current inbox.Message, visible []inbox.M
 	}
 	rev := n.store.Revision()
 	if n.dirty || rev != n.revision {
+		if rev != n.revision {
+			n.liveArrivals(slot)
+		}
 		n.dirty, n.revision = false, rev
 		// A tombstone wins over either copy. mergeHistory normally drops
 		// deletions, which would otherwise let the archived copy reappear.
@@ -185,6 +265,9 @@ func (n *photoNeighbors) page(slot int, current inbox.Message, visible []inbox.M
 			}
 		}
 		n.merged = mergeHistory(slices.Clone(n.live), n.archived)
+		if len(n.arrivals) > 0 {
+			n.merged = mergeHistory(n.merged, n.arrivals)
+		}
 		n.merged = slices.DeleteFunc(n.merged, func(m inbox.Message) bool {
 			return hidden[m.ID] || m.ThreadID != "" && !sameViewerThread(m.ThreadID, n.thread.String())
 		})

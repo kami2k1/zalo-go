@@ -20,8 +20,13 @@ import (
 	zalo "github.com/kami2k1/zalo-api"
 )
 
+// PC 26.12.20 passes the running program's client_version to the renderer
+// before restoring cached account state. Keep fresh and resumed clients on
+// the same feature contract, including the first getServerInfo request.
+const desktopAPIVersion = 700
+
 func clientConfig(remember bool) (zalo.Config, error) {
-	cfg := zalo.Config{DeviceName: "Zalo Go", HandlerWorkers: 1, SkipOldMessages: false, Output: io.Discard, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	cfg := zalo.Config{DesktopVersion: desktopAPIVersion, DeviceName: "Zalo Go", HandlerWorkers: 1, SkipOldMessages: false, Output: io.Discard, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	if remember {
 		dir, err := appDir()
 		if err != nil {

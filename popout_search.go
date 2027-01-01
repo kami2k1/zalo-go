@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	zalo "github.com/kami2k1/zalo-api"
 	"github.com/kami2k1/zalo-api/model"
 	"zalo-go/internal/inbox"
 )
@@ -21,15 +22,17 @@ type popoutSearchState struct {
 }
 
 type popoutSearchJump struct {
-	owner      *network
-	view       *groupView
-	store      *inbox.Store
-	archive    *archive
-	membership uint64
-	mid        string
-	id         model.ID
-	cancel     context.CancelFunc
-	result     chan historyMatch
+	owner        *network
+	client       *zalo.Client
+	notification bool
+	view         *groupView
+	store        *inbox.Store
+	archive      *archive
+	membership   uint64
+	mid          string
+	id           model.ID
+	cancel       context.CancelFunc
+	result       chan historyMatch
 }
 
 func (s *popoutSearchState) cancelJump() {
@@ -55,10 +58,17 @@ func finishChildJump(id model.ID) {
 // checks as the main view. For disk reads keep an independent cancellation
 // token, so switching the main conversation has no effect on this window.
 func (pc *popoutChatWindow) jumpToSearchResult(slot int, id model.ID, mid string) {
+	pc.jumpToExactMessage(slot, id, mid, false)
+}
+
+func (pc *popoutChatWindow) jumpToExactMessage(slot int, id model.ID, mid string, notification bool) {
 	if pc != childChatContext || pc.threadID != id || pc.slot != slot || !pc.canDisplay() {
 		return
 	}
 	pc.search.cancelJump()
+	if sheet != nil && sheet.jumpRead && !sheet.write {
+		dismissSheet()
+	}
 	if jumpLoadedMessage(slot, id, mid, false) {
 		return
 	}
@@ -72,7 +82,7 @@ func (pc *popoutChatWindow) jumpToSearchResult(slot int, id model.ID, mid string
 		return
 	}
 	ctx, cancel := context.WithTimeout(n.backgroundSyncContext(), historySearchTimeout)
-	req := &popoutSearchJump{owner: n, view: groups, store: groups.store, archive: n.archive,
+	req := &popoutSearchJump{owner: n, client: n.c, notification: notification, view: groups, store: groups.store, archive: n.archive,
 		membership: n.membership.generation(id), mid: mid, id: id, cancel: cancel, result: make(chan historyMatch, 1)}
 	pc.search.jump = req
 	lookup := func() {
@@ -96,7 +106,7 @@ func (pc *popoutChatWindow) pollSearchJump() bool {
 	if req == nil {
 		return false
 	}
-	if online != req.owner || online.closed.Load() || !jumpAccountMatches(online) || groups != req.view || groups.store != req.store || online.archive != req.archive ||
+	if pc.sub == nil || pc.sub.closing || online == nil || online != req.owner || online.c != req.client || online.closed.Load() || !jumpAccountMatches(online) || groups != req.view || groups.store != req.store || online.archive != req.archive ||
 		req.id != pc.threadID || online.membership.generation(req.id) != req.membership || screenLock.open() || !pc.canDisplay() || !jumpTargetAvailable(pc.slot, req.id) {
 		pc.search.cancelJump()
 		return false

@@ -103,6 +103,7 @@ func TestPhotoEntryActionsCopyRailUsesItsOwnPixels(t *testing.T) {
 }
 
 func TestPhotoEntryActionsOnlyMainMenuHasOCR(t *testing.T) {
+	installPhotoOCRTestBackend(t)
 	setupPhotoActionProbe(t)
 	for _, index := range []int{0, 1} {
 		photoRailContext(t, index)
@@ -296,6 +297,7 @@ func TestPhotoEntryActionsHDNeedsTwoDifferentSources(t *testing.T) {
 }
 
 func TestPhotoEntryActionsRefreshedOriginalAndUnavailablePixels(t *testing.T) {
+	installPhotoOCRTestBackend(t)
 	p := setupPhotoActionProbe(t)
 	v := viewer
 	v.entry.originalURL = "https://photo.zadn.vn/original.jpg"

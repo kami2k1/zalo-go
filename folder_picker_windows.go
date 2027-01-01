@@ -66,6 +66,36 @@ func initFolderApartment() error {
 }
 
 func chooseFolder() (string, error) {
+	return chooseFolderAt("", mediaSaveDialogOwner())
+}
+
+func setFolderDialogPath(d *ole.IUnknown, dir string) error {
+	name, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	var item *ole.IUnknown
+	iid := ole.NewGUID("{43826D1E-E718-42EE-BC55-A1E261C37BFE}")
+	proc := windows.NewLazySystemDLL("shell32.dll").NewProc("SHCreateItemFromParsingName")
+	hr, _, _ := proc.Call(uintptr(unsafe.Pointer(name)), 0, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&item)))
+	runtime.KeepAlive(name)
+	runtime.KeepAlive(iid)
+	if int32(hr) < 0 {
+		return ole.NewError(hr)
+	}
+	if item == nil {
+		return errors.New("missing initial folder")
+	}
+	defer item.Release()
+	vt := (*folderDialogTable)(unsafe.Pointer(d.RawVTable))
+	hr, _, _ = syscall.SyscallN(vt.setFolder, uintptr(unsafe.Pointer(d)), uintptr(unsafe.Pointer(item)))
+	if int32(hr) < 0 {
+		return ole.NewError(hr)
+	}
+	return nil
+}
+
+func chooseFolderAt(initial string, owner uintptr) (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := initFolderApartment(); err != nil {
@@ -77,7 +107,10 @@ func chooseFolder() (string, error) {
 		return "", err
 	}
 	defer d.Release()
-	owner, _, _ := windows.NewLazySystemDLL("user32.dll").NewProc("GetActiveWindow").Call()
+	if initial != "" {
+		// A disconnected drive must not prevent choosing a new destination.
+		_ = setFolderDialogPath(d, initial)
+	}
 	vt := (*folderDialogTable)(unsafe.Pointer(d.RawVTable))
 	hr, _, _ := syscall.SyscallN(vt.show, uintptr(unsafe.Pointer(d)), owner)
 	if uint32(hr) == folderCancelled {
